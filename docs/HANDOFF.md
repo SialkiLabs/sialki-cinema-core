@@ -16,8 +16,7 @@ Phase 1 Step 3 (authenticated IPC and `sialki-mcp` wiring).
   default branch `main`.
 - Bootstrap commit: `e931584f5cf86cdedd7187fe368e486b336c3354`.
 - Step 2a commit: `762ac45a06754d616ff1d04eb9c939fec3062b6e`.
-- Step 2b commit: recorded in the follow up docs commit (hash and CI
-  status are filled there after the push, mirroring the Step 2a pattern).
+- Step 2b commit: `49517c20cfa1001ca16e90f8d8547daed6f69074`.
 - Local path: `C:\Users\Getko\SIALKI-LABS\sialki-cinema-core`. The parent
   workspace excludes this directory via its local `.git/info/exclude`;
   it is not a submodule and does not dirty the parent repo.
@@ -221,7 +220,14 @@ freeze outranks the dash law for fixtures.
   (2m32s), ubuntu-latest SUCCESS (1m9s), macos-latest SUCCESS (1m6s),
   including Buf lint, drift check, clippy deny warnings, Rust tests, Go
   vet, pure Go build purity and the race detector on all three platforms.
-- Step 2b: recorded in the follow up docs commit after the push.
+- Step 2b run 48612334765 (commit `49517c2`): windows-latest SUCCESS
+  (4m18s), ubuntu-latest SUCCESS (2m21s), macos-latest SUCCESS (2m48s)
+  after one bounded rerun of the failed job. The first macOS attempt was
+  cancelled before any step ran ("job was not acquired by Runner of type
+  hosted"), a documented GitHub hosted macOS arm64 capacity outage, not a
+  code defect. The Step 2a docs commit runs 48589768477 and 48588310415
+  hit the same capacity outage on macOS only; windows and ubuntu passed
+  every step there, including the race detector.
 
 ## Next Concrete Step
 
