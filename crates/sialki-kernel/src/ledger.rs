@@ -222,31 +222,42 @@ impl Ledger {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gates::containment::ProjectRoot;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
 
-    struct TempDb(std::path::PathBuf);
+    static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
 
-    impl TempDb {
+    struct TempInstallation(PathBuf);
+
+    impl TempInstallation {
         fn new() -> Self {
             let nanos = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
                 .as_nanos();
-            let mut p = std::env::temp_dir();
-            p.push(format!(
-                "sialki-kernel-test-{}-{nanos}.db",
-                std::process::id()
+            let dir = std::env::temp_dir().join(format!(
+                "sialki-kernel-test-{}-{nanos}-{}",
+                std::process::id(),
+                NEXT_DIR.fetch_add(1, Ordering::Relaxed)
             ));
-            Self(p)
+            std::fs::create_dir(&dir).unwrap();
+            Self(dir)
+        }
+
+        // The service opens the ledger under the resolved installation root.
+        // The macOS temp directory sits behind a symlink, which the ledger refuses.
+        fn resolved(&self) -> PathBuf {
+            ProjectRoot::new("PRJ-TEST", &self.0)
+                .unwrap()
+                .real_path()
+                .to_path_buf()
         }
     }
 
-    impl Drop for TempDb {
+    impl Drop for TempInstallation {
         fn drop(&mut self) {
-            for suffix in ["", "-wal", "-shm"] {
-                let mut p = self.0.clone().into_os_string();
-                p.push(suffix);
-                let _ = std::fs::remove_file(std::path::PathBuf::from(p));
-            }
+            let _ = std::fs::remove_dir_all(&self.0);
         }
     }
 
@@ -275,9 +286,27 @@ mod tests {
 
     #[test]
     fn file_database_uses_wal() {
-        let tmp = TempDb::new();
-        let ledger = Ledger::open(&tmp.0).unwrap();
+        let tmp = TempInstallation::new();
+        let ledger = Ledger::open(&tmp.resolved().join("sialki-ledger.db")).unwrap();
         assert_eq!(ledger.journal_mode().unwrap(), "wal");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn database_path_through_a_symlink_is_refused() {
+        let tmp = TempInstallation::new();
+        let resolved = tmp.resolved();
+        std::fs::create_dir(resolved.join("real")).unwrap();
+        std::os::unix::fs::symlink(resolved.join("real"), resolved.join("alias")).unwrap();
+        let Err(error) = Ledger::open(&resolved.join("alias").join("sialki-ledger.db")) else {
+            panic!("a ledger path through a symlink was opened");
+        };
+        assert_eq!(
+            error
+                .sqlite_error()
+                .map(|failure| failure.extended_code.get()),
+            Some(rusqlite::ffi::SQLITE_CANTOPEN_SYMLINK)
+        );
     }
 
     #[test]

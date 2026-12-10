@@ -10,14 +10,19 @@ Step 2a (the deterministic script, interchange, containment and report
 gate pipeline) is COMPLETE and pushed. Phase 1 Step 2b (the admission
 validator subsystem) is COMPLETE and pushed. The founder approved Phase 1
 Step 3, including a separate external attestation contract and a controller
-proof generated at launch. Step 3 implementation and verification are
-recorded below.
+proof generated at launch. Step 3 is pushed. Its implementation and
+verification are recorded below. Windows and Linux passed CI on the Step 3
+commit. macOS failed on one ledger unit test, corrected by a later commit
+that changes test code only (see "Step 3 macOS Ledger Test Failure" and
+"CI Results"). The founder security diff audit of Step 3 is pending and
+gates Step 4. Read the open audit finding under "Step 3 NOT Done" first.
 
 - Repository: `SialkiLabs/sialki-cinema-core`, visibility PRIVATE,
   default branch `main`.
 - Bootstrap commit: `e931584f5cf86cdedd7187fe368e486b336c3354`.
 - Step 2a commit: `762ac45a06754d616ff1d04eb9c939fec3062b6e`.
 - Step 2b commit: `49517c20cfa1001ca16e90f8d8547daed6f69074`.
+- Step 3 commit: `d9dace62550db5e671ff12f2aff285eef2594910`.
 - Local path: `C:\Users\Getko\SIALKI-LABS\sialki-cinema-core`. The parent
   workspace excludes this directory via its local `.git/info/exclude`;
   it is not a submodule and does not dirty the parent repo.
@@ -118,6 +123,33 @@ Caveat: the loopback admin share is unreachable from the local session, so
 the second test exercised only the branch where the network path cannot be
 resolved. The lexical refusal is proven by the unit test either way.
 
+## Step 3 macOS Ledger Test Failure
+
+Symptom: on macOS the CI step "Rust tests" failed for commit `d9dace6` in
+`ledger::tests::file_database_uses_wal` with SQLite `CannotOpen`, extended
+code 1550 (`SQLITE_CANTOPEN_SYMLINK`). Windows and Linux passed the same
+test.
+
+Root cause: Step 3 made `Ledger::open` pass `SQLITE_OPEN_NOFOLLOW`. In the
+bundled SQLite 3.55.0 Unix VFS, `unixFullPathname` runs `lstat` on every
+component of the database path and returns `SQLITE_OK_SYMLINK` when any
+component is a symbolic link. The pager turns that result into
+`SQLITE_CANTOPEN_SYMLINK` when the flag is set. The macOS temporary
+directory sits under `/var`, a symbolic link to `/private/var`, and the
+test opened a database at that unresolved path. Production was never
+affected: `Service::open` joins the ledger file name to
+`ProjectRoot::real_path()`, a fully resolved path.
+
+Fix (test code only, `crates/sialki-kernel/src/ledger.rs`): the test now
+creates a private directory and opens the ledger under its resolved root,
+the same way the service does. `Ledger::open` and its flag are unchanged.
+Resolving the path inside `Ledger::open` was rejected because it would
+follow the very links the flag exists to refuse.
+
+A new Unix only test, `database_path_through_a_symlink_is_refused`, pins
+the refusal: a ledger path through a directory symlink must fail with
+extended code 1550. It does not compile on Windows, so only CI runs it.
+
 ## Step 3 Verification
 
 Local results on Windows x64 from the final tree:
@@ -140,6 +172,10 @@ Local results on Windows x64 from the final tree:
 Without `SIALKI_TEST_KERNEL` the daemon process tests skip, so a bare
 `go test ./...` does not prove the cross process path. Build both binaries
 first, as the CI step "Build process test binaries" does.
+
+Every row above was run again on the tree that holds the ledger test fix,
+with the same results. The hyphen scan covered the two files that tree
+changes.
 
 ### Step 3 Kernel Test Inventory (307 on Windows)
 
@@ -177,7 +213,11 @@ first, as the CI step "Build process test binaries" does.
 Change from the Step 2b baseline of 294: unit 12 to 18, `containment` 15
 to 20, `journal_chain` 22 to 24. `sialki-kerneld` and `sialki-proto` have
 no unit tests. The two Windows only tests do not compile on Linux or
-macOS, so the expected count there is 305.
+macOS, and the one Unix only ledger test does not compile on Windows. The
+unit binary therefore holds 18 tests on every platform, `containment`
+holds 19 on Linux and macOS, and the expected total there is 306. The
+Step 3 commit `d9dace6` ran 305 on Linux, before the Unix only test
+existed.
 
 ### Step 3 Go Test Inventory (14)
 
@@ -193,6 +233,24 @@ macOS, so the expected count there is 305.
 ## Step 3 NOT Done
 
 - The founder security diff audit of the Step 3 diff. It gates Step 4.
+- OPEN AUDIT FINDING, not fixed: on native Windows the
+  `SQLITE_OPEN_NOFOLLOW` flag in `Ledger::open` refuses nothing. The
+  bundled SQLite 3.55.0 pager acts on the flag only when the VFS returns
+  `SQLITE_OK_SYMLINK`, and only the Unix VFS returns it. The Windows VFS
+  never passes a reparse point flag to its opens. A temporary local probe
+  (removed, never committed) confirmed it: `Ledger::open` succeeded through
+  a directory junction and on a file symlink, creating the database at the
+  link target. The directories above the ledger remain covered by
+  `ProjectRoot` (resolved real path, pinned ancestor handles). The exposure
+  is the final component: a symlink planted as `sialki-ledger.db` inside
+  the installation root is followed on Windows (probed). Unix refuses it
+  (source reading: the path check above plus `O_NOFOLLOW` on the open).
+  By source reading alone, the Windows VFS also follows a link planted as
+  the `-wal` or `-shm` sibling. No code was changed, because the remedy is a security
+  design decision for the audit. One option: before SQLite opens the
+  ledger, confirm through the pinned root handle that each name is absent
+  or a regular file with one link, on every platform. A check followed by
+  an open by path leaves a race window that the design must close.
 - `sialki connect` host configuration writers and smoke tests across
   hosts (Step 4).
 - Provisioning of a live external attester. Until then finding submission
@@ -411,10 +469,23 @@ freeze outranks the dash law for fixtures.
   code defect. The Step 2a docs commit runs 48589768477 and 48588310415
   hit the same capacity outage on macOS only; windows and ubuntu passed
   every step there, including the race detector.
+- Step 3 run 48656520092 (commit `d9dace6`): windows-latest SUCCESS
+  (4m48s, 307 Rust tests) and ubuntu-latest SUCCESS (2m48s, 305 Rust
+  tests). Both passed all 19 steps, including the Go process integration
+  tests in pure Go and under the race detector, with zero skipped tests.
+  macos-latest FAILURE. Attempts 1 and 2 were cancelled before any step
+  ran (the hosted runner capacity outage seen in Step 2b). Attempt 3 ran
+  and failed at "Rust tests" in `ledger::tests::file_database_uses_wal`,
+  with 16 of 17 unit tests passing (see "Step 3 macOS Ledger Test
+  Failure"). `cargo test` stops at the first failing test binary, so the
+  kernel integration tests and all five Go steps did not run on macOS for
+  that commit.
 
 ## Next Concrete Step
 
-Founder review of Step 3 after the verified three platform CI run. Step 4
+Confirm a three platform CI run that is green on every step for the commit
+holding the ledger test fix, and record it under "CI Results". Then the
+founder review of Step 3, starting with the open audit finding. Step 4
 covers `sialki connect` host configuration writers and multi host smoke tests.
 Live blind host confinement requires approval and provisioning of an
 external attester. Until that evidence is available, finding submission
