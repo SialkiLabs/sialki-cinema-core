@@ -15,9 +15,9 @@ blueprint before porting (see below).
 - Repository: `SialkiLabs/sialki-cinema-core`, visibility PRIVATE,
   default branch `main`.
 - Bootstrap commit: `e931584f5cf86cdedd7187fe368e486b336c3354`.
-- Step 2a commit: the commit on `main` that introduces this handoff
-  revision (exact hash reported in the session summary and recorded in
-  the follow up docs commit).
+- Step 2a commit: `762ac45a06754d616ff1d04eb9c939fec3062b6e`
+  (37 files, deterministic gate pipeline plus Law 5 sweep and proto
+  regeneration).
 - Local path: `C:\Users\Getko\SIALKI-LABS\sialki-cinema-core`. The parent
   workspace excludes this directory via its local `.git/info/exclude`;
   it is not a submodule and does not dirty the parent repo.
