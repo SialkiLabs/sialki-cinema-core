@@ -103,8 +103,10 @@ and `tests/test_cli_core.py` (clean-room originals, safe to consult).
 - First run (48572782919): windows-latest SUCCESS, ubuntu-latest SUCCESS,
   macos-latest FAILURE in buf-setup-action due to unauthenticated GitHub
   API rate limiting (not a code defect). Fixed by supplying
-  `github_token: secrets.GITHUB_TOKEN` to buf-setup-action; rerun result
-  is recorded in the chat pause summary.
+  `github_token: secrets.GITHUB_TOKEN` to buf-setup-action (commit
+  `30b09ae`). Rerun 48575444753: windows-latest SUCCESS, ubuntu-latest
+  SUCCESS, macos-latest SUCCESS, including the race-detector step on all
+  three platforms. Oracle re-verified clean after the rerun.
 
 ## Next Concrete Step
 
