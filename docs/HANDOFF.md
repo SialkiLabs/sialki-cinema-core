@@ -183,8 +183,12 @@ scope and sequence before porting, per the constitution.
 - Rerun 48575444753 and latest `d2cd80c` run 48576185112: windows-latest,
   ubuntu-latest, macos-latest all SUCCESS, including the race detector
   step on all three platforms.
-- The Step 2a push triggers a fresh CI run; its result is reported in the
-  session summary and recorded in the follow up docs commit.
+- Step 2a run 48588245427 (commit `762ac45`): windows-latest SUCCESS
+  (2m32s), ubuntu-latest SUCCESS (1m9s), macos-latest SUCCESS (1m6s),
+  including Buf lint, drift check, clippy deny warnings, Rust tests, Go
+  vet, pure Go build purity and the race detector on all three platforms.
+  Only annotation is a Node.js 20 deprecation notice on the actions
+  runners (not a code defect).
 
 ## Next Concrete Step
 
