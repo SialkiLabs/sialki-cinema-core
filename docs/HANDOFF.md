@@ -97,8 +97,14 @@ and `tests/test_cli_core.py` (clean-room originals, safe to consult).
 - Seat token brokering over IPC; `sialki connect` host config writers.
 - Cloud relay (Phase 2), Typst PDF crate (Phase 2), Loro CRDT crate and
   Tauri desktop (Phase 3), skill packs (Phase 4).
-- CI has been pushed but its first run result is reported in the chat
-  pause summary, not here.
+
+## CI Results
+
+- First run (48572782919): windows-latest SUCCESS, ubuntu-latest SUCCESS,
+  macos-latest FAILURE in buf-setup-action due to unauthenticated GitHub
+  API rate limiting (not a code defect). Fixed by supplying
+  `github_token: secrets.GITHUB_TOKEN` to buf-setup-action; rerun result
+  is recorded in the chat pause summary.
 
 ## Next Concrete Step
 

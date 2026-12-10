@@ -26,6 +26,7 @@ jobs:
       - uses: bufbuild/buf-setup-action@v1
         with:
           version: v1.76.0
+          github_token: ${{ secrets.GITHUB_TOKEN }}
 
       - uses: dtolnay/rust-toolchain@stable
         with:
