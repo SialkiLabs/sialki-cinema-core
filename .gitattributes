@@ -1,0 +1,11 @@
+# Normalize all text to LF in the repository for cross-platform digest parity.
+* text=auto eol=lf
+
+# Golden oracle fixtures are byte-frozen: never rewrite line endings or encoding.
+testdata/golden-083c784/** -text
+
+# Binary formats
+*.png binary
+*.jpg binary
+*.pdf binary
+*.fdx binary

@@ -1,0 +1,219 @@
+syntax = "proto3";
+
+package sialki.cinema.v1;
+
+// Seat roles of the cinema council. Mirrors the golden oracle seat model
+// (Seat 0 chair through Seat 4 pre-production) without copying oracle code.
+enum SeatRole {
+  SEAT_ROLE_UNSPECIFIED = 0;
+  SEAT_ROLE_CHAIR = 1;
+  SEAT_ROLE_STORY_ARCHITECT = 2;
+  SEAT_ROLE_WRITER = 3;
+  SEAT_ROLE_CRITIC = 4;
+  SEAT_ROLE_PREPROD = 5;
+}
+
+// Data sovereignty modes.
+// SOVEREIGN: everything local, no network egress.
+// HYBRID: local kernel, cloud inference only with explicit consent.
+// LITE: cloud-first with a minimal local cache.
+enum PrivacyMode {
+  PRIVACY_MODE_UNSPECIFIED = 0;
+  PRIVACY_MODE_SOVEREIGN = 1;
+  PRIVACY_MODE_HYBRID = 2;
+  PRIVACY_MODE_LITE = 3;
+}
+
+// Deterministic gate classification. The golden oracle at commit 083c784
+// uses process exit codes 0 PASS, 2 VALIDATION_FAIL (at least one definitive
+// FAIL, zero BLOCKED), 3 BLOCKED (fail-closed: any check that could not be
+// evaluated, runtime or IO error, timeout, path escape). Stronger
+// uncertainty dominates: any BLOCKED check forces exit 3.
+// This enum is a typed classification, not the process exit number:
+// UNSPECIFIED must never be treated as PASS (fail-closed). The exact
+// oracle process number travels in GateReport.process_exit_code.
+enum GateExitCode {
+  GATE_EXIT_CODE_UNSPECIFIED = 0;
+  GATE_EXIT_CODE_PASS = 1;
+  GATE_EXIT_CODE_VALIDATION_FAIL = 2;
+  GATE_EXIT_CODE_BLOCKED = 3;
+}
+
+// Per-check finding status, mirroring oracle CheckFinding semantics.
+enum CheckStatus {
+  CHECK_STATUS_UNSPECIFIED = 0;
+  CHECK_STATUS_PASS = 1;
+  CHECK_STATUS_FAIL = 2;
+  CHECK_STATUS_BLOCKED = 3;
+  CHECK_STATUS_WARN = 4;
+  CHECK_STATUS_UNTESTED = 5;
+}
+
+// Input screenplay format.
+enum DraftFormat {
+  DRAFT_FORMAT_UNSPECIFIED = 0;
+  DRAFT_FORMAT_FOUNTAIN = 1;
+  DRAFT_FORMAT_FDX = 2;
+}
+
+// Export artifact format. PDF is reserved for Phase 2 (Typst v0.15.1).
+enum ExportFormat {
+  EXPORT_FORMAT_UNSPECIFIED = 0;
+  EXPORT_FORMAT_FOUNTAIN = 1;
+  EXPORT_FORMAT_FDX = 2;
+  EXPORT_FORMAT_PDF = 3;
+}
+
+// Capability-scoped seat token claims, Ed25519 signed (SIALPHAW).
+// The token binds one seat to one draft hash for a bounded time window.
+message SeatTokenClaims {
+  string token_id = 1;
+  string project_id = 2;
+  SeatRole seat_role = 3;
+  string seat_id = 4;
+  int64 issued_at_unix = 5;
+  int64 expires_at_unix = 6;
+  bytes nonce = 7;
+  string draft_sha256 = 8;
+  PrivacyMode privacy_mode = 9;
+  bytes signature_ed25519 = 10;
+}
+
+// One deterministic gate finding.
+message GateViolation {
+  string rule_id = 1;
+  CheckStatus status = 2;
+  string message = 3;
+  uint32 line = 4;
+  uint32 column = 5;
+}
+
+// Aggregated deterministic gate report. report_sha256 is the RFC 8785
+// canonical JSON hash of the report body excluding the hash field itself.
+message GateReport {
+  GateExitCode exit_code = 1;
+  repeated GateViolation checks = 2;
+  uint32 failure_count = 3;
+  uint32 blocked_count = 4;
+  string report_sha256 = 5;
+  string schema_version = 6;
+  string engine_version = 7;
+  string draft_sha256 = 8;
+  int64 generated_at_unix = 9;
+  // Exact oracle process exit number: 0 PASS, 2 VALIDATION_FAIL, 3 BLOCKED.
+  uint32 process_exit_code = 10;
+}
+
+// Blind review envelope for Seat 3. The critic sees only the redacted
+// draft bound to the token; author identity never enters the packet.
+message BlindPacket {
+  string packet_id = 1;
+  string project_id = 2;
+  string draft_sha256 = 3;
+  string redacted_text = 4;
+  SeatTokenClaims seat_token = 5;
+  bytes packet_signature_ed25519 = 6;
+}
+
+message SubmitDraftRequest {
+  string project_id = 1;
+  DraftFormat format = 2;
+  bytes source = 3;
+  PrivacyMode privacy_mode = 4;
+}
+
+message SubmitDraftResponse {
+  string draft_id = 1;
+  string draft_sha256 = 2;
+  GateReport gate_report = 3;
+}
+
+message SubmitBlindReviewRequest {
+  string project_id = 1;
+  BlindPacket packet = 2;
+  string review_markdown = 3;
+  bytes seat_signature_ed25519 = 4;
+}
+
+message SubmitBlindReviewResponse {
+  string review_id = 1;
+  bool accepted = 2;
+  string journal_entry_sha256 = 3;
+}
+
+message ExportRequest {
+  string project_id = 1;
+  string draft_id = 2;
+  ExportFormat format = 3;
+  PrivacyMode privacy_mode = 4;
+}
+
+message ExportResponse {
+  string export_id = 1;
+  bytes artifact = 2;
+  string artifact_sha256 = 3;
+}
+
+message RunGatesRequest {
+  string project_id = 1;
+  string draft_id = 2;
+}
+
+message RunGatesResponse {
+  GateReport gate_report = 1;
+}
+
+message IssueSeatTokenRequest {
+  string project_id = 1;
+  SeatRole seat_role = 2;
+  string seat_id = 3;
+  string draft_sha256 = 4;
+  int64 ttl_seconds = 5;
+  PrivacyMode privacy_mode = 6;
+}
+
+message IssueSeatTokenResponse {
+  SeatTokenClaims claims = 1;
+}
+
+message AppendJournalRequest {
+  string project_id = 1;
+  string actor = 2;
+  string action = 3;
+  string payload_sha256 = 4;
+  string prev_entry_sha256 = 5;
+}
+
+message AppendJournalResponse {
+  string entry_sha256 = 1;
+  uint64 sequence = 2;
+}
+
+message QueryLedgerRequest {
+  string project_id = 1;
+  string query = 2;
+  uint32 limit = 3;
+}
+
+message LedgerHit {
+  string entity_id = 1;
+  string kind = 2;
+  string snippet = 3;
+}
+
+message QueryLedgerResponse {
+  repeated LedgerHit hits = 1;
+}
+
+// KernelService is the authenticated local IPC surface owned by the Rust
+// kernel (Windows Named Pipe, macOS/Linux Unix Domain Socket). The Go MCP
+// gateway is a client of this service, never a reimplementation of it.
+service KernelService {
+  rpc SubmitDraft(SubmitDraftRequest) returns (SubmitDraftResponse);
+  rpc SubmitBlindReview(SubmitBlindReviewRequest) returns (SubmitBlindReviewResponse);
+  rpc Export(ExportRequest) returns (ExportResponse);
+  rpc RunGates(RunGatesRequest) returns (RunGatesResponse);
+  rpc IssueSeatToken(IssueSeatTokenRequest) returns (IssueSeatTokenResponse);
+  rpc AppendJournal(AppendJournalRequest) returns (AppendJournalResponse);
+  rpc QueryLedger(QueryLedgerRequest) returns (QueryLedgerResponse);
+}

@@ -1,0 +1,3138 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Benchmark score",
+  "type": "object",
+  "properties": {
+    "v": {
+      "const": 1
+    },
+    "protocol_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "case_counts": {
+      "type": "object",
+      "properties": {
+        "overall": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "T1": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "T2": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "T3": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "T4": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "overall",
+        "T1",
+        "T2",
+        "T3",
+        "T4"
+      ],
+      "additionalProperties": false
+    },
+    "run_counts": {
+      "type": "object",
+      "properties": {
+        "council": {
+          "type": "object",
+          "properties": {
+            "overall": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "T1": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "T2": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "T3": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "T4": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "overall",
+            "T1",
+            "T2",
+            "T3",
+            "T4"
+          ],
+          "additionalProperties": false
+        },
+        "control": {
+          "type": "object",
+          "properties": {
+            "overall": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "T1": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "T2": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "T3": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "T4": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "overall",
+            "T1",
+            "T2",
+            "T3",
+            "T4"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "council",
+        "control"
+      ],
+      "additionalProperties": false
+    },
+    "missing_counts": {
+      "type": "object",
+      "properties": {
+        "council": {
+          "type": "object",
+          "properties": {
+            "overall": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "T1": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "T2": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "T3": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "T4": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "overall",
+            "T1",
+            "T2",
+            "T3",
+            "T4"
+          ],
+          "additionalProperties": false
+        },
+        "control": {
+          "type": "object",
+          "properties": {
+            "overall": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "T1": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "T2": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "T3": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "T4": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "overall",
+            "T1",
+            "T2",
+            "T3",
+            "T4"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "council",
+        "control"
+      ],
+      "additionalProperties": false
+    },
+    "opportunities": {
+      "type": "object",
+      "properties": {
+        "council": {
+          "type": "object",
+          "properties": {
+            "overall": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "T1": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "T2": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "T3": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "T4": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "overall",
+            "T1",
+            "T2",
+            "T3",
+            "T4"
+          ],
+          "additionalProperties": false
+        },
+        "control": {
+          "type": "object",
+          "properties": {
+            "overall": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "T1": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "T2": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "T3": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "T4": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "overall",
+            "T1",
+            "T2",
+            "T3",
+            "T4"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "council",
+        "control"
+      ],
+      "additionalProperties": false
+    },
+    "residuals": {
+      "type": "object",
+      "properties": {
+        "council": {
+          "type": "object",
+          "properties": {
+            "overall": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "T1": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "T2": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "T3": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "T4": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "overall",
+            "T1",
+            "T2",
+            "T3",
+            "T4"
+          ],
+          "additionalProperties": false
+        },
+        "control": {
+          "type": "object",
+          "properties": {
+            "overall": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "T1": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "T2": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "T3": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "T4": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "overall",
+            "T1",
+            "T2",
+            "T3",
+            "T4"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "council",
+        "control"
+      ],
+      "additionalProperties": false
+    },
+    "false_positives": {
+      "type": "object",
+      "properties": {
+        "council": {
+          "type": "object",
+          "properties": {
+            "overall": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "T1": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "T2": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "T3": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "T4": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "overall",
+            "T1",
+            "T2",
+            "T3",
+            "T4"
+          ],
+          "additionalProperties": false
+        },
+        "control": {
+          "type": "object",
+          "properties": {
+            "overall": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "T1": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "T2": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "T3": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "T4": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "overall",
+            "T1",
+            "T2",
+            "T3",
+            "T4"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "council",
+        "control"
+      ],
+      "additionalProperties": false
+    },
+    "recall": {
+      "type": "object",
+      "properties": {
+        "council": {
+          "type": "object",
+          "properties": {
+            "overall": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "T1": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "T2": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "T3": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "T4": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "overall",
+            "T1",
+            "T2",
+            "T3",
+            "T4"
+          ],
+          "additionalProperties": false
+        },
+        "control": {
+          "type": "object",
+          "properties": {
+            "overall": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "T1": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "T2": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "T3": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "T4": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "overall",
+            "T1",
+            "T2",
+            "T3",
+            "T4"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "council",
+        "control"
+      ],
+      "additionalProperties": false
+    },
+    "precision": {
+      "type": "object",
+      "properties": {
+        "council": {
+          "type": "object",
+          "properties": {
+            "overall": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "T1": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "T2": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "T3": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "T4": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "overall",
+            "T1",
+            "T2",
+            "T3",
+            "T4"
+          ],
+          "additionalProperties": false
+        },
+        "control": {
+          "type": "object",
+          "properties": {
+            "overall": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "T1": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "T2": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "T3": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "T4": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "overall",
+            "T1",
+            "T2",
+            "T3",
+            "T4"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "council",
+        "control"
+      ],
+      "additionalProperties": false
+    },
+    "approval_rate": {
+      "type": "object",
+      "properties": {
+        "council": {
+          "type": "object",
+          "properties": {
+            "overall": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "T1": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "T2": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "T3": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "T4": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "overall",
+            "T1",
+            "T2",
+            "T3",
+            "T4"
+          ],
+          "additionalProperties": false
+        },
+        "control": {
+          "type": "object",
+          "properties": {
+            "overall": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "T1": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "T2": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "T3": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "T4": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "overall",
+            "T1",
+            "T2",
+            "T3",
+            "T4"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "council",
+        "control"
+      ],
+      "additionalProperties": false
+    },
+    "human_minutes": {
+      "type": "object",
+      "properties": {
+        "council": {
+          "type": "object",
+          "properties": {
+            "overall": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "T1": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "T2": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "T3": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "T4": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "overall",
+            "T1",
+            "T2",
+            "T3",
+            "T4"
+          ],
+          "additionalProperties": false
+        },
+        "control": {
+          "type": "object",
+          "properties": {
+            "overall": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "T1": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "T2": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "T3": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "T4": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "overall",
+            "T1",
+            "T2",
+            "T3",
+            "T4"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "council",
+        "control"
+      ],
+      "additionalProperties": false
+    },
+    "quality_medians": {
+      "type": "object",
+      "properties": {
+        "council": {
+          "type": "object",
+          "properties": {
+            "overall": {
+              "type": "object",
+              "properties": {
+                "motivation_subtext": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "reveal_continuity": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "dialogue_differentiation": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "production_usability": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "motivation_subtext",
+                "reveal_continuity",
+                "dialogue_differentiation",
+                "production_usability"
+              ],
+              "additionalProperties": false
+            },
+            "T1": {
+              "type": "object",
+              "properties": {
+                "motivation_subtext": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "reveal_continuity": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "dialogue_differentiation": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "production_usability": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "motivation_subtext",
+                "reveal_continuity",
+                "dialogue_differentiation",
+                "production_usability"
+              ],
+              "additionalProperties": false
+            },
+            "T2": {
+              "type": "object",
+              "properties": {
+                "motivation_subtext": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "reveal_continuity": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "dialogue_differentiation": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "production_usability": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "motivation_subtext",
+                "reveal_continuity",
+                "dialogue_differentiation",
+                "production_usability"
+              ],
+              "additionalProperties": false
+            },
+            "T3": {
+              "type": "object",
+              "properties": {
+                "motivation_subtext": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "reveal_continuity": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "dialogue_differentiation": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "production_usability": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "motivation_subtext",
+                "reveal_continuity",
+                "dialogue_differentiation",
+                "production_usability"
+              ],
+              "additionalProperties": false
+            },
+            "T4": {
+              "type": "object",
+              "properties": {
+                "motivation_subtext": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "reveal_continuity": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "dialogue_differentiation": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "production_usability": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "motivation_subtext",
+                "reveal_continuity",
+                "dialogue_differentiation",
+                "production_usability"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "overall",
+            "T1",
+            "T2",
+            "T3",
+            "T4"
+          ],
+          "additionalProperties": false
+        },
+        "control": {
+          "type": "object",
+          "properties": {
+            "overall": {
+              "type": "object",
+              "properties": {
+                "motivation_subtext": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "reveal_continuity": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "dialogue_differentiation": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "production_usability": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "motivation_subtext",
+                "reveal_continuity",
+                "dialogue_differentiation",
+                "production_usability"
+              ],
+              "additionalProperties": false
+            },
+            "T1": {
+              "type": "object",
+              "properties": {
+                "motivation_subtext": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "reveal_continuity": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "dialogue_differentiation": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "production_usability": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "motivation_subtext",
+                "reveal_continuity",
+                "dialogue_differentiation",
+                "production_usability"
+              ],
+              "additionalProperties": false
+            },
+            "T2": {
+              "type": "object",
+              "properties": {
+                "motivation_subtext": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "reveal_continuity": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "dialogue_differentiation": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "production_usability": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "motivation_subtext",
+                "reveal_continuity",
+                "dialogue_differentiation",
+                "production_usability"
+              ],
+              "additionalProperties": false
+            },
+            "T3": {
+              "type": "object",
+              "properties": {
+                "motivation_subtext": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "reveal_continuity": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "dialogue_differentiation": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "production_usability": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "motivation_subtext",
+                "reveal_continuity",
+                "dialogue_differentiation",
+                "production_usability"
+              ],
+              "additionalProperties": false
+            },
+            "T4": {
+              "type": "object",
+              "properties": {
+                "motivation_subtext": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "reveal_continuity": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "dialogue_differentiation": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "production_usability": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "motivation_subtext",
+                "reveal_continuity",
+                "dialogue_differentiation",
+                "production_usability"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "overall",
+            "T1",
+            "T2",
+            "T3",
+            "T4"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "council",
+        "control"
+      ],
+      "additionalProperties": false
+    },
+    "alpha_ordinal": {
+      "anyOf": [
+        {
+          "type": "number",
+          "maximum": 1
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "paired_contrasts": {
+      "type": "object",
+      "properties": {
+        "overall": {
+          "type": "object",
+          "properties": {
+            "time": {
+              "type": "object",
+              "properties": {
+                "estimate": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "ratio": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "lower": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "p_value": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "estimate",
+                "ratio",
+                "lower",
+                "p_value"
+              ],
+              "additionalProperties": false
+            },
+            "defects": {
+              "type": "object",
+              "properties": {
+                "estimate": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "ratio": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "lower": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "p_value": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "estimate",
+                "ratio",
+                "lower",
+                "p_value"
+              ],
+              "additionalProperties": false
+            },
+            "dramatic_rigor": {
+              "type": "object",
+              "properties": {
+                "estimate": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "ratio": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "lower": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "p_value": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "estimate",
+                "ratio",
+                "lower",
+                "p_value"
+              ],
+              "additionalProperties": false
+            },
+            "holm_p": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "generalized_gate": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "time",
+            "defects",
+            "dramatic_rigor",
+            "holm_p",
+            "generalized_gate"
+          ],
+          "additionalProperties": false
+        },
+        "T1": {
+          "type": "object",
+          "properties": {
+            "time": {
+              "type": "object",
+              "properties": {
+                "estimate": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "ratio": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "lower": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "p_value": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "estimate",
+                "ratio",
+                "lower",
+                "p_value"
+              ],
+              "additionalProperties": false
+            },
+            "defects": {
+              "type": "object",
+              "properties": {
+                "estimate": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "ratio": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "lower": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "p_value": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "estimate",
+                "ratio",
+                "lower",
+                "p_value"
+              ],
+              "additionalProperties": false
+            },
+            "dramatic_rigor": {
+              "type": "object",
+              "properties": {
+                "estimate": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "ratio": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "lower": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "p_value": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "estimate",
+                "ratio",
+                "lower",
+                "p_value"
+              ],
+              "additionalProperties": false
+            },
+            "holm_p": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "generalized_gate": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "time",
+            "defects",
+            "dramatic_rigor",
+            "holm_p",
+            "generalized_gate"
+          ],
+          "additionalProperties": false
+        },
+        "T2": {
+          "type": "object",
+          "properties": {
+            "time": {
+              "type": "object",
+              "properties": {
+                "estimate": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "ratio": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "lower": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "p_value": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "estimate",
+                "ratio",
+                "lower",
+                "p_value"
+              ],
+              "additionalProperties": false
+            },
+            "defects": {
+              "type": "object",
+              "properties": {
+                "estimate": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "ratio": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "lower": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "p_value": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "estimate",
+                "ratio",
+                "lower",
+                "p_value"
+              ],
+              "additionalProperties": false
+            },
+            "dramatic_rigor": {
+              "type": "object",
+              "properties": {
+                "estimate": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "ratio": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "lower": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "p_value": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "estimate",
+                "ratio",
+                "lower",
+                "p_value"
+              ],
+              "additionalProperties": false
+            },
+            "holm_p": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "generalized_gate": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "time",
+            "defects",
+            "dramatic_rigor",
+            "holm_p",
+            "generalized_gate"
+          ],
+          "additionalProperties": false
+        },
+        "T3": {
+          "type": "object",
+          "properties": {
+            "time": {
+              "type": "object",
+              "properties": {
+                "estimate": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "ratio": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "lower": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "p_value": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "estimate",
+                "ratio",
+                "lower",
+                "p_value"
+              ],
+              "additionalProperties": false
+            },
+            "defects": {
+              "type": "object",
+              "properties": {
+                "estimate": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "ratio": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "lower": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "p_value": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "estimate",
+                "ratio",
+                "lower",
+                "p_value"
+              ],
+              "additionalProperties": false
+            },
+            "dramatic_rigor": {
+              "type": "object",
+              "properties": {
+                "estimate": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "ratio": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "lower": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "p_value": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "estimate",
+                "ratio",
+                "lower",
+                "p_value"
+              ],
+              "additionalProperties": false
+            },
+            "holm_p": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "generalized_gate": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "time",
+            "defects",
+            "dramatic_rigor",
+            "holm_p",
+            "generalized_gate"
+          ],
+          "additionalProperties": false
+        },
+        "T4": {
+          "type": "object",
+          "properties": {
+            "time": {
+              "type": "object",
+              "properties": {
+                "estimate": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "ratio": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "lower": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "p_value": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "estimate",
+                "ratio",
+                "lower",
+                "p_value"
+              ],
+              "additionalProperties": false
+            },
+            "defects": {
+              "type": "object",
+              "properties": {
+                "estimate": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "ratio": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "lower": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "p_value": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "estimate",
+                "ratio",
+                "lower",
+                "p_value"
+              ],
+              "additionalProperties": false
+            },
+            "dramatic_rigor": {
+              "type": "object",
+              "properties": {
+                "estimate": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "ratio": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "lower": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "p_value": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "estimate",
+                "ratio",
+                "lower",
+                "p_value"
+              ],
+              "additionalProperties": false
+            },
+            "holm_p": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "generalized_gate": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "time",
+            "defects",
+            "dramatic_rigor",
+            "holm_p",
+            "generalized_gate"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "overall",
+        "T1",
+        "T2",
+        "T3",
+        "T4"
+      ],
+      "additionalProperties": false
+    },
+    "intervals": {
+      "type": "object",
+      "properties": {
+        "bootstrap_draw_sha256": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "overall": {
+          "type": "object",
+          "properties": {
+            "time": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "minItems": 2,
+                  "maxItems": 2
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "defects": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "minItems": 2,
+                  "maxItems": 2
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "time_ratio": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "minItems": 2,
+                  "maxItems": 2
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "defect_ratio": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "minItems": 2,
+                  "maxItems": 2
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "dramatic_rigor": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "minItems": 2,
+                  "maxItems": 2
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "time",
+            "defects",
+            "time_ratio",
+            "defect_ratio",
+            "dramatic_rigor"
+          ],
+          "additionalProperties": false
+        },
+        "T1": {
+          "type": "object",
+          "properties": {
+            "time": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "minItems": 2,
+                  "maxItems": 2
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "defects": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "minItems": 2,
+                  "maxItems": 2
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "time_ratio": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "minItems": 2,
+                  "maxItems": 2
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "defect_ratio": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "minItems": 2,
+                  "maxItems": 2
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "dramatic_rigor": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "minItems": 2,
+                  "maxItems": 2
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "time",
+            "defects",
+            "time_ratio",
+            "defect_ratio",
+            "dramatic_rigor"
+          ],
+          "additionalProperties": false
+        },
+        "T2": {
+          "type": "object",
+          "properties": {
+            "time": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "minItems": 2,
+                  "maxItems": 2
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "defects": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "minItems": 2,
+                  "maxItems": 2
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "time_ratio": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "minItems": 2,
+                  "maxItems": 2
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "defect_ratio": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "minItems": 2,
+                  "maxItems": 2
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "dramatic_rigor": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "minItems": 2,
+                  "maxItems": 2
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "time",
+            "defects",
+            "time_ratio",
+            "defect_ratio",
+            "dramatic_rigor"
+          ],
+          "additionalProperties": false
+        },
+        "T3": {
+          "type": "object",
+          "properties": {
+            "time": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "minItems": 2,
+                  "maxItems": 2
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "defects": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "minItems": 2,
+                  "maxItems": 2
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "time_ratio": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "minItems": 2,
+                  "maxItems": 2
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "defect_ratio": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "minItems": 2,
+                  "maxItems": 2
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "dramatic_rigor": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "minItems": 2,
+                  "maxItems": 2
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "time",
+            "defects",
+            "time_ratio",
+            "defect_ratio",
+            "dramatic_rigor"
+          ],
+          "additionalProperties": false
+        },
+        "T4": {
+          "type": "object",
+          "properties": {
+            "time": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "minItems": 2,
+                  "maxItems": 2
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "defects": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "minItems": 2,
+                  "maxItems": 2
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "time_ratio": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "minItems": 2,
+                  "maxItems": 2
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "defect_ratio": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "minItems": 2,
+                  "maxItems": 2
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "dramatic_rigor": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "minItems": 2,
+                  "maxItems": 2
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "time",
+            "defects",
+            "time_ratio",
+            "defect_ratio",
+            "dramatic_rigor"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "bootstrap_draw_sha256",
+        "overall",
+        "T1",
+        "T2",
+        "T3",
+        "T4"
+      ],
+      "additionalProperties": false
+    },
+    "ceilings": {
+      "type": "object",
+      "properties": {
+        "elapsed_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "total_tokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "revision_seconds": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "attempts": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "money_minor": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "currency": {
+          "pattern": "^[A-Z]{3}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "elapsed_ms",
+        "total_tokens",
+        "revision_seconds",
+        "attempts",
+        "money_minor",
+        "currency"
+      ],
+      "additionalProperties": false
+    },
+    "gate_failures": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "minItems": 0,
+      "uniqueItems": true
+    },
+    "verdict": {
+      "enum": [
+        "PASSED_ON_REGISTERED_SUITE",
+        "FAILED_GATE",
+        "INCONCLUSIVE",
+        "NOT_RUN"
+      ]
+    }
+  },
+  "required": [
+    "v",
+    "protocol_sha256",
+    "case_counts",
+    "run_counts",
+    "missing_counts",
+    "opportunities",
+    "residuals",
+    "false_positives",
+    "recall",
+    "precision",
+    "approval_rate",
+    "human_minutes",
+    "quality_medians",
+    "alpha_ordinal",
+    "paired_contrasts",
+    "intervals",
+    "ceilings",
+    "gate_failures",
+    "verdict"
+  ],
+  "additionalProperties": false
+}

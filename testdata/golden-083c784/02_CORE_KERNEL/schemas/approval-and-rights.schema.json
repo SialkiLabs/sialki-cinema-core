@@ -1,0 +1,171 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sialki.invalid/cinema/1.1.0/approval-and-rights.schema.json",
+  "title": "Human approvals, rights clearance and revocation tombstones",
+  "oneOf": [{"$ref": "#/$defs/approval"}, {"$ref": "#/$defs/right"}, {"$ref": "#/$defs/tombstone"}, {"$ref": "#/$defs/participant_safety_review"}, {"$ref": "#/$defs/fact_check_disposition"}, {"$ref": "#/$defs/effectiveness_evaluation"}],
+  "$defs": {
+    "approval_type": {"enum": ["story_contract_lock", "script_lock", "visual_canon_lock", "rights_consent_clearance", "physical_safety_legal_clearance", "cost_admission", "generation_release", "final_export_release"]},
+    "human": {
+      "type": "object", "additionalProperties": false, "required": ["approver_type", "human_id", "authority"],
+      "properties": {"approver_type": {"const": "human"}, "human_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"}, "authority": {"enum": ["founder", "production_authority", "rights_authority", "safety_authority", "approving_body_delegate"]}}
+    },
+    "revocation": {
+      "type": "object", "additionalProperties": false, "required": ["tombstone_id", "revoked_at", "reason", "revoked_by"],
+      "properties": {"tombstone_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"}, "revoked_at": {"$ref": "artifact-envelope.schema.json#/$defs/timestamp"}, "reason": {"$ref": "artifact-envelope.schema.json#/$defs/text"}, "revoked_by": {"$ref": "#/$defs/human"}}
+    },
+    "scope": {
+      "type": "object", "additionalProperties": false, "required": ["format", "operations", "artifact_ids"],
+      "properties": {"format": {"$ref": "artifact-envelope.schema.json#/$defs/format"}, "operations": {"type": "array", "minItems": 1, "maxItems": 8, "uniqueItems": true, "items": {"enum": ["lock", "rights_use", "physical_production", "reserve_cost", "generate", "export", "publish", "archive"]}}, "artifact_ids": {"$ref": "artifact-envelope.schema.json#/$defs/id_list", "minItems": 1}}
+    },
+    "provider": {"enum": ["vertex_ai", "qoder_hosted", "approved_media_connector", "google_veo", "bytedance_seedance", "kuaishou_kling", "runway", "adobe_firefly", "local_open_weights"]},
+    "voice_rights_ref": {
+      "type": "object", "additionalProperties": false, "required": ["rights_record_id", "right_kind", "record_revision"],
+      "properties": {"rights_record_id": {"$ref": "artifact-envelope.schema.json#/$defs/id", "pattern": "^RGT-"}, "right_kind": {"const": "voice"}, "record_revision": {"$ref": "artifact-envelope.schema.json#/$defs/revision_ref"}}
+    },
+    "cost_terms": {
+      "type": "object", "additionalProperties": false,
+      "required": ["provider", "workload", "currency", "maximum_paid_amount", "valid_until", "paid_fallback", "coverage_evidence_refs"],
+      "properties": {"provider": {"$ref": "#/$defs/provider"}, "workload": {"$ref": "artifact-envelope.schema.json#/$defs/text"}, "currency": {"type": "string", "pattern": "^[A-Z]{3}$"}, "maximum_paid_amount": {"type": "string", "pattern": "^(0|[1-9][0-9]{0,11})\\.[0-9]{2}$"}, "valid_until": {"$ref": "artifact-envelope.schema.json#/$defs/timestamp"}, "paid_fallback": {"const": false}, "coverage_evidence_refs": {"$ref": "artifact-envelope.schema.json#/$defs/id_list", "minItems": 1}}
+    },
+    "approval": {
+      "type": "object", "additionalProperties": false,
+      "required": ["record_type", "schema_version", "project_id", "approval_id", "approval_type", "subject", "approver", "status", "issued_at", "expires_at", "scope", "policy_version", "evidence_refs", "decision_reason", "revocation", "cost_terms"],
+      "properties": {
+        "record_type": {"const": "approval"}, "schema_version": {"enum": ["1.0.0", "1.1.0"]},
+        "project_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"}, "approval_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"},
+        "approval_type": {"$ref": "#/$defs/approval_type"}, "subject": {"$ref": "artifact-envelope.schema.json#/$defs/revision_ref"}, "approver": {"$ref": "#/$defs/human"},
+        "status": {"enum": ["ACTIVE", "SUSPENDED", "EXPIRED", "REVOKED"]}, "issued_at": {"$ref": "artifact-envelope.schema.json#/$defs/timestamp"},
+        "expires_at": {"oneOf": [{"$ref": "artifact-envelope.schema.json#/$defs/timestamp"}, {"type": "null"}]},
+        "scope": {"$ref": "#/$defs/scope"}, "policy_version": {"enum": ["1.0.0", "1.1.0"]}, "evidence_refs": {"$ref": "artifact-envelope.schema.json#/$defs/id_list", "minItems": 1},
+        "decision_reason": {"$ref": "artifact-envelope.schema.json#/$defs/text"},
+        "revocation": {"oneOf": [{"$ref": "#/$defs/revocation"}, {"type": "null"}]}, "cost_terms": {"oneOf": [{"$ref": "#/$defs/cost_terms"}, {"type": "null"}]}
+      },
+      "allOf": [
+        {"if": {"properties": {"status": {"const": "REVOKED"}}}, "then": {"properties": {"revocation": {"$ref": "#/$defs/revocation"}}}, "else": {"properties": {"revocation": {"type": "null"}}}},
+        {"if": {"properties": {"approval_type": {"const": "cost_admission"}}}, "then": {"properties": {"cost_terms": {"$ref": "#/$defs/cost_terms"}}}, "else": {"properties": {"cost_terms": {"type": "null"}}}},
+        {"if": {"properties": {"approval_type": {"enum": ["story_contract_lock", "script_lock", "visual_canon_lock"]}}}, "then": {"properties": {"scope": {"properties": {"operations": {"const": ["lock"]}}}}}},
+        {"if": {"properties": {"approval_type": {"const": "rights_consent_clearance"}}}, "then": {"properties": {"scope": {"properties": {"operations": {"const": ["rights_use"]}}}}}},
+        {"if": {"properties": {"approval_type": {"const": "physical_safety_legal_clearance"}}}, "then": {"properties": {"scope": {"properties": {"operations": {"const": ["physical_production"]}}}}}},
+        {"if": {"properties": {"approval_type": {"const": "cost_admission"}}}, "then": {"properties": {"scope": {"properties": {"operations": {"const": ["reserve_cost"]}}}}}},
+        {"if": {"properties": {"approval_type": {"const": "generation_release"}}}, "then": {"properties": {"scope": {"properties": {"operations": {"const": ["generate"]}}}}}},
+        {"if": {"properties": {"approval_type": {"const": "final_export_release"}}}, "then": {"properties": {"scope": {"properties": {"operations": {"contains": {"const": "export"}, "items": {"enum": ["export", "publish", "archive"]}}}}}}}
+      ]
+    },
+    "right_scope": {
+      "type": "object", "additionalProperties": false,
+      "required": ["territories", "media", "purposes", "start_at", "end_at", "provider_routes", "attribution"],
+      "properties": {"territories": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "pattern": "^(WORLDWIDE|[A-Z]{2})$"}}, "media": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"enum": ["text", "image", "video", "audio", "performance", "training", "rag"]}}, "purposes": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"enum": ["local_authoring", "development", "production", "generation", "distribution", "archival", "training", "rag"]}}, "start_at": {"$ref": "artifact-envelope.schema.json#/$defs/timestamp"}, "end_at": {"oneOf": [{"$ref": "artifact-envelope.schema.json#/$defs/timestamp"}, {"type": "null"}]}, "provider_routes": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"enum": ["local_only", "qoder_hosted", "vertex_ai", "approved_media_connector"]}}, "attribution": {"$ref": "artifact-envelope.schema.json#/$defs/text"}}
+    },
+    "right": {
+      "type": "object", "additionalProperties": false,
+      "required": ["record_type", "schema_version", "project_id", "rights_record_id", "subject", "right_kind", "consent_status", "rights_status", "scope", "holder_id", "evidence_refs", "verified_by", "verified_at", "cultural_gate", "revocation"],
+      "properties": {
+        "record_type": {"const": "right"}, "schema_version": {"enum": ["1.0.0", "1.1.0"]}, "project_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"}, "rights_record_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"},
+        "subject": {"$ref": "artifact-envelope.schema.json#/$defs/revision_ref"}, "right_kind": {"enum": ["original_authorship", "source_license", "participant", "likeness", "voice", "archive", "performance", "cultural_training_rag"]},
+        "consent_status": {"enum": ["NOT_REQUIRED", "PENDING", "VERIFIED_ACTIVE", "EXPIRED", "REVOKED"]}, "rights_status": {"enum": ["PENDING", "CLEARED", "EXPIRED", "REVOKED"]},
+        "scope": {"$ref": "#/$defs/right_scope"}, "holder_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"}, "evidence_refs": {"$ref": "artifact-envelope.schema.json#/$defs/id_list"},
+        "verified_by": {"oneOf": [{"$ref": "#/$defs/human"}, {"type": "null"}]}, "verified_at": {"oneOf": [{"$ref": "artifact-envelope.schema.json#/$defs/timestamp"}, {"type": "null"}]},
+        "cultural_gate": {"oneOf": [{"$ref": "#/$defs/cultural_gate"}, {"type": "null"}]}, "revocation": {"oneOf": [{"$ref": "#/$defs/revocation"}, {"type": "null"}]}
+      },
+      "allOf": [
+        {"if": {"anyOf": [{"properties": {"consent_status": {"const": "VERIFIED_ACTIVE"}}}, {"properties": {"rights_status": {"const": "CLEARED"}}}]}, "then": {"properties": {"verified_by": {"$ref": "#/$defs/human"}, "verified_at": {"$ref": "artifact-envelope.schema.json#/$defs/timestamp"}, "evidence_refs": {"minItems": 1}}}},
+        {"if": {"anyOf": [{"properties": {"consent_status": {"const": "REVOKED"}}}, {"properties": {"rights_status": {"const": "REVOKED"}}}]}, "then": {"properties": {"revocation": {"$ref": "#/$defs/revocation"}}}, "else": {"properties": {"revocation": {"type": "null"}}}},
+        {"if": {"properties": {"right_kind": {"const": "cultural_training_rag"}}}, "then": {"properties": {"cultural_gate": {"$ref": "#/$defs/cultural_gate"}, "consent_status": {"not": {"const": "NOT_REQUIRED"}}}}, "else": {"properties": {"cultural_gate": {"type": "null"}}}},
+        {"if": {"properties": {"right_kind": {"enum": ["participant", "likeness", "voice"]}}}, "then": {"properties": {"consent_status": {"not": {"const": "NOT_REQUIRED"}}}}},
+        {"if": {"properties": {"right_kind": {"enum": ["participant", "likeness", "voice", "cultural_training_rag"]}, "rights_status": {"const": "CLEARED"}}}, "then": {"properties": {"consent_status": {"const": "VERIFIED_ACTIVE"}}}}
+      ]
+    },
+    "cultural_gate": {
+      "type": "object", "additionalProperties": false, "required": ["approving_body_id", "signoff_approval_id", "rls_policy_id", "service_policy_id"],
+      "properties": {"approving_body_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"}, "signoff_approval_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"}, "rls_policy_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"}, "service_policy_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"}}
+    },
+    "tombstone": {
+      "type": "object", "additionalProperties": false,
+      "required": ["record_type", "schema_version", "project_id", "tombstone_id", "subject", "revoked_record_ids", "issued_at", "issued_by", "reason", "deny_operations", "replica_ids", "acknowledged_replica_ids", "deletion_state", "purge_evidence_refs"],
+      "properties": {"record_type": {"const": "tombstone"}, "schema_version": {"enum": ["1.0.0", "1.1.0"]}, "project_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"}, "tombstone_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"}, "subject": {"$ref": "artifact-envelope.schema.json#/$defs/revision_ref"}, "revoked_record_ids": {"$ref": "artifact-envelope.schema.json#/$defs/id_list", "minItems": 1}, "issued_at": {"$ref": "artifact-envelope.schema.json#/$defs/timestamp"}, "issued_by": {"$ref": "#/$defs/human"}, "reason": {"$ref": "artifact-envelope.schema.json#/$defs/text"}, "deny_operations": {"const": ["read_for_use", "generate", "export", "publish", "train", "rag"]}, "replica_ids": {"$ref": "artifact-envelope.schema.json#/$defs/id_list"}, "acknowledged_replica_ids": {"$ref": "artifact-envelope.schema.json#/$defs/id_list"}, "deletion_state": {"enum": ["DENY_ACTIVE_PURGE_PENDING", "PURGED_ALL_KNOWN_REPLICAS"]}, "purge_evidence_refs": {"type": "array", "maxItems": 10000, "uniqueItems": true, "items": {"$ref": "artifact-envelope.schema.json#/$defs/revision_ref"}}},
+      "allOf": [{"if": {"properties": {"deletion_state": {"const": "PURGED_ALL_KNOWN_REPLICAS"}}}, "then": {"properties": {"purge_evidence_refs": {"minItems": 1}}}}]
+    },
+    "participant_safety_review": {
+      "type": "object", "additionalProperties": false,
+      "required": ["record_type", "schema_version", "project_id", "safety_review_id", "participant_id", "hazard_assessment", "safeguards", "medical_emergency_plan", "disposition", "signed_by", "signed_at", "signer_authentication_evidence_id", "evidence_refs", "approval_ref"],
+      "properties": {
+        "record_type": {"const": "participant_safety_review"},
+        "schema_version": {"enum": ["1.0.0", "1.1.0"]},
+        "project_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"},
+        "safety_review_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"},
+        "participant_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"},
+        "hazard_assessment": {"$ref": "artifact-envelope.schema.json#/$defs/text"},
+        "safeguards": {"type": "array", "minItems": 1, "maxItems": 1000, "items": {"$ref": "artifact-envelope.schema.json#/$defs/text"}},
+        "medical_emergency_plan": {"$ref": "artifact-envelope.schema.json#/$defs/text"},
+        "disposition": {"enum": ["CONDITIONAL", "APPROVED", "REJECTED"]},
+        "signed_by": {"$ref": "#/$defs/human"},
+        "signed_at": {"$ref": "artifact-envelope.schema.json#/$defs/timestamp"},
+        "signer_authentication_evidence_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"},
+        "evidence_refs": {"$ref": "artifact-envelope.schema.json#/$defs/id_list", "minItems": 1},
+        "approval_ref": {"oneOf": [{"$ref": "artifact-envelope.schema.json#/$defs/id"}, {"type": "null"}]}
+      },
+      "allOf": [
+        {"if": {"properties": {"disposition": {"const": "APPROVED"}}}, "then": {"properties": {"approval_ref": {"$ref": "artifact-envelope.schema.json#/$defs/id"}}}}
+      ]
+    },
+    "fact_check_disposition": {
+      "type": "object", "additionalProperties": false,
+      "required": ["record_type", "schema_version", "project_id", "claim_id", "status", "disposition", "supporting_evidence_ids", "contradicting_evidence_ids", "factcheck_approval_id", "reviewed_at", "reviewed_by", "signer_authentication_evidence_id"],
+      "properties": {
+        "record_type": {"const": "fact_check_disposition"},
+        "schema_version": {"enum": ["1.0.0", "1.1.0"]},
+        "project_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"},
+        "claim_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"},
+        "status": {"enum": ["UNVERIFIED", "VERIFIED", "DISPUTED", "WITHDRAWN"]},
+        "disposition": {"enum": ["CONFIRMED", "REFUTED", "UNRESOLVED", "DISPUTED"]},
+        "supporting_evidence_ids": {"$ref": "artifact-envelope.schema.json#/$defs/id_list"},
+        "contradicting_evidence_ids": {"$ref": "artifact-envelope.schema.json#/$defs/id_list"},
+        "factcheck_approval_id": {"oneOf": [{"$ref": "artifact-envelope.schema.json#/$defs/id"}, {"type": "null"}]},
+        "reviewed_at": {"$ref": "artifact-envelope.schema.json#/$defs/timestamp"},
+        "reviewed_by": {"$ref": "#/$defs/human"},
+        "signer_authentication_evidence_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"}
+      },
+      "allOf": [
+        {"if": {"properties": {"status": {"const": "VERIFIED"}}}, "then": {"properties": {"disposition": {"const": "CONFIRMED"}, "supporting_evidence_ids": {"minItems": 1}, "factcheck_approval_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"}}}}
+      ]
+    },
+    "effectiveness_evaluation": {
+      "type": "object", "additionalProperties": false,
+      "required": ["record_type", "schema_version", "evaluation_id", "subject_ref", "approval_or_right_id", "decision_context_sha256", "check_stage", "checked_at", "status", "identity_valid", "scope_matches", "expired", "revoked", "tombstoned", "verdict", "blocking_reasons"],
+      "properties": {
+        "record_type": {"const": "effectiveness_evaluation"},
+        "schema_version": {"enum": ["1.0.0", "1.1.0"]},
+        "evaluation_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"},
+        "subject_ref": {"$ref": "artifact-envelope.schema.json#/$defs/revision_ref"},
+        "approval_or_right_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"},
+        "decision_context_sha256": {"$ref": "artifact-envelope.schema.json#/$defs/sha256"},
+        "check_stage": {"enum": ["ADMISSION", "PRE_EFFECT"]},
+        "checked_at": {"$ref": "artifact-envelope.schema.json#/$defs/timestamp"},
+        "status": {"enum": ["ACTIVE", "SUSPENDED", "EXPIRED", "REVOKED"]},
+        "identity_valid": {"type": "boolean"},
+        "scope_matches": {"type": "boolean"},
+        "expired": {"type": "boolean"},
+        "revoked": {"type": "boolean"},
+        "tombstoned": {"type": "boolean"},
+        "verdict": {"enum": ["EFFECTIVE", "SUSPENDED", "DENIED"]},
+        "blocking_reasons": {"type": "array", "maxItems": 1000, "items": {"$ref": "artifact-envelope.schema.json#/$defs/text"}}
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "identity_valid": {"const": true},
+              "scope_matches": {"const": true},
+              "expired": {"const": false},
+              "revoked": {"const": false},
+              "tombstoned": {"const": false},
+              "status": {"const": "ACTIVE"}
+            }
+          },
+          "then": {"properties": {"verdict": {"const": "EFFECTIVE"}, "blocking_reasons": {"maxItems": 0}}},
+          "else": {"properties": {"verdict": {"enum": ["SUSPENDED", "DENIED"]}, "blocking_reasons": {"minItems": 1}}}
+        }
+      ]
+    }
+  }
+}

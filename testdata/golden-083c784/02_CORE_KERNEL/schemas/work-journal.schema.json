@@ -1,0 +1,238 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sialki.invalid/cinema/1.1.0/work-journal.schema.json",
+  "title": "Durable work, lease, invalidation and routing contracts",
+  "type": "object", "additionalProperties": false,
+  "required": ["schema_version", "project_id", "journal_id", "sequence", "previous_event_sha256", "event_sha256", "workflow_state", "workflow_transitions", "work_items", "transitions", "invalidation_reports"],
+  "properties": {"schema_version": {"enum": ["1.0.0", "1.1.0"]}, "project_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"}, "journal_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"}, "sequence": {"type": "integer", "minimum": 1, "maximum": 9007199254740991}, "previous_event_sha256": {"oneOf": [{"$ref": "artifact-envelope.schema.json#/$defs/sha256"}, {"type": "null"}]}, "event_sha256": {"$ref": "artifact-envelope.schema.json#/$defs/sha256"}, "workflow_state": {"$ref": "#/$defs/workflow_state"}, "workflow_transitions": {"type": "array", "maxItems": 10000, "items": {"$ref": "#/$defs/workflow_transition"}}, "work_items": {"type": "array", "maxItems": 10000, "items": {"$ref": "#/$defs/work_item"}}, "transitions": {"type": "array", "maxItems": 10000, "items": {"$ref": "#/$defs/transition"}}, "invalidation_reports": {"type": "array", "maxItems": 10000, "items": {"$ref": "#/$defs/invalidation"}}},
+  "allOf": [{"if": {"properties": {"sequence": {"const": 1}}}, "then": {"properties": {"previous_event_sha256": {"type": "null"}}}, "else": {"properties": {"previous_event_sha256": {"$ref": "artifact-envelope.schema.json#/$defs/sha256"}}}}],
+  "$defs": {
+    "work_state": {"enum": ["READY", "RUNNING", "BLOCKED", "SUCCEEDED", "FAILED", "CANCELLED", "UNKNOWN"]},
+    "workflow_state": {"enum": ["INTAKE", "RESEARCH_RIGHTS_TRIAGE", "DEVELOPMENT", "STORY_CONTRACT_REVIEW", "HUMAN_STORY_LOCK", "DRAFT", "DETERMINISTIC_PREFLIGHT", "BLIND_INDEPENDENT_REVIEW", "REVISION", "HUMAN_ADJUDICATION", "HUMAN_SCRIPT_LOCK", "PHYSICAL_PREPRODUCTION", "AI_PREPRODUCTION", "INTEGRATION_REVIEW", "HUMAN_PRODUCTION_CLEARANCE", "VERIFIED_HANDOFF"]},
+    "workflow_transition": {
+      "type": "object", "additionalProperties": false,
+      "required": ["transition_id", "from_state", "to_state", "at", "input_revisions", "output_revisions", "approval_ids", "validator_report", "human_decision_ref", "actor_seat"],
+      "properties": {
+        "transition_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"}, "from_state": {"$ref": "#/$defs/workflow_state"}, "to_state": {"$ref": "#/$defs/workflow_state"}, "at": {"$ref": "artifact-envelope.schema.json#/$defs/timestamp"},
+        "input_revisions": {"type": "array", "minItems": 1, "maxItems": 10000, "uniqueItems": true, "items": {"$ref": "artifact-envelope.schema.json#/$defs/revision_ref"}}, "output_revisions": {"type": "array", "minItems": 1, "maxItems": 10000, "uniqueItems": true, "items": {"$ref": "artifact-envelope.schema.json#/$defs/revision_ref"}},
+        "approval_ids": {"$ref": "artifact-envelope.schema.json#/$defs/id_list"}, "validator_report": {"oneOf": [{"$ref": "artifact-envelope.schema.json#/$defs/revision_ref"}, {"type": "null"}]}, "human_decision_ref": {"oneOf": [{"$ref": "artifact-envelope.schema.json#/$defs/revision_ref"}, {"type": "null"}]}, "actor_seat": {"const": 0}
+      },
+      "oneOf": [
+        {"properties": {"from_state": {"const": "INTAKE"}, "to_state": {"const": "RESEARCH_RIGHTS_TRIAGE"}}},
+        {"properties": {"from_state": {"const": "RESEARCH_RIGHTS_TRIAGE"}, "to_state": {"const": "DEVELOPMENT"}}},
+        {"properties": {"from_state": {"const": "DEVELOPMENT"}, "to_state": {"const": "STORY_CONTRACT_REVIEW"}}},
+        {"properties": {"from_state": {"const": "STORY_CONTRACT_REVIEW"}, "to_state": {"enum": ["HUMAN_STORY_LOCK", "DEVELOPMENT"]}}},
+        {"properties": {"from_state": {"const": "HUMAN_STORY_LOCK"}, "to_state": {"const": "DRAFT"}}},
+        {"properties": {"from_state": {"const": "DRAFT"}, "to_state": {"const": "DETERMINISTIC_PREFLIGHT"}}},
+        {"properties": {"from_state": {"const": "DETERMINISTIC_PREFLIGHT"}, "to_state": {"enum": ["BLIND_INDEPENDENT_REVIEW", "REVISION"]}}},
+        {"properties": {"from_state": {"const": "BLIND_INDEPENDENT_REVIEW"}, "to_state": {"enum": ["HUMAN_SCRIPT_LOCK", "REVISION", "HUMAN_ADJUDICATION"]}}},
+        {"properties": {"from_state": {"const": "REVISION"}, "to_state": {"enum": ["DETERMINISTIC_PREFLIGHT", "DEVELOPMENT"]}}},
+        {"properties": {"from_state": {"const": "HUMAN_ADJUDICATION"}, "to_state": {"enum": ["HUMAN_SCRIPT_LOCK", "REVISION", "DEVELOPMENT"]}}},
+        {"properties": {"from_state": {"const": "HUMAN_SCRIPT_LOCK"}, "to_state": {"enum": ["PHYSICAL_PREPRODUCTION", "AI_PREPRODUCTION"]}}},
+        {"properties": {"from_state": {"const": "PHYSICAL_PREPRODUCTION"}, "to_state": {"enum": ["AI_PREPRODUCTION", "INTEGRATION_REVIEW"]}}},
+        {"properties": {"from_state": {"const": "AI_PREPRODUCTION"}, "to_state": {"const": "INTEGRATION_REVIEW"}}},
+        {"properties": {"from_state": {"const": "INTEGRATION_REVIEW"}, "to_state": {"enum": ["HUMAN_PRODUCTION_CLEARANCE", "DEVELOPMENT", "PHYSICAL_PREPRODUCTION", "AI_PREPRODUCTION"]}}},
+        {"properties": {"from_state": {"const": "HUMAN_PRODUCTION_CLEARANCE"}, "to_state": {"const": "VERIFIED_HANDOFF"}}}
+      ],
+      "allOf": [
+        {"if": {"properties": {"from_state": {"enum": ["HUMAN_STORY_LOCK", "HUMAN_SCRIPT_LOCK", "HUMAN_PRODUCTION_CLEARANCE"]}}}, "then": {"properties": {"approval_ids": {"minItems": 1}, "human_decision_ref": {"$ref": "artifact-envelope.schema.json#/$defs/revision_ref"}}}},
+        {"if": {"properties": {"from_state": {"const": "HUMAN_ADJUDICATION"}}}, "then": {"properties": {"human_decision_ref": {"$ref": "artifact-envelope.schema.json#/$defs/revision_ref"}}}},
+        {"if": {"properties": {"to_state": {"enum": ["BLIND_INDEPENDENT_REVIEW", "HUMAN_SCRIPT_LOCK", "HUMAN_PRODUCTION_CLEARANCE", "VERIFIED_HANDOFF"]}}}, "then": {"properties": {"validator_report": {"$ref": "artifact-envelope.schema.json#/$defs/revision_ref"}}}}
+      ]
+    },
+    "handoff": {"type": "string", "minLength": 1, "maxLength": 149, "pattern": "^[ -~]+$", "description": "ASCII pointer-only transport, capped at 149 UTF-8 bytes; not a replacement for the final manifest. Phase 3 must additionally check the actual host tokenizer yields fewer than 150 tokens."},
+    "lease": {"type": "object", "additionalProperties": false, "required": ["lease_id", "holder_run_id", "fencing_token", "acquired_at", "expires_at", "expected_input_manifest_sha256"], "properties": {"lease_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"}, "holder_run_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"}, "fencing_token": {"type": "integer", "minimum": 1, "maximum": 9007199254740991}, "acquired_at": {"$ref": "artifact-envelope.schema.json#/$defs/timestamp"}, "expires_at": {"$ref": "artifact-envelope.schema.json#/$defs/timestamp"}, "expected_input_manifest_sha256": {"$ref": "artifact-envelope.schema.json#/$defs/sha256"}}},
+    "completion": {"type": "object", "additionalProperties": false, "required": ["final_manifest", "validator_report", "handoff", "handoff_token_count", "tokenizer_id"], "properties": {"final_manifest": {"$ref": "artifact-envelope.schema.json#/$defs/revision_ref"}, "validator_report": {"$ref": "artifact-envelope.schema.json#/$defs/revision_ref"}, "handoff": {"$ref": "#/$defs/handoff"}, "handoff_token_count": {"type": "integer", "minimum": 1, "maximum": 149}, "tokenizer_id": {"type": "string", "minLength": 1, "maxLength": 128}}},
+    "outcome": {"type": "object", "additionalProperties": false, "required": ["provider_request_id", "state", "reconciliation_evidence_ref", "retry_authorized"], "properties": {"provider_request_id": {"type": "string", "minLength": 1, "maxLength": 256}, "state": {"enum": ["UNRESOLVED", "CONFIRMED_SUCCEEDED", "CONFIRMED_FAILED_NO_EFFECT", "CONFIRMED_CANCELLED"]}, "reconciliation_evidence_ref": {"oneOf": [{"$ref": "artifact-envelope.schema.json#/$defs/revision_ref"}, {"type": "null"}]}, "retry_authorized": {"type": "boolean"}}, "allOf": [{"if": {"properties": {"state": {"const": "UNRESOLVED"}}}, "then": {"properties": {"retry_authorized": {"const": false}, "reconciliation_evidence_ref": {"type": "null"}}}, "else": {"properties": {"reconciliation_evidence_ref": {"$ref": "artifact-envelope.schema.json#/$defs/revision_ref"}}}}, {"if": {"properties": {"state": {"const": "CONFIRMED_SUCCEEDED"}}}, "then": {"properties": {"retry_authorized": {"const": false}}}}]},
+    "reservation": {"type": "object", "additionalProperties": false, "required": ["reservation_id", "cost_approval_id", "currency", "maximum_exposure", "provider", "coverage_evidence_ids", "expires_at", "paid_fallback"], "properties": {"reservation_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"}, "cost_approval_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"}, "currency": {"type": "string", "pattern": "^[A-Z]{3}$"}, "maximum_exposure": {"type": "string", "pattern": "^(0|[1-9][0-9]{0,11})\\.[0-9]{2}$"}, "provider": {"enum": ["vertex_ai", "qoder_hosted", "approved_media_connector", "google_veo", "bytedance_seedance", "kuaishou_kling", "runway", "adobe_firefly", "local_open_weights"]}, "coverage_evidence_ids": {"$ref": "artifact-envelope.schema.json#/$defs/id_list", "minItems": 1}, "expires_at": {"$ref": "artifact-envelope.schema.json#/$defs/timestamp"}, "paid_fallback": {"const": false}}},
+    "work_item": {
+      "type": "object", "additionalProperties": false,
+      "required": ["work_item_id", "dag_node_id", "depends_on_work_items", "input_revisions", "input_manifest_sha256", "assigned_creator", "state", "attempt", "max_attempts", "revision_cycle", "max_revision_cycles", "deadline", "lease", "completion", "block_reason", "external_outcome", "cost_reservation", "cancel_requested", "deduplication_key"],
+      "properties": {
+        "work_item_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"}, "dag_node_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"}, "depends_on_work_items": {"$ref": "artifact-envelope.schema.json#/$defs/id_list"}, "input_revisions": {"type": "array", "minItems": 1, "maxItems": 10000, "uniqueItems": true, "items": {"$ref": "artifact-envelope.schema.json#/$defs/revision_ref"}}, "input_manifest_sha256": {"$ref": "artifact-envelope.schema.json#/$defs/sha256"}, "assigned_creator": {"$ref": "artifact-envelope.schema.json#/$defs/creator"}, "state": {"$ref": "#/$defs/work_state"},
+        "attempt": {"type": "integer", "minimum": 0, "maximum": 10}, "max_attempts": {"type": "integer", "minimum": 1, "maximum": 10}, "revision_cycle": {"type": "integer", "minimum": 0, "maximum": 8}, "max_revision_cycles": {"type": "integer", "minimum": 0, "maximum": 8}, "deadline": {"$ref": "artifact-envelope.schema.json#/$defs/timestamp"},
+        "lease": {"oneOf": [{"$ref": "#/$defs/lease"}, {"type": "null"}]}, "completion": {"oneOf": [{"$ref": "#/$defs/completion"}, {"type": "null"}]}, "block_reason": {"oneOf": [{"$ref": "artifact-envelope.schema.json#/$defs/text"}, {"type": "null"}]}, "external_outcome": {"oneOf": [{"$ref": "#/$defs/outcome"}, {"type": "null"}]}, "cost_reservation": {"oneOf": [{"$ref": "#/$defs/reservation"}, {"type": "null"}]}, "cancel_requested": {"type": "boolean"}, "deduplication_key": {"$ref": "artifact-envelope.schema.json#/$defs/sha256"}
+      },
+      "allOf": [
+        {"if": {"properties": {"state": {"const": "RUNNING"}}}, "then": {"properties": {"lease": {"$ref": "#/$defs/lease"}, "attempt": {"minimum": 1}, "completion": {"type": "null"}}}, "else": {"properties": {"lease": {"type": "null"}}}},
+        {"if": {"properties": {"state": {"const": "SUCCEEDED"}}}, "then": {"properties": {"completion": {"$ref": "#/$defs/completion"}, "block_reason": {"type": "null"}}}, "else": {"properties": {"completion": {"type": "null"}}}},
+        {"if": {"properties": {"state": {"enum": ["BLOCKED", "FAILED", "CANCELLED", "UNKNOWN"]}}}, "then": {"properties": {"block_reason": {"$ref": "artifact-envelope.schema.json#/$defs/text"}}}, "else": {"properties": {"block_reason": {"type": "null"}}}},
+        {"if": {"properties": {"state": {"const": "UNKNOWN"}}}, "then": {"properties": {"external_outcome": {"allOf": [{"$ref": "#/$defs/outcome"}, {"properties": {"state": {"const": "UNRESOLVED"}}}]}}}, "else": {"properties": {"external_outcome": {"oneOf": [{"type": "null"}, {"allOf": [{"$ref": "#/$defs/outcome"}, {"properties": {"state": {"not": {"const": "UNRESOLVED"}}}}]}]}}}}
+      ]
+    },
+    "transition": {
+      "type": "object", "additionalProperties": false,
+      "required": ["transition_id", "work_item_id", "from", "to", "fencing_token", "at", "reason", "evidence_ref"],
+      "properties": {"transition_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"}, "work_item_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"}, "from": {"$ref": "#/$defs/work_state"}, "to": {"$ref": "#/$defs/work_state"}, "fencing_token": {"type": "integer", "minimum": 0, "maximum": 9007199254740991}, "at": {"$ref": "artifact-envelope.schema.json#/$defs/timestamp"}, "reason": {"$ref": "artifact-envelope.schema.json#/$defs/text"}, "evidence_ref": {"$ref": "artifact-envelope.schema.json#/$defs/revision_ref"}},
+      "allOf": [
+        {"if": {"properties": {"from": {"const": "READY"}}}, "then": {"properties": {"to": {"enum": ["RUNNING", "BLOCKED", "CANCELLED"]}}}},
+        {"if": {"properties": {"from": {"const": "RUNNING"}}}, "then": {"properties": {"to": {"enum": ["SUCCEEDED", "FAILED", "CANCELLED", "BLOCKED", "UNKNOWN"]}, "fencing_token": {"minimum": 1}}}},
+        {"if": {"properties": {"from": {"const": "BLOCKED"}}}, "then": {"properties": {"to": {"enum": ["READY", "CANCELLED"]}}}},
+        {"if": {"properties": {"from": {"const": "FAILED"}}}, "then": {"properties": {"to": {"enum": ["READY", "CANCELLED"]}}}},
+        {"if": {"properties": {"from": {"const": "UNKNOWN"}}}, "then": {"properties": {"to": {"enum": ["SUCCEEDED", "FAILED", "CANCELLED"]}}}},
+        {"if": {"properties": {"from": {"enum": ["SUCCEEDED", "CANCELLED"]}}}, "then": false}
+      ]
+    },
+    "invalidation": {
+      "type": "object", "additionalProperties": false,
+      "required": ["impact_id", "changed_revision", "successor_revision", "cause", "at", "stale_revisions", "suspended_approval_ids", "blocked_work_item_ids", "blocked_export_ids", "rights_tombstone_id", "revalidation_required"],
+      "properties": {"impact_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"}, "changed_revision": {"$ref": "artifact-envelope.schema.json#/$defs/revision_ref"}, "successor_revision": {"oneOf": [{"$ref": "artifact-envelope.schema.json#/$defs/revision_ref"}, {"type": "null"}]}, "cause": {"enum": ["UPSTREAM_SUCCESSOR", "RIGHTS_REVOCATION", "APPROVAL_EXPIRY", "REFERENCE_CHANGED"]}, "at": {"$ref": "artifact-envelope.schema.json#/$defs/timestamp"}, "stale_revisions": {"type": "array", "uniqueItems": true, "maxItems": 100000, "items": {"$ref": "artifact-envelope.schema.json#/$defs/revision_ref"}}, "suspended_approval_ids": {"$ref": "artifact-envelope.schema.json#/$defs/id_list"}, "blocked_work_item_ids": {"$ref": "artifact-envelope.schema.json#/$defs/id_list"}, "blocked_export_ids": {"$ref": "artifact-envelope.schema.json#/$defs/id_list"}, "rights_tombstone_id": {"oneOf": [{"$ref": "artifact-envelope.schema.json#/$defs/id"}, {"type": "null"}]}, "revalidation_required": {"const": true}},
+      "allOf": [{"if": {"properties": {"cause": {"const": "RIGHTS_REVOCATION"}}}, "then": {"properties": {"rights_tombstone_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"}, "successor_revision": {"type": "null"}}}, "else": {"properties": {"rights_tombstone_id": {"type": "null"}}}}, {"if": {"properties": {"cause": {"const": "UPSTREAM_SUCCESSOR"}}}, "then": {"properties": {"successor_revision": {"$ref": "artifact-envelope.schema.json#/$defs/revision_ref"}}}}]
+    },
+    "routing_seat": {
+      "type": "object", "additionalProperties": false,
+      "required": ["seat", "role", "model", "provider", "preloaded_skills", "write_scope"],
+      "properties": {"seat": {"type": "integer", "minimum": 0, "maximum": 4}, "role": {"type": "string", "minLength": 1}, "model": {"type": "string", "minLength": 1}, "provider": {"enum": ["qoder_hosted", "vertex_ai"]}, "preloaded_skills": {"type": "array", "minItems": 1, "maxItems": 2, "uniqueItems": true, "items": {"type": "string", "pattern": "^cine-[a-z0-9]+(?:-[a-z0-9]+)*$"}}, "write_scope": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}}},
+      "oneOf": [
+        {"properties": {"seat": {"const": 0}, "model": {"const": "Kimi-K3.1-Pro"}, "provider": {"const": "qoder_hosted"}}},
+        {"properties": {"seat": {"const": 1}, "model": {"const": "gemini-3.1-pro-preview"}, "provider": {"const": "vertex_ai"}}},
+        {"properties": {"seat": {"enum": [2, 4]}, "model": {"const": "gemini-3.8-flash"}, "provider": {"const": "vertex_ai"}}},
+        {"properties": {"seat": {"const": 3}, "model": {"const": "Qwen4-Max"}, "provider": {"const": "qoder_hosted"}}}
+      ]
+    },
+    "routing_skill": {
+      "type": "object", "additionalProperties": false,
+      "required": ["slug", "phase", "level", "target_seats", "preload_seats", "format_trigger", "skill_byte_budget", "reference_byte_budget", "reference_sections", "depends_on", "lineage", "status"],
+      "properties": {"slug": {"type": "string", "pattern": "^cine-[a-z0-9]+(?:-[a-z0-9]+)*$"}, "phase": {"enum": ["2B", "2C", "2D"]}, "level": {"enum": ["L0", "L1", "L2"]}, "target_seats": {"type": "array", "uniqueItems": true, "minItems": 1, "maxItems": 5, "items": {"type": "integer", "minimum": 0, "maximum": 4}}, "preload_seats": {"type": "array", "uniqueItems": true, "maxItems": 5, "items": {"type": "integer", "minimum": 0, "maximum": 4}}, "format_trigger": {"enum": ["all", "feature", "short", "episodic", "documentary", "stage_play", "commercial"]}, "skill_byte_budget": {"type": "integer", "minimum": 1024, "maximum": 16384}, "reference_byte_budget": {"type": "integer", "minimum": 4096, "maximum": 131072}, "reference_sections": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"enum": ["contract", "workflow", "diagnostics", "exceptions", "examples", "source-map", "provider-capabilities", "human-gates"]}}, "depends_on": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^cine-[a-z0-9]+(?:-[a-z0-9]+)*$"}}, "lineage": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"enum": ["ORIGINAL", "AUDIT_JTYDHR88_MIT", "AUDIT_SMIXS_CC_BY", "AUDIT_EGGUY_MIT", "AUDIT_DENISHUMEN_MIT", "AUDIT_CLAWIC_MIT", "AUDIT_WILDWINTER_MIT", "OPENGATE_BEHAVIOR_ONLY", "OPENSHOTDESIGNER_BEHAVIOR_ONLY", "WITHDRAWN_REQUIREMENTS_ORIGINAL"]}}, "status": {"const": "SCHEDULED_AUTHORING"}},
+      "allOf": [{"if": {"properties": {"level": {"enum": ["L1", "L2"]}}}, "then": {"properties": {"preload_seats": {"maxItems": 0}}}}, {"if": {"properties": {"level": {"const": "L0"}}}, "then": {"properties": {"skill_byte_budget": {"maximum": 2048}}}}, {"if": {"properties": {"level": {"const": "L1"}}}, "then": {"properties": {"skill_byte_budget": {"maximum": 4096}}}}, {"if": {"properties": {"level": {"const": "L2"}}}, "then": {"properties": {"skill_byte_budget": {"maximum": 8192}}}}]
+    },
+    "routing_manifest": {
+      "type": "object", "additionalProperties": false,
+      "required": ["schema_version", "engine", "phase_boundary", "mount_contract", "host_policy", "seats", "correlation_policy", "disclosure", "format_resolution", "skills", "deterministic_resources", "semantic_invariants"],
+      "properties": {
+        "schema_version": {"enum": ["1.0.0", "1.1.0"]}, "engine": {"const": "SIALKI-CINEMA-COUNCIL"}, "phase_boundary": {"const": "2A_CONTRACTS_ONLY"},
+        "mount_contract": {"type": "object", "additionalProperties": false, "required": ["engine_read_only", "project_state_root", "cross_project_writes"], "properties": {"engine_read_only": {"const": true}, "project_state_root": {"const": ".cinema-council/"}, "cross_project_writes": {"const": false}}},
+        "host_policy": {"type": "object", "additionalProperties": false, "required": ["desktop_mode", "team_size", "cloud_collaboration", "canaries_phase", "settings_mutation", "model_fallback", "paid_fallback"], "properties": {"desktop_mode": {"const": "local_only"}, "team_size": {"const": 5}, "cloud_collaboration": {"const": false}, "canaries_phase": {"const": "5"}, "settings_mutation": {"const": false}, "model_fallback": {"const": false}, "paid_fallback": {"const": false}}},
+        "seats": {"type": "array", "minItems": 5, "maxItems": 5, "items": {"$ref": "#/$defs/routing_seat"}, "allOf": [{"contains": {"properties": {"seat": {"const": 0}}}}, {"contains": {"properties": {"seat": {"const": 1}}}}, {"contains": {"properties": {"seat": {"const": 2}}}}, {"contains": {"properties": {"seat": {"const": 3}}}}, {"contains": {"properties": {"seat": {"const": 4}}}}]},
+        "correlation_policy": {"type": "object", "additionalProperties": false, "required": ["same_model_seats", "same_family_seats", "independent_votes", "independent_critic_seat"], "properties": {"same_model_seats": {"const": [2, 4]}, "same_family_seats": {"const": [1, 2, 4]}, "independent_votes": {"const": false}, "independent_critic_seat": {"const": 3}}},
+        "disclosure": {"type": "object", "additionalProperties": false, "required": ["L0", "L1", "L2", "L3", "L4"], "properties": {"L0": {"$ref": "artifact-envelope.schema.json#/$defs/text"}, "L1": {"$ref": "artifact-envelope.schema.json#/$defs/text"}, "L2": {"$ref": "artifact-envelope.schema.json#/$defs/text"}, "L3": {"$ref": "artifact-envelope.schema.json#/$defs/text"}, "L4": {"$ref": "artifact-envelope.schema.json#/$defs/text"}}},
+        "format_resolution": {"type": "object", "additionalProperties": false, "required": ["feature", "short", "episodic", "documentary_observational", "documentary_investigative", "documentary_archival", "stage_play", "commercial_hybrid"], "properties": {"feature": {"const": "feature"}, "short": {"const": "short"}, "episodic": {"const": "episodic"}, "documentary_observational": {"const": "documentary"}, "documentary_investigative": {"const": "documentary"}, "documentary_archival": {"const": "documentary"}, "stage_play": {"const": "stage_play"}, "commercial_hybrid": {"const": "commercial"}}},
+        "skills": {"type": "array", "minItems": 1, "maxItems": 200, "items": {"$ref": "#/$defs/routing_skill"}},
+        "deterministic_resources": {"type": "array", "minItems": 1, "maxItems": 32, "items": {"type": "object", "additionalProperties": false, "required": ["resource_id", "level", "implementation_phase", "runnable", "input_schema", "output_contract"], "properties": {"resource_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"}, "level": {"const": "L4"}, "implementation_phase": {"const": "3"}, "runnable": {"const": false}, "input_schema": {"type": "string", "minLength": 1}, "output_contract": {"$ref": "artifact-envelope.schema.json#/$defs/text"}}}},
+        "semantic_invariants": {"type": "array", "minItems": 18, "uniqueItems": true, "items": {"type": "string", "pattern": "^I-[0-9]{2}$"}}
+      }
+    },
+    "decision_context": {
+      "type": "object", "additionalProperties": false,
+      "required": ["schema_version", "project_id", "decision_at", "check_stage", "operation", "holder_run_id", "current_fencing_token", "records", "graph_complete", "requested_purpose", "requested_medium", "requested_provider", "requested_territory", "retention_until", "model_id", "region", "meter"],
+      "properties": {
+        "schema_version": {"const": "1.1.0"},
+        "project_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"},
+        "decision_at": {"$ref": "artifact-envelope.schema.json#/$defs/timestamp"},
+        "check_stage": {"enum": ["ADMISSION", "PRE_EFFECT"]},
+        "operation": {"enum": ["validate", "lock", "rights_use", "physical_production", "reserve_cost", "generate", "export", "publish", "archive", "train", "rag"]},
+        "holder_run_id": {"oneOf": [{"$ref": "artifact-envelope.schema.json#/$defs/id"}, {"type": "null"}]},
+        "current_fencing_token": {"oneOf": [{"$ref": "#/$defs/lease/properties/fencing_token"}, {"type": "null"}]},
+        "records": {
+          "type": "array", "minItems": 1, "maxItems": 10000, "uniqueItems": true,
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["path", "content_sha256"],
+            "properties": {"path": {"$ref": "artifact-envelope.schema.json#/$defs/relative_path"}, "content_sha256": {"$ref": "artifact-envelope.schema.json#/$defs/sha256"}}
+          }
+        },
+        "graph_complete": {"type": "boolean"},
+        "requested_purpose": {"enum": ["local_authoring", "development", "production", "generation", "distribution", "archival", "training", "rag"]},
+        "requested_medium": {"enum": ["text", "image", "video", "audio", "performance", "training", "rag"]},
+        "requested_provider": {"enum": ["vertex_ai", "qoder_hosted", "approved_media_connector", "google_veo", "bytedance_seedance", "kuaishou_kling", "runway", "adobe_firefly", "local_open_weights", "local_only"]},
+        "requested_territory": {"type": "string", "pattern": "^(WORLDWIDE|[A-Z]{2})$"},
+        "retention_until": {"oneOf": [{"$ref": "artifact-envelope.schema.json#/$defs/timestamp"}, {"type": "null"}]},
+        "model_id": {"oneOf": [{"$ref": "artifact-envelope.schema.json#/$defs/text"}, {"type": "null"}]},
+        "region": {"oneOf": [{"$ref": "artifact-envelope.schema.json#/$defs/text"}, {"type": "null"}]},
+        "meter": {"oneOf": [{"$ref": "artifact-envelope.schema.json#/$defs/text"}, {"type": "null"}]}
+      },
+      "allOf": [{"if": {"properties": {"holder_run_id": {"type": "null"}}}, "then": {"properties": {"current_fencing_token": {"type": "null"}}}, "else": {"properties": {"current_fencing_token": {"$ref": "#/$defs/lease/properties/fencing_token"}}}}]
+    },
+    "runtime_evidence": {
+      "type": "object", "additionalProperties": false,
+      "required": ["record_type", "schema_version", "project_id", "evidence_id", "kind", "subject", "checked_at", "expires_at", "issuer_id", "verified", "content_sha256", "details"],
+      "properties": {
+        "record_type": {"const": "runtime_evidence"},
+        "schema_version": {"const": "1.1.0"},
+        "project_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"},
+        "evidence_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"},
+        "kind": {"enum": ["human_authentication", "coverage", "reconciliation", "replica_purge", "read_confinement", "department_review", "delivery_profile", "prop_duplicate_custody"]},
+        "subject": {"oneOf": [{"$ref": "artifact-envelope.schema.json#/$defs/revision_ref"}, {"type": "null"}]},
+        "checked_at": {"$ref": "artifact-envelope.schema.json#/$defs/timestamp"},
+        "expires_at": {"oneOf": [{"$ref": "artifact-envelope.schema.json#/$defs/timestamp"}, {"type": "null"}]},
+        "issuer_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"},
+        "verified": {"const": true},
+        "content_sha256": {"$ref": "artifact-envelope.schema.json#/$defs/sha256"},
+        "details": {"oneOf": [
+          {"$ref": "#/$defs/human_authentication_details"},
+          {"$ref": "#/$defs/coverage_details"},
+          {"$ref": "#/$defs/reconciliation_details"},
+          {"$ref": "#/$defs/replica_purge_details"},
+          {"$ref": "#/$defs/read_confinement_details"},
+          {"$ref": "#/$defs/department_review_details"},
+          {"$ref": "#/$defs/delivery_profile_details"},
+          {"$ref": "#/$defs/prop_duplicate_custody_details"}
+        ]}
+      },
+      "allOf": [
+        {"if": {"properties": {"kind": {"const": "human_authentication"}}}, "then": {"properties": {"details": {"$ref": "#/$defs/human_authentication_details"}}}},
+        {"if": {"properties": {"kind": {"const": "coverage"}}}, "then": {"properties": {"details": {"$ref": "#/$defs/coverage_details"}}}},
+        {"if": {"properties": {"kind": {"const": "reconciliation"}}}, "then": {"properties": {"details": {"$ref": "#/$defs/reconciliation_details"}}}},
+        {"if": {"properties": {"kind": {"const": "replica_purge"}}}, "then": {"properties": {"details": {"$ref": "#/$defs/replica_purge_details"}}}},
+        {"if": {"properties": {"kind": {"const": "read_confinement"}}}, "then": {"properties": {"details": {"$ref": "#/$defs/read_confinement_details"}}}},
+        {"if": {"properties": {"kind": {"const": "department_review"}}}, "then": {"properties": {"details": {"$ref": "#/$defs/department_review_details"}}}},
+        {"if": {"properties": {"kind": {"const": "prop_duplicate_custody"}}}, "then": {"properties": {"details": {"$ref": "#/$defs/prop_duplicate_custody_details"}}}},
+        {"if": {"properties": {"kind": {"const": "delivery_profile"}}}, "then": {"properties": {"details": {"$ref": "#/$defs/delivery_profile_details"}}}}
+      ]
+    },
+    "prop_duplicate_custody_details": {
+      "type": "object", "additionalProperties": false, "required": ["prop_id", "custody_sha256"],
+      "properties": {
+        "prop_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"},
+        "custody_sha256": {"$ref": "artifact-envelope.schema.json#/$defs/sha256"}
+      }
+    },
+    "human_authentication_details": {
+      "type": "object", "additionalProperties": false, "required": ["human_id", "authority", "authentication_method"],
+      "properties": {"human_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"}, "authority": {"$ref": "approval-and-rights.schema.json#/$defs/human/properties/authority"}, "authentication_method": {"$ref": "artifact-envelope.schema.json#/$defs/text"}, "signer_key_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"}}
+    },
+    "coverage_details": {
+      "type": "object", "additionalProperties": false, "required": ["provider", "model_id", "region", "meter", "currency", "remaining_amount", "maximum_exposure", "paid_fallback"],
+      "properties": {
+        "provider": {"$ref": "approval-and-rights.schema.json#/$defs/provider"},
+        "model_id": {"$ref": "artifact-envelope.schema.json#/$defs/text"},
+        "region": {"$ref": "artifact-envelope.schema.json#/$defs/text"},
+        "meter": {"$ref": "artifact-envelope.schema.json#/$defs/text"},
+        "currency": {"$ref": "approval-and-rights.schema.json#/$defs/cost_terms/properties/currency"},
+        "remaining_amount": {"$ref": "approval-and-rights.schema.json#/$defs/cost_terms/properties/maximum_paid_amount"},
+        "maximum_exposure": {"$ref": "#/$defs/reservation/properties/maximum_exposure"},
+        "paid_fallback": {"const": false}
+      }
+    },
+    "reconciliation_details": {
+      "type": "object", "additionalProperties": false, "required": ["provider_request_id", "state"],
+      "properties": {"provider_request_id": {"$ref": "#/$defs/outcome/properties/provider_request_id"}, "state": {"enum": ["CONFIRMED_SUCCEEDED", "CONFIRMED_FAILED_NO_EFFECT", "CONFIRMED_CANCELLED"]}}
+    },
+    "replica_purge_details": {
+      "type": "object", "additionalProperties": false, "required": ["replica_id", "tombstone_id", "deleted"],
+      "properties": {"replica_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"}, "tombstone_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"}, "deleted": {"const": true}}
+    },
+    "read_confinement_details": {
+      "type": "object", "additionalProperties": false, "required": ["packet_sha256", "allowed_paths", "host_id", "mechanism", "test_evidence_sha256"],
+      "properties": {
+        "packet_sha256": {"$ref": "artifact-envelope.schema.json#/$defs/sha256"},
+        "allowed_paths": {"type": "array", "minItems": 1, "maxItems": 10000, "uniqueItems": true, "items": {"$ref": "artifact-envelope.schema.json#/$defs/relative_path"}},
+        "host_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"},
+        "mechanism": {"$ref": "artifact-envelope.schema.json#/$defs/text"},
+        "test_evidence_sha256": {"$ref": "artifact-envelope.schema.json#/$defs/sha256"}
+      }
+    },
+    "department_review_details": {
+      "type": "object", "additionalProperties": false, "required": ["department", "status"],
+      "properties": {"department": {"$ref": "artifact-envelope.schema.json#/$defs/text"}, "status": {"const": "APPROVED"}}
+    },
+    "delivery_profile_details": {
+      "type": "object", "additionalProperties": false, "required": ["frame_rate", "integrated_lufs", "true_peak_dbtp", "stem_layout"],
+      "properties": {
+        "frame_rate": {"$ref": "production-bible.schema.json#/$defs/frame_rate"},
+        "integrated_lufs": {"$ref": "production-bible.schema.json#/$defs/audio_certification_record/properties/integrated_lufs"},
+        "true_peak_dbtp": {"$ref": "production-bible.schema.json#/$defs/audio_certification_record/properties/true_peak_dbtp"},
+        "stem_layout": {"$ref": "production-bible.schema.json#/$defs/stem_layout"}
+      }
+    }
+  }
+}

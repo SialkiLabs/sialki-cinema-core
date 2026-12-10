@@ -1,0 +1,11 @@
+[package]
+name = "sialki-kernel"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+rusqlite.workspace = true
+sha2.workspace = true
+ed25519-dalek.workspace = true
+sialki-proto.workspace = true

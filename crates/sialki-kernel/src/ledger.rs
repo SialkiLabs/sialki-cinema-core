@@ -1,0 +1,252 @@
+//! Embedded SQLite Narrative Causal Ledger with WAL and FTS5.
+
+use std::path::Path;
+
+use rusqlite::{params, Connection, OptionalExtension};
+
+use crate::journal;
+
+pub struct NewArtifact<'a> {
+    pub artifact_id: &'a str,
+    pub project_id: &'a str,
+    pub kind: &'a str,
+    pub sha256: &'a str,
+    pub content: &'a [u8],
+    pub text: &'a str,
+    pub created_at_unix: i64,
+}
+
+pub struct Ledger {
+    conn: Connection,
+}
+
+impl Ledger {
+    pub fn open(path: &Path) -> rusqlite::Result<Self> {
+        Self::init(Connection::open(path)?)
+    }
+
+    pub fn open_in_memory() -> rusqlite::Result<Self> {
+        Self::init(Connection::open_in_memory()?)
+    }
+
+    fn init(conn: Connection) -> rusqlite::Result<Self> {
+        conn.pragma_update(None, "journal_mode", "WAL")?;
+        conn.pragma_update(None, "foreign_keys", "ON")?;
+        conn.execute_batch(include_str!("../migrations/0001_init.sql"))?;
+        Ok(Self { conn })
+    }
+
+    pub fn journal_mode(&self) -> rusqlite::Result<String> {
+        self.conn
+            .pragma_query_value(None, "journal_mode", |row| row.get(0))
+    }
+
+    pub fn create_project(
+        &self,
+        project_id: &str,
+        name: &str,
+        privacy_mode: &str,
+        created_at_unix: i64,
+    ) -> rusqlite::Result<()> {
+        self.conn.execute(
+            "INSERT INTO projects (project_id, name, privacy_mode, created_at_unix)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![project_id, name, privacy_mode, created_at_unix],
+        )?;
+        Ok(())
+    }
+
+    pub fn insert_artifact(&self, a: &NewArtifact<'_>) -> rusqlite::Result<()> {
+        self.conn.execute(
+            "INSERT INTO artifacts (artifact_id, project_id, kind, sha256, content, created_at_unix)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![a.artifact_id, a.project_id, a.kind, a.sha256, a.content, a.created_at_unix],
+        )?;
+        self.conn.execute(
+            "INSERT INTO artifacts_fts (artifact_id, project_id, kind, text_content)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![a.artifact_id, a.project_id, a.kind, a.text],
+        )?;
+        Ok(())
+    }
+
+    pub fn search_artifacts(
+        &self,
+        project_id: &str,
+        query: &str,
+        limit: u32,
+    ) -> rusqlite::Result<Vec<(String, String, String)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT artifact_id, kind, snippet(artifacts_fts, 3, '[', ']', '...', 12)
+             FROM artifacts_fts
+             WHERE project_id = ?1 AND artifacts_fts MATCH ?2
+             LIMIT ?3",
+        )?;
+        let rows = stmt.query_map(params![project_id, query, limit], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })?;
+        rows.collect()
+    }
+
+    pub fn append_journal(
+        &self,
+        project_id: &str,
+        actor: &str,
+        action: &str,
+        payload_sha256: &str,
+        created_at_unix: i64,
+    ) -> rusqlite::Result<(String, u64)> {
+        let prev: String = self
+            .conn
+            .query_row(
+                "SELECT entry_sha256 FROM work_journal
+                 WHERE project_id = ?1 ORDER BY sequence DESC LIMIT 1",
+                params![project_id],
+                |row| row.get(0),
+            )
+            .optional()?
+            .unwrap_or_else(|| journal::GENESIS_PREV.to_string());
+        let hash = journal::entry_hash(
+            &prev,
+            project_id,
+            actor,
+            action,
+            payload_sha256,
+            created_at_unix,
+        );
+        self.conn.execute(
+            "INSERT INTO work_journal
+             (project_id, actor, action, payload_sha256, prev_entry_sha256, entry_sha256, created_at_unix)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![project_id, actor, action, payload_sha256, prev, hash, created_at_unix],
+        )?;
+        Ok((hash, self.conn.last_insert_rowid() as u64))
+    }
+
+    pub fn verify_journal(&self, project_id: &str) -> rusqlite::Result<bool> {
+        let mut stmt = self.conn.prepare(
+            "SELECT actor, action, payload_sha256, prev_entry_sha256, entry_sha256, created_at_unix
+             FROM work_journal WHERE project_id = ?1 ORDER BY sequence ASC",
+        )?;
+        let mut rows = stmt.query(params![project_id])?;
+        let mut expected_prev = journal::GENESIS_PREV.to_string();
+        while let Some(row) = rows.next()? {
+            let actor: String = row.get(0)?;
+            let action: String = row.get(1)?;
+            let payload: String = row.get(2)?;
+            let prev: String = row.get(3)?;
+            let hash: String = row.get(4)?;
+            let created: i64 = row.get(5)?;
+            if prev != expected_prev {
+                return Ok(false);
+            }
+            let recomputed =
+                journal::entry_hash(&prev, project_id, &actor, &action, &payload, created);
+            if recomputed != hash {
+                return Ok(false);
+            }
+            expected_prev = hash;
+        }
+        Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct TempDb(std::path::PathBuf);
+
+    impl TempDb {
+        fn new() -> Self {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let mut p = std::env::temp_dir();
+            p.push(format!("sialki-kernel-test-{}-{nanos}.db", std::process::id()));
+            Self(p)
+        }
+    }
+
+    impl Drop for TempDb {
+        fn drop(&mut self) {
+            for suffix in ["", "-wal", "-shm"] {
+                let mut p = self.0.clone().into_os_string();
+                p.push(suffix);
+                let _ = std::fs::remove_file(std::path::PathBuf::from(p));
+            }
+        }
+    }
+
+    #[test]
+    fn migrations_create_all_tables() {
+        let ledger = Ledger::open_in_memory().unwrap();
+        let mut stmt = ledger
+            .conn
+            .prepare("SELECT name FROM sqlite_master WHERE name = ?1")
+            .unwrap();
+        for table in [
+            "projects",
+            "artifacts",
+            "causal_entities",
+            "causal_transitions",
+            "work_journal",
+            "artifacts_fts",
+        ] {
+            let found: Option<String> = stmt
+                .query_row(params![table], |row| row.get(0))
+                .optional()
+                .unwrap();
+            assert_eq!(found.as_deref(), Some(table), "missing table {table}");
+        }
+    }
+
+    #[test]
+    fn file_database_uses_wal() {
+        let tmp = TempDb::new();
+        let ledger = Ledger::open(&tmp.0).unwrap();
+        assert_eq!(ledger.journal_mode().unwrap(), "wal");
+    }
+
+    #[test]
+    fn fts5_search_finds_artifact_text() {
+        let ledger = Ledger::open_in_memory().unwrap();
+        ledger.create_project("p1", "Test", "SOVEREIGN", 1).unwrap();
+        ledger
+            .insert_artifact(&NewArtifact {
+                artifact_id: "a1",
+                project_id: "p1",
+                kind: "screenplay",
+                sha256: "ff",
+                content: b"INT. CABIN - NIGHT",
+                text: "INT. CABIN - NIGHT. A lantern burns low.",
+                created_at_unix: 2,
+            })
+            .unwrap();
+        let hits = ledger.search_artifacts("p1", "lantern", 10).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].0, "a1");
+        assert!(hits[0].2.contains("[lantern]"));
+    }
+
+    #[test]
+    fn journal_chain_verifies_and_detects_tampering() {
+        let ledger = Ledger::open_in_memory().unwrap();
+        ledger.create_project("p1", "Test", "SOVEREIGN", 1).unwrap();
+        for i in 0..3 {
+            ledger
+                .append_journal("p1", "seat-0", "draft.submit", "aa", 10 + i)
+                .unwrap();
+        }
+        assert!(ledger.verify_journal("p1").unwrap());
+        ledger
+            .conn
+            .execute(
+                "UPDATE work_journal SET payload_sha256 = 'bb' WHERE sequence = 2",
+                [],
+            )
+            .unwrap();
+        assert!(!ledger.verify_journal("p1").unwrap());
+    }
+}

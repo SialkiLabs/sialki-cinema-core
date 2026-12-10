@@ -1,0 +1,24 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/sialki-proto",
+    "crates/sialki-kernel",
+    "crates/sialki-kerneld",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace.dependencies]
+prost = "0.14"
+rusqlite = { version = "0.44", features = ["bundled"] }
+sha2 = "0.11"
+ed25519-dalek = "3"
+sialki-proto = { path = "crates/sialki-proto" }
+sialki-kernel = { path = "crates/sialki-kernel" }
+
+[profile.release]
+lto = "thin"
+strip = "symbols"

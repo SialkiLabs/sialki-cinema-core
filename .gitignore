@@ -1,0 +1,39 @@
+# Rust
+/target/
+crates/*/target/
+
+# Go build outputs
+/go/bin/
+/go/cmd/sialki-mcp/sialki-mcp
+/go/cmd/sialki-mcp/sialki-mcp.exe
+/go/cmd/sialki-cloud/sialki-cloud
+/go/cmd/sialki-cloud/sialki-cloud.exe
+*.exe
+*.test
+
+# SQLite runtime artifacts
+*.db
+*.db3
+*.sqlite
+*.sqlite3
+*-wal
+*-shm
+*.db-journal
+
+# Node (Phase 3 packages/ui only, when it exists)
+node_modules/
+packages/ui/dist/
+
+# OS artifacts
+.DS_Store
+Thumbs.db
+desktop.ini
+$RECYCLE.BIN/
+
+# Editors and local state
+.idea/
+.vscode/
+*.swp
+.env
+.env.*
+!.env.example

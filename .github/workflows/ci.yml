@@ -1,0 +1,69 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
+
+      - uses: bufbuild/buf-setup-action@v1
+        with:
+          version: v1.76.0
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Buf lint
+        working-directory: proto
+        run: buf lint
+
+      - name: Generated code drift check
+        run: |
+          cd proto && buf generate
+          git diff --exit-code -- ../crates/sialki-proto/src/gen ../go/gen
+
+      - name: Rust clippy (deny warnings)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Rust tests
+        run: cargo test --workspace
+
+      - name: Go vet (pure Go)
+        working-directory: go
+        env:
+          CGO_ENABLED: "0"
+        run: go vet ./...
+
+      - name: Go build purity check (pure Go)
+        working-directory: go
+        env:
+          CGO_ENABLED: "0"
+        run: go build ./...
+
+      # Test-only exception: the Go race runtime requires cgo. Production
+      # artifacts never link C; this step only exercises the race detector.
+      - name: Go race tests
+        working-directory: go
+        env:
+          CGO_ENABLED: "1"
+        run: go test -race ./...

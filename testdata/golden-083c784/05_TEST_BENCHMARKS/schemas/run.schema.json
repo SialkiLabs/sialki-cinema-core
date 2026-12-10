@@ -1,0 +1,212 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Benchmark run",
+  "type": "object",
+  "properties": {
+    "v": {
+      "const": 1
+    },
+    "case_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$"
+    },
+    "pair_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$"
+    },
+    "repeat": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "anon_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$"
+    },
+    "arm_secret_ref": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$"
+    },
+    "profile_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "started_utc": {
+      "type": "string",
+      "minLength": 1,
+      "format": "date-time"
+    },
+    "ended_utc": {
+      "type": "string",
+      "minLength": 1,
+      "format": "date-time"
+    },
+    "elapsed_ms": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "review_seconds": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "approved": {
+      "type": "boolean"
+    },
+    "artifact_refs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        },
+        "required": [
+          "name",
+          "sha256"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 0,
+      "uniqueItems": true
+    },
+    "models": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "minItems": 0,
+      "uniqueItems": true
+    },
+    "tokens_in": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "tokens_out": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "cached_tokens": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "cost_minor": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "currency": {
+      "anyOf": [
+        {
+          "pattern": "^[A-Z]{3}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "meter_status": {
+      "enum": [
+        "measured",
+        "unknown",
+        "incomparable"
+      ]
+    },
+    "interventions": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "standard_plan_confirmation",
+          "disclosure",
+          "model_substitution",
+          "unadmitted_completion",
+          "rights_failure",
+          "coaching",
+          "prohibited_access"
+        ]
+      },
+      "minItems": 0,
+      "uniqueItems": true
+    },
+    "attempts": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "status": {
+      "enum": [
+        "completed",
+        "timeout",
+        "missing_output",
+        "refused",
+        "prohibited_access",
+        "failed"
+      ]
+    }
+  },
+  "required": [
+    "v",
+    "case_id",
+    "pair_id",
+    "repeat",
+    "anon_id",
+    "arm_secret_ref",
+    "profile_sha256",
+    "started_utc",
+    "ended_utc",
+    "elapsed_ms",
+    "review_seconds",
+    "approved",
+    "artifact_refs",
+    "models",
+    "tokens_in",
+    "tokens_out",
+    "cached_tokens",
+    "cost_minor",
+    "currency",
+    "meter_status",
+    "interventions",
+    "attempts",
+    "status"
+  ],
+  "additionalProperties": false
+}

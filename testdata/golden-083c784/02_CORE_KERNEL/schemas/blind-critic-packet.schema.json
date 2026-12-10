@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sialki.invalid/cinema/1.1.0/blind-critic-packet.schema.json",
+  "title": "Blind review input and immutable Seat 3 output",
+  "description": "Input is a closed allowlist projection, not an artifact envelope. No creator metadata, Chair preferences, author identity, sibling scratchpads or prior negotiation messages are permitted. Semantic leakage inside prose and filesystem access require protocol enforcement.",
+  "oneOf": [{"$ref": "#/$defs/packet"}, {"$ref": "#/$defs/review"}],
+  "$defs": {
+    "evidence": {"type": "object", "additionalProperties": false, "required": ["evidence_id", "revision", "span", "reason_for_inclusion"], "properties": {"evidence_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"}, "revision": {"$ref": "artifact-envelope.schema.json#/$defs/revision_ref"}, "span": {"$ref": "artifact-envelope.schema.json#/$defs/span"}, "reason_for_inclusion": {"$ref": "artifact-envelope.schema.json#/$defs/text"}}},
+    "rubric": {
+      "type": "object", "additionalProperties": false, "required": ["rubric_id", "version", "content_sha256", "format", "criteria"],
+      "properties": {"rubric_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"}, "version": {"enum": ["1.0.0", "1.1.0"]}, "content_sha256": {"$ref": "artifact-envelope.schema.json#/$defs/sha256"}, "format": {"$ref": "artifact-envelope.schema.json#/$defs/format"}, "criteria": {"type": "array", "minItems": 1, "maxItems": 64, "items": {"type": "object", "additionalProperties": false, "required": ["criterion_id", "test_question", "failure_threshold"], "properties": {"criterion_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"}, "test_question": {"$ref": "artifact-envelope.schema.json#/$defs/text"}, "failure_threshold": {"$ref": "artifact-envelope.schema.json#/$defs/text"}}}}}
+    },
+    "validator_report": {
+      "type": "object", "additionalProperties": false,
+      "required": ["report_id", "runner_version", "candidate", "checked_at", "status", "checks", "report_sha256"],
+      "properties": {"report_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"}, "runner_version": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"}, "candidate": {"$ref": "artifact-envelope.schema.json#/$defs/revision_ref"}, "checked_at": {"$ref": "artifact-envelope.schema.json#/$defs/timestamp"}, "status": {"const": "PASS"}, "checks": {"type": "array", "minItems": 1, "maxItems": 10000, "items": {"type": "object", "additionalProperties": false, "required": ["rule_id", "status", "evidence_sha256"], "properties": {"rule_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"}, "status": {"const": "PASS"}, "evidence_sha256": {"$ref": "artifact-envelope.schema.json#/$defs/sha256"}}}}, "report_sha256": {"$ref": "artifact-envelope.schema.json#/$defs/sha256"}}
+    },
+    "packet": {
+      "type": "object", "additionalProperties": false,
+      "required": ["record_type", "schema_version", "project_id", "format", "packet_id", "packet_sha256", "candidate", "locked_parent_contract", "rubric", "deterministic_validator_report", "evidence", "context_policy"],
+      "properties": {
+        "record_type": {"const": "blind_packet"}, "schema_version": {"enum": ["1.0.0", "1.1.0"]}, "project_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"}, "format": {"$ref": "artifact-envelope.schema.json#/$defs/format"}, "packet_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"}, "packet_sha256": {"$ref": "artifact-envelope.schema.json#/$defs/sha256"},
+        "candidate": {"$ref": "artifact-envelope.schema.json#/$defs/revision_ref"},
+        "locked_parent_contract": {"type": "object", "additionalProperties": false, "required": ["revision", "lock_approval_id", "lock_type"], "properties": {"revision": {"$ref": "artifact-envelope.schema.json#/$defs/revision_ref"}, "lock_approval_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"}, "lock_type": {"const": "story_contract_lock"}}},
+        "rubric": {"$ref": "#/$defs/rubric"}, "deterministic_validator_report": {"$ref": "#/$defs/validator_report"},
+        "evidence": {"type": "array", "maxItems": 10000, "uniqueItems": true, "items": {"$ref": "#/$defs/evidence"}},
+        "context_policy": {"type": "object", "additionalProperties": false, "required": ["fresh_context", "allowed_inputs", "parent_history", "sibling_scratch", "author_identity", "chair_preferences", "prior_negotiation"], "properties": {"fresh_context": {"const": true}, "allowed_inputs": {"const": ["candidate", "locked_parent_contract", "rubric", "deterministic_validator_report", "evidence"]}, "parent_history": {"const": false}, "sibling_scratch": {"const": false}, "author_identity": {"const": false}, "chair_preferences": {"const": false}, "prior_negotiation": {"const": false}}}
+      }
+    },
+    "finding": {
+      "type": "object", "additionalProperties": false,
+      "required": ["finding_id", "severity", "span", "flaw_statement", "falsification_test", "revision_question", "evidence_refs"],
+      "properties": {"finding_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"}, "severity": {"enum": ["P0", "P1", "P2"]}, "span": {"$ref": "artifact-envelope.schema.json#/$defs/span"}, "flaw_statement": {"$ref": "artifact-envelope.schema.json#/$defs/text"}, "falsification_test": {"$ref": "artifact-envelope.schema.json#/$defs/text"}, "revision_question": {"$ref": "artifact-envelope.schema.json#/$defs/text"}, "evidence_refs": {"$ref": "artifact-envelope.schema.json#/$defs/id_list", "minItems": 1}}
+    },
+    "review": {
+      "type": "object", "additionalProperties": false,
+      "required": ["record_type", "schema_version", "project_id", "review_id", "packet_id", "packet_sha256", "candidate", "reviewer", "verdict", "p0_blockers", "p1_must_fix", "p2_advisory", "adjudication_question", "created_at"],
+      "properties": {"record_type": {"const": "blind_review"}, "schema_version": {"enum": ["1.0.0", "1.1.0"]}, "project_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"}, "review_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"}, "packet_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"}, "packet_sha256": {"$ref": "artifact-envelope.schema.json#/$defs/sha256"}, "candidate": {"$ref": "artifact-envelope.schema.json#/$defs/revision_ref"}, "reviewer": {"type": "object", "additionalProperties": false, "required": ["seat", "model"], "properties": {"seat": {"const": 3}, "model": {"const": "Qwen4-Max"}}}, "verdict": {"enum": ["APPROVE", "REJECT", "HUMAN_ADJUDICATION"]}, "p0_blockers": {"type": "array", "maxItems": 1000, "items": {"allOf": [{"$ref": "#/$defs/finding"}, {"properties": {"severity": {"const": "P0"}}}]}}, "p1_must_fix": {"type": "array", "maxItems": 1000, "items": {"allOf": [{"$ref": "#/$defs/finding"}, {"properties": {"severity": {"const": "P1"}}}]}}, "p2_advisory": {"type": "array", "maxItems": 1000, "items": {"allOf": [{"$ref": "#/$defs/finding"}, {"properties": {"severity": {"const": "P2"}}}]}}, "adjudication_question": {"oneOf": [{"$ref": "artifact-envelope.schema.json#/$defs/text"}, {"type": "null"}]}, "created_at": {"$ref": "artifact-envelope.schema.json#/$defs/timestamp"}},
+      "allOf": [
+        {"if": {"properties": {"verdict": {"const": "APPROVE"}}}, "then": {"properties": {"p0_blockers": {"maxItems": 0}, "p1_must_fix": {"maxItems": 0}, "adjudication_question": {"type": "null"}}}},
+        {"if": {"properties": {"verdict": {"const": "REJECT"}}}, "then": {"anyOf": [{"properties": {"p0_blockers": {"minItems": 1}}}, {"properties": {"p1_must_fix": {"minItems": 1}}}]}},
+        {"if": {"properties": {"verdict": {"const": "HUMAN_ADJUDICATION"}}}, "then": {"properties": {"adjudication_question": {"$ref": "artifact-envelope.schema.json#/$defs/text"}}}}
+      ]
+    }
+  }
+}

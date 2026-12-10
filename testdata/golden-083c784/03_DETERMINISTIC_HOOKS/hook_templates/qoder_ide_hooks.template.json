@@ -1,0 +1,45 @@
+{
+  "_comment": "TEMPLATE ONLY. Not installed. Qoder IDE plugin hook registration for the cinema engine. The exec args form is UNVERIFIED for the IDE plugin, so command is a fully quoted string. IDE SubagentStop is logging-only and NOT blockable; this template deliberately registers no SubagentStop enforcement. The authoritative subagent gate is the CLI SubagentStop event plus the workflow's own cinema-validate invocation. IDE timeout-as-ALLOW fail-open means hook silence is never a PASS. Installation requires explicit Founder authorization plus passing synthetic-event tests and an IDE restart.",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "create_file|search_replace",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"C:/Users/Getko/AppData/Local/Programs/Python/Python312/python.exe\" \"C:/Users/Getko/SIALKI-LABS/_SIALKI-CINEMA-ENGINE/03_DETERMINISTIC_HOOKS/cinema_validate.py\" hook --host ide --deadline 20",
+            "if": "create_file|search_replace(*.fountain)",
+            "timeout": 25,
+            "statusMessage": "cinema-validate Fountain preflight"
+          },
+          {
+            "type": "command",
+            "command": "\"C:/Users/Getko/AppData/Local/Programs/Python/Python312/python.exe\" \"C:/Users/Getko/SIALKI-LABS/_SIALKI-CINEMA-ENGINE/03_DETERMINISTIC_HOOKS/cinema_validate.py\" hook --host ide --deadline 20",
+            "if": "create_file|search_replace(*.fdx)",
+            "timeout": 25,
+            "statusMessage": "cinema-validate FDX preflight"
+          },
+          {
+            "type": "command",
+            "command": "\"C:/Users/Getko/AppData/Local/Programs/Python/Python312/python.exe\" \"C:/Users/Getko/SIALKI-LABS/_SIALKI-CINEMA-ENGINE/03_DETERMINISTIC_HOOKS/cinema_validate.py\" hook --host ide --deadline 20",
+            "if": "create_file|search_replace(*.json)",
+            "timeout": 25,
+            "statusMessage": "cinema-validate kernel JSON preflight"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"C:/Users/Getko/AppData/Local/Programs/Python/Python312/python.exe\" \"C:/Users/Getko/SIALKI-LABS/_SIALKI-CINEMA-ENGINE/03_DETERMINISTIC_HOOKS/cinema_validate.py\" hook --host ide --deadline 20",
+            "timeout": 25,
+            "statusMessage": "cinema-validate stop gate"
+          }
+        ]
+      }
+    ]
+  }
+}

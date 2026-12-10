@@ -1,0 +1,118 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "C:/Users/Getko/AppData/Local/Programs/Python/Python312/python.exe",
+            "args": [
+              "C:/Users/Getko/SIALKI-LABS/_SIALKI-CINEMA-ENGINE/03_DETERMINISTIC_HOOKS/cinema_validate.py",
+              "hook",
+              "--host",
+              "cli",
+              "--deadline",
+              "4"
+            ],
+            "timeout": 6
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "C:/Users/Getko/AppData/Local/Programs/Python/Python312/python.exe",
+            "args": [
+              "C:/Users/Getko/SIALKI-LABS/_SIALKI-CINEMA-ENGINE/03_DETERMINISTIC_HOOKS/cinema_validate.py",
+              "hook",
+              "--host",
+              "cli",
+              "--deadline",
+              "4"
+            ],
+            "timeout": 6
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "C:/Users/Getko/AppData/Local/Programs/Python/Python312/python.exe",
+            "args": [
+              "C:/Users/Getko/SIALKI-LABS/_SIALKI-CINEMA-ENGINE/03_DETERMINISTIC_HOOKS/cinema_validate.py",
+              "hook",
+              "--host",
+              "cli",
+              "--deadline",
+              "20"
+            ],
+            "timeout": 25
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "C:/Users/Getko/AppData/Local/Programs/Python/Python312/python.exe",
+            "args": [
+              "C:/Users/Getko/SIALKI-LABS/_SIALKI-CINEMA-ENGINE/03_DETERMINISTIC_HOOKS/cinema_validate.py",
+              "hook",
+              "--host",
+              "cli",
+              "--deadline",
+              "4"
+            ],
+            "timeout": 6
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "C:/Users/Getko/AppData/Local/Programs/Python/Python312/python.exe",
+            "args": [
+              "C:/Users/Getko/SIALKI-LABS/_SIALKI-CINEMA-ENGINE/03_DETERMINISTIC_HOOKS/cinema_validate.py",
+              "hook",
+              "--host",
+              "cli",
+              "--deadline",
+              "110"
+            ],
+            "timeout": 120
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "C:/Users/Getko/AppData/Local/Programs/Python/Python312/python.exe",
+            "args": [
+              "C:/Users/Getko/SIALKI-LABS/_SIALKI-CINEMA-ENGINE/03_DETERMINISTIC_HOOKS/cinema_validate.py",
+              "hook",
+              "--host",
+              "cli",
+              "--deadline",
+              "110"
+            ],
+            "timeout": 120
+          }
+        ]
+      }
+    ]
+  }
+}

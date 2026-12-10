@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Benchmark rating",
+  "type": "object",
+  "properties": {
+    "v": {
+      "const": 1
+    },
+    "anon_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$"
+    },
+    "judge_tag": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$"
+    },
+    "dimension": {
+      "enum": [
+        "motivation_subtext",
+        "reveal_continuity",
+        "dialogue_differentiation",
+        "production_usability"
+      ]
+    },
+    "grade": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 5
+    },
+    "evidence_span": {
+      "type": "string",
+      "minLength": 1
+    },
+    "reason": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "required": [
+    "v",
+    "anon_id",
+    "judge_tag",
+    "dimension",
+    "grade",
+    "evidence_span",
+    "reason"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "adjudication": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["findings", "introduced_gold_class_defects", "specialty_pass", "blind_verified"],
+      "properties": {
+        "findings": {"type": "array", "items": {"$ref": "#/$defs/finding"}},
+        "introduced_gold_class_defects": {
+          "type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/finding"}
+        },
+        "specialty_pass": {"type": "boolean"},
+        "blind_verified": {"type": "boolean"}
+      }
+    },
+    "finding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rule", "severity", "scene", "source_span"],
+      "properties": {
+        "rule": {"type": "string", "pattern": "\\S"},
+        "severity": {"type": "string", "pattern": "\\S"},
+        "scene": {"type": "string", "pattern": "\\S"},
+        "source_span": {"type": "string", "pattern": "\\S"}
+      }
+    }
+  }
+}

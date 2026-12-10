@@ -1,0 +1,644 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sialki.invalid/cinema/1.1.0/narrative-ledger.schema.json",
+  "title": "Narrative ledger v1",
+  "$ref": "#/$defs/NarrativeLedger",
+  "$defs": {
+    "Id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$",
+      "maxLength": 96
+    },
+    "Ref": {"$ref": "artifact-envelope.schema.json#/$defs/revision_ref"},
+    "Span": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "script",
+        "first_line",
+        "last_line",
+        "element_id"
+      ],
+      "properties": {
+        "script": {"$ref": "#/$defs/Ref"},
+        "first_line": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "last_line": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "element_id": {
+          "type": "string",
+          "pattern": "^L[0-9]+-L[0-9]+@[0-9]+:[0-9]+$",
+          "maxLength": 100
+        }
+      }
+    },
+    "NarrativeLedger": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "v",
+        "project_id",
+        "script",
+        "contract",
+        "bible",
+        "scenes",
+        "events",
+        "edges",
+        "states",
+        "beats",
+        "lines",
+        "exceptions"
+      ],
+      "properties": {
+        "v": {
+          "const": 1
+        },
+        "project_id": {"$ref": "#/$defs/Id"},
+        "script": {"$ref": "#/$defs/Ref"},
+        "contract": {"$ref": "#/$defs/Ref"},
+        "bible": {"$ref": "#/$defs/Ref"},
+        "scenes": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/Scene"},
+          "maxItems": 2000
+        },
+        "events": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/Event"},
+          "maxItems": 40000
+        },
+        "edges": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/Edge"},
+          "maxItems": 160000
+        },
+        "states": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/State"},
+          "maxItems": 100000
+        },
+        "beats": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/Beat"},
+          "maxItems": 100000
+        },
+        "lines": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/Line"},
+          "maxItems": 100000
+        },
+        "exceptions": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/Exception"},
+          "maxItems": 100000
+        }
+      }
+    },
+    "Scene": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "presentation",
+        "timeline",
+        "span"
+      ],
+      "properties": {
+        "id": {"$ref": "#/$defs/Id"},
+        "presentation": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "timeline": {"$ref": "#/$defs/Id"},
+        "span": {"$ref": "#/$defs/Span"}
+      }
+    },
+    "Event": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "scene_id",
+        "timeline",
+        "story_tick",
+        "within_tick",
+        "world",
+        "span"
+      ],
+      "properties": {
+        "id": {"$ref": "#/$defs/Id"},
+        "scene_id": {"$ref": "#/$defs/Id"},
+        "timeline": {"$ref": "#/$defs/Id"},
+        "story_tick": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "within_tick": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "world": {"$ref": "#/$defs/Id"},
+        "span": {"$ref": "#/$defs/Span"}
+      }
+    },
+    "Edge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "from_event",
+        "to_event",
+        "kind"
+      ],
+      "properties": {
+        "from_event": {"$ref": "#/$defs/Id"},
+        "to_event": {"$ref": "#/$defs/Id"},
+        "kind": {
+          "enum": [
+            "requires",
+            "causes",
+            "sync_before",
+            "reveals_to_audience"
+          ]
+        }
+      }
+    },
+    "State": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "event_id",
+        "actor",
+        "fact",
+        "op",
+        "goal_id",
+        "span"
+      ],
+      "properties": {
+        "event_id": {"$ref": "#/$defs/Id"},
+        "actor": {"$ref": "#/$defs/Id"},
+        "fact": {"$ref": "#/$defs/Id"},
+        "op": {
+          "enum": [
+            "learn",
+            "forget",
+            "use",
+            "believe",
+            "retract",
+            "want",
+            "change_goal",
+            "act_on_goal"
+          ]
+        },
+        "goal_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "span": {"$ref": "#/$defs/Span"}
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "enum": [
+                  "want",
+                  "change_goal",
+                  "act_on_goal"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "goal_id": {"$ref": "#/$defs/Id"}
+            }
+          },
+          "else": {
+            "properties": {
+              "goal_id": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "Beat": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "contract_ref",
+        "required",
+        "prerequisites",
+        "outcome_event",
+        "scene_id",
+        "span"
+      ],
+      "properties": {
+        "id": {"$ref": "#/$defs/Id"},
+        "contract_ref": {"$ref": "#/$defs/Ref"},
+        "required": {
+          "type": "boolean"
+        },
+        "prerequisites": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/Id"},
+          "maxItems": 2000,
+          "uniqueItems": true
+        },
+        "outcome_event": {"$ref": "#/$defs/Id"},
+        "scene_id": {"$ref": "#/$defs/Id"},
+        "span": {"$ref": "#/$defs/Span"}
+      }
+    },
+    "Line": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "speaker",
+        "recipient",
+        "scene_id",
+        "span",
+        "tactic",
+        "stated_goal",
+        "hidden_goal"
+      ],
+      "properties": {
+        "id": {"$ref": "#/$defs/Id"},
+        "speaker": {"$ref": "#/$defs/Id"},
+        "recipient": {"$ref": "#/$defs/Id"},
+        "scene_id": {"$ref": "#/$defs/Id"},
+        "span": {"$ref": "#/$defs/Span"},
+        "tactic": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 8192,
+              "pattern": "\\S"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stated_goal": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 8192,
+              "pattern": "\\S"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "hidden_goal": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 8192,
+              "pattern": "\\S"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "Exception": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "rule",
+        "subject_id",
+        "scope_ref",
+        "disposition_ref",
+        "reason"
+      ],
+      "properties": {
+        "rule": {
+          "enum": [
+            "BEAT-01"
+          ]
+        },
+        "subject_id": {"$ref": "#/$defs/Id"},
+        "scope_ref": {"$ref": "#/$defs/Ref"},
+        "disposition_ref": {"$ref": "#/$defs/Ref"},
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8192,
+          "pattern": "\\S"
+        }
+      }
+    },
+    "LockedNarrative": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "required_beats",
+        "initial_states",
+        "voice"
+      ],
+      "properties": {
+        "required_beats": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/LockedBeat"},
+          "maxItems": 40000
+        },
+        "optional_beats": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/LockedBeat"},
+          "maxItems": 40000
+        },
+        "motivated_goal_changes": {
+          "type": "array",
+          "maxItems": 40000,
+          "uniqueItems": true,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["event_id", "actor", "fact", "goal_id", "motivating_event_id"],
+            "properties": {
+              "event_id": {"$ref": "#/$defs/Id"},
+              "actor": {"$ref": "#/$defs/Id"},
+              "fact": {"$ref": "#/$defs/Id"},
+              "goal_id": {"$ref": "#/$defs/Id"},
+              "motivating_event_id": {"$ref": "#/$defs/Id"}
+            }
+          }
+        },
+        "initial_states": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/InitialState"},
+          "maxItems": 100000
+        },
+        "voice": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VoiceSpec"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "LockedBeat": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "prerequisites",
+        "outcome_event",
+        "scene_id"
+      ],
+      "properties": {
+        "id": {"$ref": "#/$defs/Id"},
+        "prerequisites": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/Id"},
+          "maxItems": 2000,
+          "uniqueItems": true
+        },
+        "outcome_event": {"$ref": "#/$defs/Id"},
+        "scene_id": {"$ref": "#/$defs/Id"}
+      }
+    },
+    "InitialState": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "event_id",
+        "actor",
+        "fact",
+        "op",
+        "goal_id"
+      ],
+      "properties": {
+        "event_id": {"$ref": "#/$defs/Id"},
+        "actor": {"$ref": "#/$defs/Id"},
+        "fact": {"$ref": "#/$defs/Id"},
+        "op": {
+          "enum": [
+            "learn",
+            "believe",
+            "want"
+          ]
+        },
+        "goal_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "VoiceSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "seed",
+        "principals"
+      ],
+      "properties": {
+        "seed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "answer_key_custodian": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["human_id", "signer_key_id"],
+          "properties": {
+            "human_id": {"$ref": "#/$defs/Id", "pattern": "^HUM-"},
+            "signer_key_id": {"$ref": "#/$defs/Id"}
+          }
+        },
+        "principals": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "speaker",
+              "profile"
+            ],
+            "properties": {
+              "speaker": {"$ref": "#/$defs/Id"},
+              "profile": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 8192,
+                "pattern": "\\S"
+              }
+            }
+          },
+          "maxItems": 2,
+          "minItems": 2
+        }
+      }
+    },
+    "BeatDisposition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "v",
+        "scope_ref",
+        "script",
+        "rule",
+        "subject_id",
+        "action",
+        "replacements",
+        "reason",
+        "issuer",
+        "authentication_evidence_id"
+      ],
+      "properties": {
+        "v": {
+          "const": 1
+        },
+        "scope_ref": {"$ref": "#/$defs/Ref"},
+        "script": {"$ref": "#/$defs/Ref"},
+        "rule": {
+          "const": "BEAT-01"
+        },
+        "subject_id": {"$ref": "#/$defs/Id"},
+        "action": {
+          "enum": [
+            "split",
+            "merge",
+            "intentional_ambiguity"
+          ]
+        },
+        "replacements": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/LockedBeat"},
+          "maxItems": 2000
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8192,
+          "pattern": "\\S"
+        },
+        "issuer": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "approver_type",
+            "human_id",
+            "authority"
+          ],
+          "properties": {
+            "approver_type": {
+              "const": "human"
+            },
+            "human_id": {"$ref": "#/$defs/Id"},
+            "authority": {
+              "enum": [
+                "founder",
+                "production_authority",
+                "rights_authority",
+                "safety_authority",
+                "approving_body_delegate"
+              ]
+            }
+          }
+        },
+        "authentication_evidence_id": {"$ref": "#/$defs/Id"}
+      }
+    },
+    "VoiceReview": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "v",
+        "script",
+        "contract",
+        "sample_sha256",
+        "guesses",
+        "reader",
+        "reader_key_id",
+        "authentication_evidence_id"
+      ],
+      "properties": {
+        "v": {
+          "const": 1
+        },
+        "script": {"$ref": "#/$defs/Ref"},
+        "contract": {"$ref": "#/$defs/Ref"},
+        "sample_sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$",
+          "maxLength": 64
+        },
+        "guesses": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "A",
+              "B"
+            ]
+          },
+          "maxItems": 20,
+          "minItems": 20
+        },
+        "reader_key_id": {"$ref": "#/$defs/Id"},
+        "reader": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "approver_type",
+            "human_id",
+            "authority"
+          ],
+          "properties": {
+            "approver_type": {
+              "const": "human"
+            },
+            "human_id": {"$ref": "#/$defs/Id"},
+            "authority": {
+              "enum": [
+                "founder",
+                "production_authority",
+                "rights_authority",
+                "safety_authority",
+                "approving_body_delegate"
+              ]
+            }
+          }
+        },
+        "authentication_evidence_id": {"$ref": "#/$defs/Id"}
+      }
+    }
+  }
+}

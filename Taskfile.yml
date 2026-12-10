@@ -1,0 +1,39 @@
+version: "3"
+
+tasks:
+  proto:
+    desc: Lint contracts and regenerate committed Rust + Go code
+    dir: proto
+    cmds:
+      - buf lint
+      - buf generate
+
+  test-rust:
+    desc: Clippy (deny warnings) and full Rust workspace tests
+    cmds:
+      - cargo clippy --workspace --all-targets -- -D warnings
+      - cargo test --workspace
+
+  test-go:
+    desc: Pure-Go vet and tests (CGO disabled)
+    dir: go
+    env:
+      CGO_ENABLED: "0"
+    cmds:
+      - go vet ./...
+      - go test ./...
+
+  test-go-race:
+    desc: Race detector tests (test-only exception, requires cgo toolchain)
+    dir: go
+    env:
+      CGO_ENABLED: "1"
+    cmds:
+      - go test -race ./...
+
+  check:
+    desc: Full local gate, contract-first
+    cmds:
+      - task: proto
+      - task: test-rust
+      - task: test-go

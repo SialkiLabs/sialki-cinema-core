@@ -1,0 +1,400 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sialki.invalid/cinema/1.1.0/production-plan.schema.json",
+  "title": "Physical production plan v1",
+  "description": "Candidates reconcile to an independently admitted budget rate card and exact locked screenplay and Bible. Slot offsets are UTC minutes from the authenticated epoch.",
+  "$ref": "#/$defs/ProductionPlan",
+  "$defs": {
+    "Id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$",
+      "maxLength": 96
+    },
+    "Ref": {"$ref": "artifact-envelope.schema.json#/$defs/revision_ref"},
+    "Span": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "script",
+        "first_line",
+        "last_line",
+        "element_id"
+      ],
+      "properties": {
+        "script": {"$ref": "#/$defs/Ref"},
+        "first_line": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "last_line": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "element_id": {
+          "type": "string",
+          "pattern": "^L[0-9]+-L[0-9]+@[0-9]+:[0-9]+$",
+          "maxLength": 100
+        }
+      }
+    },
+    "Utc": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "Z$",
+      "maxLength": 27
+    },
+    "Currency": {
+      "type": "string",
+      "pattern": "^[A-Z]{3}$",
+      "minLength": 3,
+      "maxLength": 3
+    },
+    "ProductionPlan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "v",
+        "project_id",
+        "script",
+        "bible",
+        "epoch_utc",
+        "currency",
+        "rate_card",
+        "requirements",
+        "shots",
+        "slots",
+        "costs",
+        "availability",
+        "cap_minor"
+      ],
+      "properties": {
+        "v": {
+          "const": 1
+        },
+        "project_id": {"$ref": "#/$defs/Id"},
+        "script": {"$ref": "#/$defs/Ref"},
+        "bible": {"$ref": "#/$defs/Ref"},
+        "epoch_utc": {"$ref": "#/$defs/Utc"},
+        "currency": {"$ref": "#/$defs/Currency"},
+        "rate_card": {"$ref": "#/$defs/Ref"},
+        "requirements": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/Requirement"},
+          "maxItems": 100000
+        },
+        "shots": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/Shot"},
+          "maxItems": 100000
+        },
+        "slots": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/Slot"},
+          "maxItems": 100000
+        },
+        "costs": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/Cost"},
+          "maxItems": 100000
+        },
+        "availability": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/Window"},
+          "maxItems": 100000
+        },
+        "cap_minor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      }
+    },
+    "Requirement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "scene_id",
+        "element_id",
+        "department",
+        "qty",
+        "span"
+      ],
+      "properties": {
+        "id": {"$ref": "#/$defs/Id"},
+        "scene_id": {"$ref": "#/$defs/Id"},
+        "element_id": {"$ref": "#/$defs/Id"},
+        "department": {
+          "enum": [
+            "cast",
+            "location",
+            "props",
+            "wardrobe",
+            "sound",
+            "camera",
+            "art"
+          ]
+        },
+        "qty": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "span": {"$ref": "#/$defs/Span"}
+      }
+    },
+    "Shot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "scene_id",
+        "requirement_ids",
+        "setup_min",
+        "shoot_min",
+        "span"
+      ],
+      "properties": {
+        "id": {"$ref": "#/$defs/Id"},
+        "scene_id": {"$ref": "#/$defs/Id"},
+        "requirement_ids": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/Id"},
+          "maxItems": 10000,
+          "minItems": 0,
+          "uniqueItems": true
+        },
+        "setup_min": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "shoot_min": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "span": {"$ref": "#/$defs/Span"}
+      }
+    },
+    "Slot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "day_id",
+        "scene_id",
+        "shot_ids",
+        "resource_ids",
+        "start_min",
+        "end_min",
+        "move_min"
+      ],
+      "properties": {
+        "id": {"$ref": "#/$defs/Id"},
+        "day_id": {"$ref": "#/$defs/Id"},
+        "scene_id": {"$ref": "#/$defs/Id"},
+        "shot_ids": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/Id"},
+          "maxItems": 10000,
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "resource_ids": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/Id"},
+          "maxItems": 10000,
+          "minItems": 0,
+          "uniqueItems": true
+        },
+        "start_min": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "end_min": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "move_min": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      }
+    },
+    "Window": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "resource_id",
+        "start_min",
+        "end_min"
+      ],
+      "properties": {
+        "resource_id": {"$ref": "#/$defs/Id"},
+        "start_min": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "end_min": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        }
+      }
+    },
+    "Cost": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "account",
+        "rate_id",
+        "requirement_ids",
+        "slot_ids",
+        "quantity",
+        "unit",
+        "unit_price_minor",
+        "total_minor"
+      ],
+      "properties": {
+        "id": {"$ref": "#/$defs/Id"},
+        "account": {"$ref": "#/$defs/Id"},
+        "rate_id": {"$ref": "#/$defs/Id"},
+        "requirement_ids": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/Id"},
+          "maxItems": 10000,
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "slot_ids": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/Id"},
+          "maxItems": 10000,
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "quantity": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "unit": {"$ref": "#/$defs/Id"},
+        "unit_price_minor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "total_minor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      }
+    },
+    "RateCard": {
+      "description": "The existing budget approval and trusted coverage bind these exact bytes, including the physical requirement baseline and currency scale.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "v",
+        "project_id",
+        "script",
+        "bible",
+        "epoch_utc",
+        "currency",
+        "minor_per_major",
+        "cap_minor",
+        "requirements",
+        "rates"
+      ],
+      "properties": {
+        "v": {
+          "const": 1
+        },
+        "project_id": {"$ref": "#/$defs/Id"},
+        "script": {"$ref": "#/$defs/Ref"},
+        "bible": {"$ref": "#/$defs/Ref"},
+        "epoch_utc": {"$ref": "#/$defs/Utc"},
+        "currency": {"$ref": "#/$defs/Currency"},
+        "minor_per_major": {
+          "enum": [
+            1,
+            10,
+            100,
+            1000,
+            10000
+          ]
+        },
+        "cap_minor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "requirements": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/Requirement"},
+          "maxItems": 100000
+        },
+        "rates": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/RateItem"},
+          "maxItems": 100000
+        }
+      }
+    },
+    "RateItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "rate_id",
+        "resource_id",
+        "unit",
+        "price_minor",
+        "currency",
+        "valid_from",
+        "valid_to",
+        "rounding",
+        "unit_minutes"
+      ],
+      "properties": {
+        "rate_id": {"$ref": "#/$defs/Id"},
+        "resource_id": {"$ref": "#/$defs/Id"},
+        "unit": {"$ref": "#/$defs/Id"},
+        "price_minor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "currency": {"$ref": "#/$defs/Currency"},
+        "valid_from": {"$ref": "#/$defs/Utc"},
+        "valid_to": {"$ref": "#/$defs/Utc"},
+        "rounding": {
+          "enum": [
+            "exact",
+            "ceil"
+          ]
+        },
+        "unit_minutes": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    }
+  }
+}

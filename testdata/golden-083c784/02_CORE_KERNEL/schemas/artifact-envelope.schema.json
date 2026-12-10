@@ -1,0 +1,86 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sialki.invalid/cinema/1.1.0/artifact-envelope.schema.json",
+  "title": "Immutable cinema artifact revision",
+  "description": "Closed envelope; content and dependency digests bind immutable bytes. Cross-record uniqueness, graph integrity and real permissions are enforced by COUNCIL_PROTOCOL invariants, not claimed by JSON Schema.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "project_id", "format", "artifact_id", "revision_id", "kind", "content_sha256", "dependency_manifest_sha256", "content_path", "media_type", "lifecycle_state", "dependencies", "creator", "created_at", "provenance", "rights_refs", "approval_refs", "data_classification", "permitted_providers", "retention", "validation_report_ref"],
+  "properties": {
+    "schema_version": {"enum": ["1.0.0", "1.1.0"]},
+    "project_id": {"$ref": "#/$defs/id"},
+    "format": {"$ref": "#/$defs/format"},
+    "artifact_id": {"$ref": "#/$defs/id"},
+    "revision_id": {"$ref": "#/$defs/id"},
+    "kind": {"enum": ["intake", "research", "story_contract", "script", "production_bible", "review_packet", "review", "change_request", "approval", "rights_record", "canon_asset", "storyboard", "animatic", "breakdown", "schedule", "budget", "continuity", "documentary_evidence", "stage_prompt_book", "generation_manifest", "generation_output", "validation_report", "export_manifest", "handoff_manifest"]},
+    "content_sha256": {"$ref": "#/$defs/sha256"},
+    "dependency_manifest_sha256": {"$ref": "#/$defs/sha256"},
+    "content_path": {"$ref": "#/$defs/relative_path"},
+    "media_type": {"type": "string", "pattern": "^[a-z0-9][a-z0-9.+-]*/[a-z0-9][a-z0-9.+-]*$", "maxLength": 127},
+    "lifecycle_state": {"enum": ["DRAFT", "IN_REVIEW", "APPROVED", "LOCKED", "STALE", "SUPERSEDED", "REVOKED", "TOMBSTONED"]},
+    "dependencies": {"type": "array", "maxItems": 10000, "uniqueItems": true, "items": {"$ref": "#/$defs/dependency"}},
+    "creator": {"$ref": "#/$defs/creator"},
+    "created_at": {"$ref": "#/$defs/timestamp"},
+    "provenance": {"type": "array", "maxItems": 10000, "uniqueItems": true, "items": {"$ref": "#/$defs/provenance"}},
+    "rights_refs": {"$ref": "#/$defs/id_list"},
+    "approval_refs": {"$ref": "#/$defs/id_list"},
+    "data_classification": {"enum": ["PUBLIC", "INTERNAL", "CONFIDENTIAL", "RESTRICTED"]},
+    "permitted_providers": {"type": "array", "uniqueItems": true, "maxItems": 4, "items": {"enum": ["local_only", "qoder_hosted", "vertex_ai", "approved_media_connector"]}},
+    "retention": {"type": "object", "additionalProperties": false, "required": ["policy_id", "delete_after"], "properties": {"policy_id": {"$ref": "#/$defs/id"}, "delete_after": {"oneOf": [{"$ref": "#/$defs/timestamp"}, {"type": "null"}]}}},
+    "validation_report_ref": {"oneOf": [{"$ref": "#/$defs/revision_ref"}, {"type": "null"}]}
+  },
+  "allOf": [
+    {"if": {"properties": {"lifecycle_state": {"enum": ["APPROVED", "LOCKED"]}}}, "then": {"properties": {"approval_refs": {"minItems": 1}, "validation_report_ref": {"$ref": "#/$defs/revision_ref"}}}},
+    {"if": {"properties": {"data_classification": {"const": "RESTRICTED"}}}, "then": {"properties": {"permitted_providers": {"maxItems": 1, "items": {"const": "local_only"}}}}}
+  ],
+  "$defs": {
+    "id": {"type": "string", "pattern": "^[A-Z][A-Z0-9]*-[A-Za-z0-9][A-Za-z0-9_-]{0,95}$", "maxLength": 110},
+    "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "timestamp": {"type": "string", "format": "date-time", "pattern": "Z$", "maxLength": 40},
+    "text": {"type": "string", "minLength": 1, "maxLength": 8192, "pattern": "\\S"},
+    "id_list": {"type": "array", "uniqueItems": true, "maxItems": 10000, "items": {"$ref": "#/$defs/id"}},
+    "relative_path": {"type": "string", "minLength": 1, "maxLength": 512, "pattern": "^(?!/)(?!.*(?:^|/)\\.{1,2}(?:/|$))(?!.*[:\\\\])(?!.*//)(?!.*[\\u0000-\\u001f])[^/]+(?:/[^/]+)*$"},
+    "format": {"enum": ["feature", "short", "episodic", "documentary_observational", "documentary_investigative", "documentary_archival", "stage_play", "commercial_hybrid"]},
+    "revision_ref": {
+      "type": "object", "additionalProperties": false,
+      "required": ["project_id", "artifact_id", "revision_id", "content_sha256", "dependency_manifest_sha256"],
+      "properties": {"project_id": {"$ref": "#/$defs/id"}, "artifact_id": {"$ref": "#/$defs/id"}, "revision_id": {"$ref": "#/$defs/id"}, "content_sha256": {"$ref": "#/$defs/sha256"}, "dependency_manifest_sha256": {"$ref": "#/$defs/sha256"}}
+    },
+    "dependency": {
+      "type": "object", "additionalProperties": false,
+      "required": ["edge", "target", "invalidation_policy"],
+      "properties": {"edge": {"enum": ["DERIVES_FROM", "CONTAINS", "REFERENCES", "RESPONDS_TO", "APPROVES", "SUPERSEDES"]}, "target": {"$ref": "#/$defs/revision_ref"}, "invalidation_policy": {"enum": ["TRANSITIVE_STALE", "REVALIDATE_REFERENCE", "AUDIT_ONLY"]}},
+      "allOf": [
+        {"if": {"properties": {"edge": {"enum": ["DERIVES_FROM", "CONTAINS"]}}}, "then": {"properties": {"invalidation_policy": {"const": "TRANSITIVE_STALE"}}}},
+        {"if": {"properties": {"edge": {"const": "REFERENCES"}}}, "then": {"properties": {"invalidation_policy": {"const": "REVALIDATE_REFERENCE"}}}},
+        {"if": {"properties": {"edge": {"enum": ["RESPONDS_TO", "APPROVES", "SUPERSEDES"]}}}, "then": {"properties": {"invalidation_policy": {"const": "AUDIT_ONLY"}}}}
+      ]
+    },
+    "skill_version": {"type": "object", "additionalProperties": false, "required": ["slug", "version", "content_sha256", "reference_sections"], "properties": {"slug": {"type": "string", "pattern": "^cine-[a-z0-9]+(?:-[a-z0-9]+)*$"}, "version": {"enum": ["1.0.0", "1.1.0"]}, "content_sha256": {"$ref": "#/$defs/sha256"}, "reference_sections": {"type": "array", "uniqueItems": true, "maxItems": 100, "items": {"$ref": "#/$defs/text"}}}},
+    "creator": {
+      "type": "object", "additionalProperties": false,
+      "required": ["seat", "model", "provider", "correlation_group", "run_id", "host", "skills"],
+      "properties": {"seat": {"type": "integer", "minimum": 0, "maximum": 4}, "model": {"type": "string"}, "provider": {"enum": ["qoder_hosted", "vertex_ai"]}, "correlation_group": {"enum": ["moonshot-kimi", "google-gemini", "alibaba-qwen"]}, "run_id": {"$ref": "#/$defs/id"}, "host": {"enum": ["qoder_desktop", "qoder_ide", "qoder_cli"]}, "skills": {"type": "array", "maxItems": 100, "uniqueItems": true, "items": {"$ref": "#/$defs/skill_version"}}},
+      "oneOf": [
+        {"properties": {"seat": {"const": 0}, "model": {"const": "Kimi-K3.1-Pro"}, "provider": {"const": "qoder_hosted"}, "correlation_group": {"const": "moonshot-kimi"}}},
+        {"properties": {"seat": {"const": 1}, "model": {"const": "gemini-3.1-pro-preview"}, "provider": {"const": "vertex_ai"}, "correlation_group": {"const": "google-gemini"}}},
+        {"properties": {"seat": {"enum": [2, 4]}, "model": {"const": "gemini-3.8-flash"}, "provider": {"const": "vertex_ai"}, "correlation_group": {"const": "google-gemini"}}},
+        {"properties": {"seat": {"const": 3}, "model": {"const": "Qwen4-Max"}, "provider": {"const": "qoder_hosted"}, "correlation_group": {"const": "alibaba-qwen"}}}
+      ]
+    },
+    "provenance": {
+      "type": "object", "additionalProperties": false,
+      "required": ["source_id", "source_kind", "locator", "content_sha256", "license", "adaptation", "evidence_refs"],
+      "properties": {"source_id": {"$ref": "#/$defs/id"}, "source_kind": {"enum": ["ORIGINAL", "PRIMARY_SOURCE", "AUDITED_BEHAVIOR", "MIT_METHOD", "CC_BY_METHOD", "PARTICIPANT", "ARCHIVE"]}, "locator": {"$ref": "#/$defs/text"}, "content_sha256": {"oneOf": [{"$ref": "#/$defs/sha256"}, {"type": "null"}]}, "license": {"enum": ["ORIGINAL", "MIT", "CC-BY-4.0", "RIGHTS_CONTROLLED", "BEHAVIOR_ONLY_NO_CODE"]}, "adaptation": {"const": "independent_expression"}, "evidence_refs": {"$ref": "#/$defs/id_list"}}
+    },
+    "span": {
+      "type": "object", "additionalProperties": false,
+      "required": ["path", "scene_id", "start_line", "end_line", "start_page", "end_page"],
+      "properties": {"path": {"$ref": "#/$defs/relative_path"}, "scene_id": {"oneOf": [{"$ref": "#/$defs/id"}, {"type": "null"}]}, "start_line": {"type": "integer", "minimum": 1}, "end_line": {"type": "integer", "minimum": 1}, "start_page": {"type": ["integer", "null"], "minimum": 1}, "end_page": {"type": ["integer", "null"], "minimum": 1}}
+    },
+    "asset_anchor": {
+      "type": "object", "additionalProperties": false, "required": ["anchor_id", "role", "revision", "rights_record_id"],
+      "properties": {"anchor_id": {"$ref": "#/$defs/id"}, "role": {"enum": ["turnaround_front", "turnaround_profile", "turnaround_back", "wardrobe", "prop", "environment", "lighting", "voice", "blocking", "keyframe"]}, "revision": {"$ref": "#/$defs/revision_ref"}, "rights_record_id": {"$ref": "#/$defs/id"}}
+    }
+  }
+}

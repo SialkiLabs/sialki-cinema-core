@@ -1,0 +1,326 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sialki.invalid/cinema/1.1.0/production-bible.schema.json",
+  "title": "Dual-track production canon with discriminated format extensions",
+  "description": "Original physical and AI ledger. Lists may be empty in development, but readiness is never inferred from shape alone. COUNCIL_PROTOCOL I-01 through I-18 govern cross-reference, chronology, consent and lock checks.",
+  "type": "object", "additionalProperties": false,
+  "required": ["schema_version", "project_id", "format", "bible_id", "revision_id", "status", "script_revision", "track_policy", "world_rules", "timelines", "causality_edges", "scenes", "characters", "wardrobe", "props", "locations", "storyboards", "animatic_keyframes", "rights_record_ids", "approval_ids", "documentary", "stage", "commercial"],
+  "properties": {
+    "schema_version": {"enum": ["1.0.0", "1.1.0"]}, "project_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"}, "format": {"$ref": "artifact-envelope.schema.json#/$defs/format"}, "bible_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"}, "revision_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"}, "status": {"enum": ["DEVELOPMENT", "IN_REVIEW", "LOCKED", "STALE"]},
+    "script_revision": {"oneOf": [{"$ref": "artifact-envelope.schema.json#/$defs/revision_ref"}, {"type": "null"}]},
+    "track_policy": {"type": "object", "additionalProperties": false, "required": ["physical", "ai", "generation_authorized"], "properties": {"physical": {"enum": ["IN_SCOPE", "OUT_OF_SCOPE"]}, "ai": {"enum": ["IN_SCOPE", "OUT_OF_SCOPE"]}, "generation_authorized": {"const": false}}, "anyOf": [{"properties": {"physical": {"const": "IN_SCOPE"}}}, {"properties": {"ai": {"const": "IN_SCOPE"}}}]},
+    "world_rules": {"type": "array", "maxItems": 10000, "items": {"$ref": "#/$defs/world_rule"}},
+    "timelines": {"type": "array", "maxItems": 1000, "items": {"$ref": "#/$defs/timeline"}},
+    "causality_edges": {"type": "array", "maxItems": 10000, "uniqueItems": true, "items": {"$ref": "#/$defs/causal_edge"}},
+    "scenes": {"type": "array", "maxItems": 10000, "items": {"$ref": "#/$defs/scene"}},
+    "characters": {"type": "array", "maxItems": 10000, "items": {"$ref": "#/$defs/character"}},
+    "wardrobe": {"type": "array", "maxItems": 10000, "items": {"$ref": "#/$defs/wardrobe"}},
+    "props": {"type": "array", "maxItems": 10000, "items": {"$ref": "#/$defs/prop"}},
+    "locations": {"type": "array", "maxItems": 10000, "items": {"$ref": "#/$defs/location"}},
+    "storyboards": {"type": "array", "maxItems": 100000, "items": {"oneOf": [{"$ref": "#/$defs/storyboard"}, {"$ref": "#/$defs/storyboard_v11"}]}},
+    "animatic_keyframes": {"type": "array", "maxItems": 100000, "items": {"oneOf": [{"$ref": "#/$defs/animatic"}, {"$ref": "#/$defs/animatic_v11"}]}},
+    "rights_record_ids": {"$ref": "artifact-envelope.schema.json#/$defs/id_list"}, "approval_ids": {"$ref": "artifact-envelope.schema.json#/$defs/id_list"},
+    "documentary": {"oneOf": [{"$ref": "#/$defs/documentary"}, {"type": "null"}]}, "stage": {"oneOf": [{"$ref": "#/$defs/stage"}, {"type": "null"}]}, "commercial": {"oneOf": [{"$ref": "#/$defs/commercial"}, {"type": "null"}]},
+    "continuity_exports": {"type": "array", "maxItems": 1000, "items": {"$ref": "#/$defs/continuity_export_snapshot"}},
+    "drift_audits": {"type": "array", "maxItems": 1000, "items": {"$ref": "#/$defs/drift_audit_manifest"}},
+    "audio_certifications": {"type": "array", "maxItems": 1000, "items": {"$ref": "#/$defs/audio_certification_record"}},
+    "generation_requests": {"type": "array", "maxItems": 1000, "items": {"$ref": "#/$defs/three_layer_generation_request"}}
+  },
+  "allOf": [
+    {"if": {"properties": {"format": {"$ref": "artifact-envelope.schema.json#/$defs/format", "enum": ["documentary_observational", "documentary_investigative", "documentary_archival"]}}}, "then": {"properties": {"documentary": {"$ref": "#/$defs/documentary"}}}, "else": {"properties": {"documentary": {"type": "null"}}}},
+    {"if": {"properties": {"format": {"const": "stage_play"}}}, "then": {"properties": {"stage": {"$ref": "#/$defs/stage"}}}, "else": {"properties": {"stage": {"type": "null"}}}},
+    {"if": {"properties": {"format": {"const": "commercial_hybrid"}}}, "then": {"properties": {"commercial": {"$ref": "#/$defs/commercial"}}}, "else": {"properties": {"commercial": {"type": "null"}}}},
+    {"if": {"properties": {"status": {"const": "LOCKED"}}}, "then": {"properties": {"script_revision": {"$ref": "artifact-envelope.schema.json#/$defs/revision_ref"}, "approval_ids": {"minItems": 1}, "timelines": {"minItems": 1}, "scenes": {"minItems": 1}, "characters": {"minItems": 1}, "locations": {"minItems": 1}}, "allOf": [{"if": {"properties": {"track_policy": {"properties": {"ai": {"const": "IN_SCOPE"}}}}}, "then": {"properties": {"storyboards": {"minItems": 1}, "animatic_keyframes": {"minItems": 1}}}}]}},
+    {"if": {"properties": {"schema_version": {"const": "1.0.0"}}},
+     "then": {"properties": {"storyboards": {"items": {"$ref": "#/$defs/storyboard"}}, "animatic_keyframes": {"items": {"$ref": "#/$defs/animatic"}}, "documentary": {"properties": {"fact_check_dispositions": false, "participant_safety_reviews": false}}, "continuity_exports": false, "drift_audits": false, "audio_certifications": false, "generation_requests": false}},
+     "else": {"required": ["continuity_exports", "drift_audits", "audio_certifications", "generation_requests"], "properties": {"storyboards": {"items": {"$ref": "#/$defs/storyboard_v11"}}, "animatic_keyframes": {"items": {"$ref": "#/$defs/animatic_v11"}}, "documentary": {"required": ["fact_check_dispositions", "participant_safety_reviews"]}}}}
+  ],
+  "$defs": {
+    "text": {"$ref": "artifact-envelope.schema.json#/$defs/text"}, "id": {"$ref": "artifact-envelope.schema.json#/$defs/id"}, "ids": {"$ref": "artifact-envelope.schema.json#/$defs/id_list"},
+    "text_list": {"type": "array", "maxItems": 1000, "uniqueItems": true, "items": {"$ref": "#/$defs/text"}},
+    "anchor_list": {"type": "array", "maxItems": 1000, "uniqueItems": true, "items": {"$ref": "artifact-envelope.schema.json#/$defs/asset_anchor"}},
+    "color": {"type": "string", "pattern": "^#[A-Fa-f0-9]{6}$"},
+    "range": {"type": "object", "additionalProperties": false, "required": ["story_day_ids", "scene_ids", "shot_ids", "start_page", "end_page"], "properties": {"story_day_ids": {"$ref": "#/$defs/ids"}, "scene_ids": {"$ref": "#/$defs/ids", "minItems": 1}, "shot_ids": {"$ref": "#/$defs/ids"}, "start_page": {"type": ["integer", "null"], "minimum": 1}, "end_page": {"type": ["integer", "null"], "minimum": 1}}},
+    "frame_rate": {"type": "object", "additionalProperties": false, "required": ["numerator", "denominator"], "properties": {"numerator": {"type": "integer", "minimum": 1, "maximum": 240000}, "denominator": {"type": "integer", "minimum": 1, "maximum": 1001}}},
+    "duration": {"type": "object", "additionalProperties": false, "required": ["frames", "frame_rate"], "properties": {"frames": {"type": "integer", "minimum": 1, "maximum": 100000000}, "frame_rate": {"$ref": "#/$defs/frame_rate"}}},
+    "timecode": {"type": "object", "additionalProperties": false, "required": ["start_frame", "duration", "drop_frame"], "properties": {"start_frame": {"type": "integer", "minimum": 0}, "duration": {"$ref": "#/$defs/duration"}, "drop_frame": {"type": "boolean"}}},
+    "world_rule": {"type": "object", "additionalProperties": false, "required": ["rule_id", "statement", "domain", "exceptions", "source_evidence_ids", "scene_ids"], "properties": {"rule_id": {"$ref": "#/$defs/id"}, "statement": {"$ref": "#/$defs/text"}, "domain": {"enum": ["physical", "social", "cultural", "supernatural", "historical", "production"]}, "exceptions": {"$ref": "#/$defs/text_list"}, "source_evidence_ids": {"$ref": "#/$defs/ids"}, "scene_ids": {"$ref": "#/$defs/ids"}}},
+    "timeline": {"type": "object", "additionalProperties": false, "required": ["timeline_id", "label", "time_basis", "story_days", "events"], "properties": {"timeline_id": {"$ref": "#/$defs/id"}, "label": {"$ref": "#/$defs/text"}, "time_basis": {"enum": ["absolute_utc", "relative_story", "performance"]}, "story_days": {"type": "array", "maxItems": 10000, "items": {"type": "object", "additionalProperties": false, "required": ["day_id", "label", "ordinal"], "properties": {"day_id": {"$ref": "#/$defs/id"}, "label": {"$ref": "#/$defs/text"}, "ordinal": {"type": "integer"}}}}, "events": {"type": "array", "maxItems": 10000, "items": {"type": "object", "additionalProperties": false, "required": ["event_id", "scene_id", "story_day_id", "chronological_order", "description"], "properties": {"event_id": {"$ref": "#/$defs/id"}, "scene_id": {"$ref": "#/$defs/id"}, "story_day_id": {"$ref": "#/$defs/id"}, "chronological_order": {"type": "integer", "minimum": 0}, "description": {"$ref": "#/$defs/text"}}}}}},
+    "causal_edge": {"type": "object", "additionalProperties": false, "required": ["from_event_id", "to_event_id", "relation", "evidence_ids", "explanation"], "properties": {"from_event_id": {"$ref": "#/$defs/id"}, "to_event_id": {"$ref": "#/$defs/id"}, "relation": {"enum": ["CAUSES", "ENABLES", "PREVENTS", "REVEALS"]}, "evidence_ids": {"$ref": "#/$defs/ids"}, "explanation": {"$ref": "#/$defs/text"}}},
+    "information_state": {"type": "object", "additionalProperties": false, "required": ["character_id", "fact_id", "state_before", "state_after", "knowledge_source_event_id", "page", "evidence_ids"], "properties": {"character_id": {"$ref": "#/$defs/id"}, "fact_id": {"$ref": "#/$defs/id"}, "state_before": {"enum": ["UNKNOWN", "SUSPECTS", "KNOWS", "FALSE_BELIEF"]}, "state_after": {"enum": ["UNKNOWN", "SUSPECTS", "KNOWS", "FALSE_BELIEF"]}, "knowledge_source_event_id": {"oneOf": [{"$ref": "#/$defs/id"}, {"type": "null"}]}, "page": {"type": "integer", "minimum": 1}, "evidence_ids": {"$ref": "#/$defs/ids"}}, "allOf": [{"if": {"properties": {"state_after": {"const": "KNOWS"}, "state_before": {"not": {"const": "KNOWS"}}}}, "then": {"properties": {"knowledge_source_event_id": {"$ref": "#/$defs/id"}}}}]},
+    "scene": {"type": "object", "additionalProperties": false, "required": ["scene_id", "scene_number", "presentation_order", "timeline_id", "story_day_id", "location_id", "character_ids", "shot_ids", "script_span", "facts", "information_states"], "properties": {"scene_id": {"$ref": "#/$defs/id"}, "scene_number": {"type": "string", "pattern": "^[0-9]+[A-Z]?$"}, "presentation_order": {"type": "integer", "minimum": 0}, "timeline_id": {"$ref": "#/$defs/id"}, "story_day_id": {"$ref": "#/$defs/id"}, "location_id": {"$ref": "#/$defs/id"}, "character_ids": {"$ref": "#/$defs/ids"}, "shot_ids": {"$ref": "#/$defs/ids"}, "script_span": {"$ref": "artifact-envelope.schema.json#/$defs/span"}, "facts": {"type": "array", "maxItems": 10000, "items": {"type": "object", "additionalProperties": false, "required": ["fact_id", "statement", "truth_basis", "evidence_ids"], "properties": {"fact_id": {"$ref": "#/$defs/id"}, "statement": {"$ref": "#/$defs/text"}, "truth_basis": {"enum": ["FICTION_CANON", "VERIFIED_EVIDENCE", "DISPUTED_EVIDENCE"]}, "evidence_ids": {"$ref": "#/$defs/ids"}}}}, "information_states": {"type": "array", "maxItems": 10000, "items": {"$ref": "#/$defs/information_state"}}}},
+    "casting": {"type": "object", "additionalProperties": false, "required": ["age_range", "performance_requirements", "language_dialect", "physical_vocal_requirements", "accessibility", "intimacy_stunt_boundaries", "availability_ids"], "properties": {"age_range": {"type": "object", "additionalProperties": false, "required": ["minimum", "maximum"], "properties": {"minimum": {"type": "integer", "minimum": 0, "maximum": 120}, "maximum": {"type": "integer", "minimum": 0, "maximum": 120}}}, "performance_requirements": {"$ref": "#/$defs/text_list"}, "language_dialect": {"$ref": "#/$defs/text_list"}, "physical_vocal_requirements": {"$ref": "#/$defs/text_list"}, "accessibility": {"$ref": "#/$defs/text_list"}, "intimacy_stunt_boundaries": {"$ref": "#/$defs/text_list"}, "availability_ids": {"$ref": "#/$defs/ids"}}},
+    "character": {"type": "object", "additionalProperties": false, "required": ["character_id", "canonical_name", "subject_type", "drama", "psychology", "voice", "visual", "casting", "likeness_consent_status", "rights_record_ids", "ai_turnaround_anchors"], "properties": {
+      "character_id": {"$ref": "#/$defs/id"}, "canonical_name": {"$ref": "#/$defs/text"}, "subject_type": {"enum": ["FICTIONAL", "REAL_PARTICIPANT", "HISTORICAL_PERSON"]},
+      "drama": {"type": "object", "additionalProperties": false, "required": ["want", "need", "stakes", "opposition_ids", "arc", "relationship_ids"], "properties": {"want": {"$ref": "#/$defs/text"}, "need": {"$ref": "#/$defs/text"}, "stakes": {"$ref": "#/$defs/text"}, "opposition_ids": {"$ref": "#/$defs/ids"}, "arc": {"$ref": "#/$defs/text"}, "relationship_ids": {"$ref": "#/$defs/ids"}}},
+      "psychology": {"type": "object", "additionalProperties": false, "required": ["values", "belief", "pressure_choices", "evidence_ids", "invented_diagnosis"], "properties": {"values": {"$ref": "#/$defs/text_list"}, "belief": {"$ref": "#/$defs/text"}, "pressure_choices": {"$ref": "#/$defs/text_list"}, "evidence_ids": {"$ref": "#/$defs/ids"}, "invented_diagnosis": {"const": false}}},
+      "voice": {"type": "object", "additionalProperties": false, "required": ["register", "cadence", "lexicon", "subtext_tactics", "pronunciation", "voice_rights_ids"], "properties": {"register": {"$ref": "#/$defs/text"}, "cadence": {"$ref": "#/$defs/text"}, "lexicon": {"$ref": "#/$defs/text_list"}, "subtext_tactics": {"$ref": "#/$defs/text_list"}, "pronunciation": {"$ref": "#/$defs/text_list"}, "voice_rights_ids": {"$ref": "#/$defs/ids"}}},
+      "visual": {"type": "object", "additionalProperties": false, "required": ["silhouette", "physical_details", "palette", "hair_makeup", "immutable_traits", "permitted_variations"], "properties": {"silhouette": {"$ref": "#/$defs/text"}, "physical_details": {"$ref": "#/$defs/text_list"}, "palette": {"type": "array", "maxItems": 32, "items": {"$ref": "#/$defs/color"}}, "hair_makeup": {"$ref": "#/$defs/text"}, "immutable_traits": {"$ref": "#/$defs/text_list"}, "permitted_variations": {"$ref": "#/$defs/text_list"}}},
+      "casting": {"$ref": "#/$defs/casting"}, "likeness_consent_status": {"enum": ["NOT_REQUIRED", "PENDING", "VERIFIED_ACTIVE", "EXPIRED", "REVOKED"]}, "rights_record_ids": {"$ref": "#/$defs/ids"}, "ai_turnaround_anchors": {"$ref": "#/$defs/anchor_list"}
+    }, "allOf": [{"if": {"properties": {"subject_type": {"enum": ["REAL_PARTICIPANT", "HISTORICAL_PERSON"]}}}, "then": {"properties": {"rights_record_ids": {"minItems": 1}}}}, {"if": {"properties": {"likeness_consent_status": {"const": "VERIFIED_ACTIVE"}}}, "then": {"properties": {"rights_record_ids": {"minItems": 1}}}}]},
+    "wardrobe_phase": {"type": "object", "additionalProperties": false, "required": ["phase_id", "range", "psychological_color_arc", "palette", "distressing", "wetness", "damage", "multiples", "reset_instruction", "ai_wardrobe_lock_prompt", "anchors", "approval_ids"], "properties": {"phase_id": {"$ref": "#/$defs/id"}, "range": {"$ref": "#/$defs/range"}, "psychological_color_arc": {"$ref": "#/$defs/text"}, "palette": {"type": "array", "minItems": 1, "maxItems": 32, "items": {"$ref": "#/$defs/color"}}, "distressing": {"$ref": "#/$defs/text"}, "wetness": {"enum": ["DRY", "DAMP", "WET", "SOAKED"]}, "damage": {"$ref": "#/$defs/text"}, "multiples": {"type": "integer", "minimum": 1, "maximum": 10000}, "reset_instruction": {"$ref": "#/$defs/text"}, "ai_wardrobe_lock_prompt": {"$ref": "#/$defs/text"}, "anchors": {"$ref": "#/$defs/anchor_list"}, "approval_ids": {"$ref": "#/$defs/ids"}}},
+    "wardrobe": {"type": "object", "additionalProperties": false, "required": ["wardrobe_id", "character_id", "garment_pieces", "fitting_refs", "phases", "custodian_id"], "properties": {"wardrobe_id": {"type": "string", "pattern": "^WRD-[A-Za-z0-9][A-Za-z0-9_-]{0,95}$"}, "character_id": {"$ref": "#/$defs/id"}, "garment_pieces": {"$ref": "#/$defs/text_list", "minItems": 1}, "fitting_refs": {"$ref": "#/$defs/ids"}, "phases": {"type": "array", "minItems": 1, "maxItems": 1000, "items": {"$ref": "#/$defs/wardrobe_phase"}}, "custodian_id": {"$ref": "#/$defs/id"}}},
+    "prop_beat": {"type": "object", "additionalProperties": false, "required": ["beat_id", "function", "scene_id", "shot_id", "event_id", "reloads_beat_id", "action", "state_before", "state_after"], "properties": {"beat_id": {"$ref": "#/$defs/id"}, "function": {"enum": ["SETUP", "RELOAD", "PAYOFF", "DELIBERATE_NONPAYOFF"]}, "scene_id": {"$ref": "#/$defs/id"}, "shot_id": {"oneOf": [{"$ref": "#/$defs/id"}, {"type": "null"}]}, "event_id": {"$ref": "#/$defs/id"}, "reloads_beat_id": {"oneOf": [{"$ref": "#/$defs/id"}, {"type": "null"}]}, "action": {"$ref": "#/$defs/text"}, "state_before": {"$ref": "#/$defs/text"}, "state_after": {"$ref": "#/$defs/text"}}, "allOf": [{"if": {"properties": {"function": {"enum": ["RELOAD", "PAYOFF"]}}}, "then": {"properties": {"reloads_beat_id": {"$ref": "#/$defs/id"}}}, "else": {"properties": {"reloads_beat_id": {"type": "null"}}}}]},
+    "custody": {"type": "object", "additionalProperties": false, "required": ["record_id", "scene_id", "owner_character_id", "custodian_id", "reset_state", "consumed", "duplicate_ids"], "properties": {"record_id": {"$ref": "#/$defs/id"}, "scene_id": {"$ref": "#/$defs/id"}, "owner_character_id": {"oneOf": [{"$ref": "#/$defs/id"}, {"type": "null"}]}, "custodian_id": {"$ref": "#/$defs/id"}, "reset_state": {"$ref": "#/$defs/text"}, "consumed": {"type": "boolean"}, "duplicate_ids": {"$ref": "#/$defs/ids"}}},
+    "prop": {"type": "object", "additionalProperties": false, "required": ["prop_id", "name", "category", "safety_boundary", "beats", "custody", "anchors", "ai_lock_prompt"], "properties": {"prop_id": {"type": "string", "pattern": "^PRP-[A-Za-z0-9][A-Za-z0-9_-]{0,95}$"}, "name": {"$ref": "#/$defs/text"}, "category": {"enum": ["HERO", "ACTION", "BACKGROUND"]}, "safety_boundary": {"$ref": "#/$defs/text"}, "beats": {"type": "array", "maxItems": 10000, "items": {"$ref": "#/$defs/prop_beat"}}, "custody": {"type": "array", "maxItems": 10000, "items": {"$ref": "#/$defs/custody"}}, "anchors": {"$ref": "#/$defs/anchor_list"}, "ai_lock_prompt": {"$ref": "#/$defs/text"}}},
+    "location": {"type": "object", "additionalProperties": false, "required": ["location_id", "name", "physical", "ai"], "properties": {
+      "location_id": {"type": "string", "pattern": "^LOC-[A-Za-z0-9][A-Za-z0-9_-]{0,95}$"}, "name": {"$ref": "#/$defs/text"},
+      "physical": {"type": "object", "additionalProperties": false, "required": ["interior_exterior", "dimensions_m", "power_spec", "acoustic_constraints", "accessibility", "permits_rights_ids", "hazards", "capacity", "timezone"], "properties": {"interior_exterior": {"enum": ["INT", "EXT", "INT_EXT"]}, "dimensions_m": {"type": "array", "prefixItems": [{"type": "number", "exclusiveMinimum": 0}, {"type": "number", "exclusiveMinimum": 0}, {"type": "number", "exclusiveMinimum": 0}], "items": false, "minItems": 3}, "power_spec": {"$ref": "#/$defs/text"}, "acoustic_constraints": {"$ref": "#/$defs/text_list"}, "accessibility": {"$ref": "#/$defs/text_list"}, "permits_rights_ids": {"$ref": "#/$defs/ids"}, "hazards": {"$ref": "#/$defs/text_list"}, "capacity": {"type": "integer", "minimum": 1}, "timezone": {"type": "string", "pattern": "^[A-Za-z_+-]+(?:/[A-Za-z0-9_+-]+)*$", "maxLength": 64}}},
+      "ai": {"type": "object", "additionalProperties": false, "required": ["environment_anchors", "lighting_anchors", "geography", "immutable_features", "lighting_states", "lock_prompt"], "properties": {"environment_anchors": {"$ref": "#/$defs/anchor_list"}, "lighting_anchors": {"$ref": "#/$defs/anchor_list"}, "geography": {"$ref": "#/$defs/text"}, "immutable_features": {"$ref": "#/$defs/text_list"}, "lighting_states": {"type": "array", "maxItems": 1000, "items": {"type": "object", "additionalProperties": false, "required": ["state_id", "scene_ids", "direction", "color_temperature_k", "palette"], "properties": {"state_id": {"$ref": "#/$defs/id"}, "scene_ids": {"$ref": "#/$defs/ids"}, "direction": {"$ref": "#/$defs/text"}, "color_temperature_k": {"type": "integer", "minimum": 1000, "maximum": 20000}, "palette": {"type": "array", "maxItems": 32, "items": {"$ref": "#/$defs/color"}}}}}, "lock_prompt": {"$ref": "#/$defs/text"}}}
+    }},
+    "storyboard": {"type": "object", "additionalProperties": false,
+      "required": ["shot_id", "beat", "emotion", "frame", "composition", "camera", "movement_reason", "action", "eye_trace", "duration", "cut_type", "sound", "light_color", "production_note"],
+      "properties": {"shot_id": {"$ref": "#/$defs/id"}, "beat": {"$ref": "#/$defs/text"}, "emotion": {"$ref": "#/$defs/text"}, "frame": {"enum": ["extreme_wide", "wide", "medium", "close_up", "extreme_close_up", "macro_insert"]}, "composition": {"$ref": "#/$defs/text"}, "camera": {"type": "object", "additionalProperties": false, "required": ["movement", "lens_mm", "sensor_format"], "properties": {"movement": {"enum": ["static", "pan", "tilt", "dolly", "truck", "crane", "handheld", "tracking", "rack_focus", "zoom"]}, "lens_mm": {"type": "number", "exclusiveMinimum": 0}, "sensor_format": {"$ref": "#/$defs/text"}}}, "movement_reason": {"$ref": "#/$defs/text"}, "action": {"$ref": "#/$defs/text"}, "eye_trace": {"$ref": "#/$defs/text"}, "duration": {"$ref": "#/$defs/duration"}, "cut_type": {"enum": ["cut", "cut_on_action", "match_cut", "smash_cut", "j_cut", "l_cut", "dissolve", "fade", "continuous"]}, "sound": {"$ref": "#/$defs/text"}, "light_color": {"$ref": "#/$defs/text"}, "production_note": {"$ref": "#/$defs/text"}}},
+    "animatic": {"type": "object", "additionalProperties": false,
+      "required": ["panel_id", "timecode", "function_tag", "beat", "framing_lens", "subject_anchor", "depth_layers", "implied_camera", "light_palette", "emotion_via_object", "motion_as_still", "caption_label", "sound", "production_note"],
+      "properties": {"panel_id": {"$ref": "#/$defs/id"}, "timecode": {"$ref": "#/$defs/timecode"}, "function_tag": {"enum": ["establish", "power", "pressure", "detail", "reaction", "shift", "impact", "aftermath", "exit"]}, "beat": {"$ref": "#/$defs/text"}, "framing_lens": {"$ref": "#/$defs/text"}, "subject_anchor": {"$ref": "artifact-envelope.schema.json#/$defs/asset_anchor"}, "depth_layers": {"type": "object", "additionalProperties": false, "required": ["foreground", "midground", "background"], "properties": {"foreground": {"$ref": "#/$defs/text"}, "midground": {"$ref": "#/$defs/text"}, "background": {"$ref": "#/$defs/text"}}}, "implied_camera": {"$ref": "#/$defs/text"}, "light_palette": {"$ref": "#/$defs/text"}, "emotion_via_object": {"$ref": "#/$defs/text"}, "motion_as_still": {"$ref": "#/$defs/text"}, "caption_label": {"$ref": "#/$defs/text"}, "sound": {"$ref": "#/$defs/text"}, "production_note": {"$ref": "#/$defs/text"}}},
+    "documentary": {"type": "object", "additionalProperties": false, "required": ["inquiry", "evidence", "claims", "archives", "participants", "av_rows", "synthetic_disclosures"], "properties": {
+      "inquiry": {"$ref": "#/$defs/text"},
+      "evidence": {"type": "array", "maxItems": 10000, "items": {"type": "object", "additionalProperties": false, "required": ["evidence_id", "source_revision", "source_kind", "span", "source_timecode", "confidentiality", "rights_record_id", "integrity_notes"], "properties": {"evidence_id": {"$ref": "#/$defs/id"}, "source_revision": {"$ref": "artifact-envelope.schema.json#/$defs/revision_ref"}, "source_kind": {"enum": ["observation", "interview", "record", "archive", "expert", "reconstruction"]}, "span": {"$ref": "artifact-envelope.schema.json#/$defs/span"}, "source_timecode": {"oneOf": [{"$ref": "#/$defs/timecode"}, {"type": "null"}]}, "confidentiality": {"enum": ["PUBLIC", "CONFIDENTIAL", "RESTRICTED"]}, "rights_record_id": {"$ref": "#/$defs/id"}, "integrity_notes": {"$ref": "#/$defs/text"}}}},
+      "claims": {"type": "array", "maxItems": 10000, "items": {"type": "object", "additionalProperties": false, "required": ["claim_id", "statement", "scene_ids", "supporting_evidence_ids", "contradicting_evidence_ids", "status", "factcheck_approval_id"], "properties": {"claim_id": {"$ref": "#/$defs/id"}, "statement": {"$ref": "#/$defs/text"}, "scene_ids": {"$ref": "#/$defs/ids"}, "supporting_evidence_ids": {"$ref": "#/$defs/ids"}, "contradicting_evidence_ids": {"$ref": "#/$defs/ids"}, "status": {"enum": ["UNVERIFIED", "VERIFIED", "DISPUTED", "WITHDRAWN"]}, "factcheck_approval_id": {"oneOf": [{"$ref": "#/$defs/id"}, {"type": "null"}]}}, "allOf": [{"if": {"properties": {"status": {"const": "VERIFIED"}}}, "then": {"properties": {"supporting_evidence_ids": {"minItems": 1}, "factcheck_approval_id": {"$ref": "#/$defs/id"}}}}]}},
+      "archives": {"type": "array", "maxItems": 10000, "items": {"type": "object", "additionalProperties": false, "required": ["archive_id", "accession", "evidence_ids", "rights_record_id", "license_term", "territories", "fee_currency", "fee_amount", "credit"], "properties": {"archive_id": {"$ref": "#/$defs/id"}, "accession": {"$ref": "#/$defs/text"}, "evidence_ids": {"$ref": "#/$defs/ids", "minItems": 1}, "rights_record_id": {"$ref": "#/$defs/id"}, "license_term": {"$ref": "#/$defs/text"}, "territories": {"$ref": "#/$defs/text_list", "minItems": 1}, "fee_currency": {"type": "string", "pattern": "^[A-Z]{3}$"}, "fee_amount": {"type": "string", "pattern": "^(0|[1-9][0-9]*)\\.[0-9]{2}$"}, "credit": {"$ref": "#/$defs/text"}}}},
+      "participants": {"type": "array", "maxItems": 10000, "items": {"type": "object", "additionalProperties": false, "required": ["participant_id", "character_id", "release_rights_record_id", "withdrawal_boundary", "safety_review_id", "transcript_evidence_ids"], "properties": {"participant_id": {"$ref": "#/$defs/id"}, "character_id": {"$ref": "#/$defs/id"}, "release_rights_record_id": {"$ref": "#/$defs/id"}, "withdrawal_boundary": {"$ref": "#/$defs/text"}, "safety_review_id": {"$ref": "#/$defs/id"}, "transcript_evidence_ids": {"$ref": "#/$defs/ids"}}}},
+      "av_rows": {"type": "array", "maxItems": 100000, "items": {"type": "object", "additionalProperties": false, "required": ["cue_id", "picture", "audio", "timecode", "source_evidence_ids", "claim_ids"], "properties": {"cue_id": {"$ref": "#/$defs/id"}, "picture": {"$ref": "#/$defs/text"}, "audio": {"$ref": "#/$defs/text"}, "timecode": {"$ref": "#/$defs/timecode"}, "source_evidence_ids": {"$ref": "#/$defs/ids"}, "claim_ids": {"$ref": "#/$defs/ids"}}}},
+      "synthetic_disclosures": {"type": "array", "maxItems": 10000, "items": {"type": "object", "additionalProperties": false, "required": ["scene_id", "shot_id", "method", "audience_disclosure", "approval_id"], "properties": {"scene_id": {"$ref": "#/$defs/id"}, "shot_id": {"$ref": "#/$defs/id"}, "method": {"$ref": "#/$defs/text"}, "audience_disclosure": {"$ref": "#/$defs/text"}, "approval_id": {"$ref": "#/$defs/id"}}}},
+      "fact_check_dispositions": {"type": "array", "maxItems": 10000, "items": {"$ref": "#/$defs/fact_check_disposition"}},
+      "participant_safety_reviews": {"type": "array", "maxItems": 10000, "items": {"$ref": "#/$defs/participant_safety_review"}}
+    }},
+    "stage": {"type": "object", "additionalProperties": false, "required": ["venue_rights_ids", "cues", "quick_changes", "blocking", "shift_plot", "capture_separate_manifest_id"], "properties": {
+      "venue_rights_ids": {"$ref": "#/$defs/ids"},
+      "cues": {"type": "array", "maxItems": 100000, "items": {"type": "object", "additionalProperties": false, "required": ["cue_id", "department", "scene_id", "script_span", "standby", "trigger", "action", "depends_on", "recovery", "calling_authority_id"], "properties": {"cue_id": {"$ref": "#/$defs/id"}, "department": {"enum": ["lighting", "sound", "deck", "automation", "projection", "fly", "wardrobe"]}, "scene_id": {"$ref": "#/$defs/id"}, "script_span": {"$ref": "artifact-envelope.schema.json#/$defs/span"}, "standby": {"$ref": "#/$defs/text"}, "trigger": {"$ref": "#/$defs/text"}, "action": {"$ref": "#/$defs/text"}, "depends_on": {"$ref": "#/$defs/ids"}, "recovery": {"$ref": "#/$defs/text"}, "calling_authority_id": {"$ref": "#/$defs/id"}}}},
+      "quick_changes": {"type": "array", "maxItems": 10000, "items": {"type": "object", "additionalProperties": false, "required": ["change_id", "character_id", "from_wardrobe_id", "to_wardrobe_id", "exit_cue_id", "entry_cue_id", "available_seconds", "rehearsed_seconds", "dresser_ids", "station", "fallback"], "properties": {"change_id": {"$ref": "#/$defs/id"}, "character_id": {"$ref": "#/$defs/id"}, "from_wardrobe_id": {"type": "string", "pattern": "^WRD-[A-Za-z0-9_-]+$"}, "to_wardrobe_id": {"type": "string", "pattern": "^WRD-[A-Za-z0-9_-]+$"}, "exit_cue_id": {"$ref": "#/$defs/id"}, "entry_cue_id": {"$ref": "#/$defs/id"}, "available_seconds": {"type": "number", "exclusiveMinimum": 0}, "rehearsed_seconds": {"type": ["number", "null"], "exclusiveMinimum": 0}, "dresser_ids": {"$ref": "#/$defs/ids", "minItems": 1}, "station": {"$ref": "#/$defs/text"}, "fallback": {"$ref": "#/$defs/text"}}}},
+      "blocking": {"type": "array", "maxItems": 100000, "items": {"type": "object", "additionalProperties": false, "required": ["blocking_id", "scene_id", "character_id", "script_span", "position_m", "facing_degrees", "movement", "sightline_note"], "properties": {"blocking_id": {"$ref": "#/$defs/id"}, "scene_id": {"$ref": "#/$defs/id"}, "character_id": {"$ref": "#/$defs/id"}, "script_span": {"$ref": "artifact-envelope.schema.json#/$defs/span"}, "position_m": {"type": "array", "prefixItems": [{"type": "number"}, {"type": "number"}], "items": false, "minItems": 2}, "facing_degrees": {"type": "number", "minimum": 0, "exclusiveMaximum": 360}, "movement": {"$ref": "#/$defs/text"}, "sightline_note": {"$ref": "#/$defs/text"}}}},
+      "shift_plot": {"type": "array", "maxItems": 10000, "items": {"type": "object", "additionalProperties": false, "required": ["shift_id", "cue_id", "prop_ids", "crew_ids", "preset", "route", "reset", "hazards"], "properties": {"shift_id": {"$ref": "#/$defs/id"}, "cue_id": {"$ref": "#/$defs/id"}, "prop_ids": {"$ref": "#/$defs/ids"}, "crew_ids": {"$ref": "#/$defs/ids", "minItems": 1}, "preset": {"$ref": "#/$defs/text"}, "route": {"$ref": "#/$defs/text"}, "reset": {"$ref": "#/$defs/text"}, "hazards": {"$ref": "#/$defs/text_list"}}}},
+      "capture_separate_manifest_id": {"oneOf": [{"$ref": "#/$defs/id"}, {"type": "null"}]}
+    }},
+    "commercial": {"type": "object", "additionalProperties": false, "required": ["brief_revision", "claims", "variants", "brand_approval_ids"], "properties": {
+      "brief_revision": {"$ref": "artifact-envelope.schema.json#/$defs/revision_ref"}, "claims": {"type": "array", "maxItems": 1000, "items": {"type": "object", "additionalProperties": false, "required": ["claim_id", "statement", "evidence_ids", "legal_approval_id"], "properties": {"claim_id": {"$ref": "#/$defs/id"}, "statement": {"$ref": "#/$defs/text"}, "evidence_ids": {"$ref": "#/$defs/ids", "minItems": 1}, "legal_approval_id": {"$ref": "#/$defs/id"}}}},
+      "variants": {"type": "array", "minItems": 1, "maxItems": 1000, "items": {"type": "object", "additionalProperties": false, "required": ["variant_id", "duration", "aspect_ratio", "territories", "language", "approval_ids"], "properties": {"variant_id": {"$ref": "#/$defs/id"}, "duration": {"$ref": "#/$defs/duration"}, "aspect_ratio": {"type": "string", "pattern": "^[1-9][0-9]*:[1-9][0-9]*$"}, "territories": {"$ref": "#/$defs/text_list", "minItems": 1}, "language": {"type": "string", "minLength": 2, "maxLength": 35}, "approval_ids": {"$ref": "#/$defs/ids"}}}}, "brand_approval_ids": {"$ref": "#/$defs/ids"}
+    }},
+    "fact_check_disposition": {"$ref": "approval-and-rights.schema.json#/$defs/fact_check_disposition"},
+    "participant_safety_review": {"$ref": "approval-and-rights.schema.json#/$defs/participant_safety_review"},
+    "continuity_export_snapshot": {
+      "type": "object", "additionalProperties": false,
+      "required": ["snapshot_id", "source_revision", "target_revision", "change_notes", "inherited_script_days", "span_crosswalk", "created_at"],
+      "properties": {
+        "snapshot_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"},
+        "source_revision": {"$ref": "artifact-envelope.schema.json#/$defs/revision_ref"},
+        "target_revision": {"$ref": "artifact-envelope.schema.json#/$defs/revision_ref"},
+        "change_notes": {
+          "type": "array", "maxItems": 10000,
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["note_id", "scene_id", "note_text", "authorized_by", "seat_loop"],
+            "properties": {
+              "note_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"},
+              "scene_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"},
+              "note_text": {"$ref": "artifact-envelope.schema.json#/$defs/text"},
+              "authorized_by": {"$ref": "approval-and-rights.schema.json#/$defs/human"},
+              "seat_loop": {"const": "seat_4_change_loop"}
+            }
+          }
+        },
+        "inherited_script_days": {
+          "type": "array", "maxItems": 10000, "uniqueItems": true,
+          "items": {"$ref": "artifact-envelope.schema.json#/$defs/id"}
+        },
+        "span_crosswalk": {
+          "type": "array", "maxItems": 10000,
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["source_span", "target_span", "status"],
+            "properties": {
+              "source_span": {"$ref": "artifact-envelope.schema.json#/$defs/span"},
+              "target_span": {"oneOf": [{"$ref": "artifact-envelope.schema.json#/$defs/span"}, {"type": "null"}]},
+              "status": {"enum": ["PRESERVED", "TRANSFORMED_WITH_MAP", "DELETED_WITH_CHANGE_NOTE"]}
+            }
+          }
+        },
+        "created_at": {"$ref": "artifact-envelope.schema.json#/$defs/timestamp"}
+      }
+    },
+    "storyboard_v11": {
+      "type": "object", "additionalProperties": false,
+      "required": ["shot_id", "sequence_index", "beat", "emotion", "frame", "composition", "camera", "movement_reason", "action", "eye_trace", "duration", "cut_type", "sound", "light_color", "production_note"],
+      "properties": {
+        "shot_id": {"$ref": "#/$defs/id"},
+        "sequence_index": {"type": "integer", "minimum": 0},
+        "beat": {"$ref": "#/$defs/text"},
+        "emotion": {"$ref": "#/$defs/text"},
+        "frame": {"enum": ["extreme_wide", "wide", "medium", "close_up", "extreme_close_up", "macro_insert"]},
+        "composition": {"$ref": "#/$defs/text"},
+        "camera": {
+          "type": "object", "additionalProperties": false, "required": ["movement", "lens_mm", "sensor_format"],
+          "properties": {
+            "movement": {"enum": ["static", "pan", "tilt", "dolly", "truck", "crane", "handheld", "tracking", "rack_focus", "zoom"]},
+            "lens_mm": {"type": "number", "exclusiveMinimum": 0},
+            "sensor_format": {"$ref": "#/$defs/text"}
+          }
+        },
+        "movement_reason": {"$ref": "#/$defs/text"},
+        "action": {"$ref": "#/$defs/text"},
+        "eye_trace": {"$ref": "#/$defs/text"},
+        "duration": {"$ref": "#/$defs/duration"},
+        "cut_type": {"enum": ["cut", "cut_on_action", "match_cut", "smash_cut", "j_cut", "l_cut", "dissolve", "fade", "continuous"]},
+        "sound": {"$ref": "#/$defs/text"},
+        "light_color": {"$ref": "#/$defs/text"},
+        "production_note": {"$ref": "#/$defs/text"}
+      }
+    },
+    "animatic_v11": {
+      "type": "object", "additionalProperties": false,
+      "required": ["panel_id", "timecode", "function_tag", "beat", "framing_lens", "subject_anchor", "secondary_subject_anchors", "depth_layers", "implied_camera", "light_palette", "emotion_via_object", "motion_as_still", "caption_label", "sound", "production_note"],
+      "properties": {
+        "panel_id": {"$ref": "#/$defs/id"},
+        "timecode": {"$ref": "#/$defs/timecode"},
+        "function_tag": {"enum": ["establish", "power", "pressure", "detail", "reaction", "shift", "impact", "aftermath", "exit"]},
+        "beat": {"$ref": "#/$defs/text"},
+        "framing_lens": {"$ref": "#/$defs/text"},
+        "subject_anchor": {"$ref": "artifact-envelope.schema.json#/$defs/asset_anchor"},
+        "secondary_subject_anchors": {
+          "type": "array", "maxItems": 64, "uniqueItems": true,
+          "items": {"$ref": "artifact-envelope.schema.json#/$defs/asset_anchor"}
+        },
+        "depth_layers": {
+          "type": "object", "additionalProperties": false, "required": ["foreground", "midground", "background"],
+          "properties": {
+            "foreground": {"$ref": "#/$defs/text"},
+            "midground": {"$ref": "#/$defs/text"},
+            "background": {"$ref": "#/$defs/text"}
+          }
+        },
+        "implied_camera": {"$ref": "#/$defs/text"},
+        "light_palette": {"$ref": "#/$defs/text"},
+        "emotion_via_object": {"$ref": "#/$defs/text"},
+        "motion_as_still": {"$ref": "#/$defs/text"},
+        "caption_label": {"$ref": "#/$defs/text"},
+        "sound": {"$ref": "#/$defs/text"},
+        "production_note": {"$ref": "#/$defs/text"}
+      }
+    },
+    "drift_audit_manifest": {
+      "type": "object", "additionalProperties": false,
+      "required": ["record_type", "schema_version", "project_id", "manifest_id", "shot_id", "generation_output_ref", "cadence", "sampled_frames", "tolerance_profile", "drift_category", "defect_disposition", "evaluated_at", "evaluator"],
+      "properties": {
+        "record_type": {"const": "drift_audit"},
+        "schema_version": {"const": "1.1.0"},
+        "project_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"},
+        "manifest_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"},
+        "shot_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"},
+        "generation_output_ref": {"$ref": "artifact-envelope.schema.json#/$defs/revision_ref"},
+        "cadence": {"type": "integer", "minimum": 1, "maximum": 240},
+        "sampled_frames": {
+          "type": "array", "minItems": 1, "maxItems": 1000, "uniqueItems": true,
+          "items": {"type": "integer", "minimum": 0}
+        },
+        "tolerance_profile": {
+          "type": "object", "additionalProperties": false,
+          "required": ["profile_id", "identity_tolerance", "lighting_tolerance", "palette_tolerance", "motion_tolerance"],
+          "properties": {
+            "profile_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"},
+            "identity_tolerance": {"type": "number", "minimum": 0.0, "maximum": 1.0},
+            "lighting_tolerance": {"type": "number", "minimum": 0.0, "maximum": 1.0},
+            "palette_tolerance": {"type": "number", "minimum": 0.0, "maximum": 1.0},
+            "motion_tolerance": {"type": "number", "minimum": 0.0, "maximum": 1.0}
+          }
+        },
+        "drift_category": {"enum": ["NONE", "IDENTITY_DRIFT", "WARDROBE_DRIFT", "PROP_DRIFT", "LIGHTING_DRIFT", "MOTION_WARPING", "ANATOMY_ARTIFACT"]},
+        "defect_disposition": {"enum": ["ACCEPT", "REPAIR", "RETAKE", "ESCALATE"]},
+        "evaluated_at": {"$ref": "artifact-envelope.schema.json#/$defs/timestamp"},
+        "evaluator": {"$ref": "approval-and-rights.schema.json#/$defs/human"}
+      },
+      "allOf": [{"if": {"properties": {"drift_category": {"not": {"const": "NONE"}}}}, "then": {"properties": {"defect_disposition": {"enum": ["REPAIR", "RETAKE", "ESCALATE"]}}}}]
+    },
+    "audio_certification_record": {
+      "type": "object", "additionalProperties": false,
+      "required": ["record_type", "schema_version", "project_id", "certification_id", "media_revision", "stem_layout", "integrated_lufs", "true_peak_dbtp", "voice_build_id", "voice_rights_ref", "delivery_profile_evidence_id", "status", "certified_at", "certified_by"],
+      "properties": {
+        "record_type": {"const": "audio_certification"},
+        "schema_version": {"const": "1.1.0"},
+        "project_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"},
+        "certification_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"},
+        "media_revision": {"$ref": "artifact-envelope.schema.json#/$defs/revision_ref"},
+        "stem_layout": {"$ref": "#/$defs/stem_layout"},
+        "integrated_lufs": {"type": "number", "minimum": -70.0, "maximum": 0.0},
+        "true_peak_dbtp": {"type": "number", "minimum": -70.0, "maximum": 3.0},
+        "voice_build_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"},
+        "voice_rights_ref": {"$ref": "approval-and-rights.schema.json#/$defs/voice_rights_ref"},
+        "delivery_profile_evidence_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"},
+        "status": {"enum": ["PASSED", "CONDITIONAL", "FAILED"]},
+        "certified_at": {"$ref": "artifact-envelope.schema.json#/$defs/timestamp"},
+        "certified_by": {"$ref": "approval-and-rights.schema.json#/$defs/human"}
+      }
+    },
+    "three_layer_generation_request": {
+      "type": "object", "additionalProperties": false,
+      "required": ["record_type", "schema_version", "project_id", "request_id", "shot_id", "generation_release_approval_id", "start_state", "action_physics", "end_state", "seam_plan", "clip_provenance"],
+      "properties": {
+        "record_type": {"const": "generation_request"},
+        "schema_version": {"const": "1.1.0"},
+        "project_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"},
+        "request_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"},
+        "shot_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"},
+        "generation_release_approval_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"},
+        "start_state": {
+          "type": "object", "additionalProperties": false,
+          "required": ["anchor_ids", "frame_description", "camera_pose", "lighting_state_id"],
+          "properties": {
+            "anchor_ids": {"$ref": "artifact-envelope.schema.json#/$defs/id_list", "minItems": 1},
+            "frame_description": {"$ref": "artifact-envelope.schema.json#/$defs/text"},
+            "camera_pose": {"$ref": "artifact-envelope.schema.json#/$defs/text"},
+            "lighting_state_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"}
+          }
+        },
+        "action_physics": {
+          "type": "object", "additionalProperties": false,
+          "required": ["primary_action", "movement_vector", "camera_motion", "physics_constraints"],
+          "properties": {
+            "primary_action": {"$ref": "artifact-envelope.schema.json#/$defs/text"},
+            "movement_vector": {"$ref": "artifact-envelope.schema.json#/$defs/text"},
+            "camera_motion": {"$ref": "artifact-envelope.schema.json#/$defs/text"},
+            "physics_constraints": {"$ref": "#/$defs/text_list"}
+          }
+        },
+        "end_state": {
+          "type": "object", "additionalProperties": false,
+          "required": ["anchor_ids", "frame_description", "hold_frames"],
+          "properties": {
+            "anchor_ids": {"$ref": "artifact-envelope.schema.json#/$defs/id_list", "minItems": 1},
+            "frame_description": {"$ref": "artifact-envelope.schema.json#/$defs/text"},
+            "hold_frames": {"type": "integer", "minimum": 0}
+          }
+        },
+        "seam_plan": {
+          "type": "object", "additionalProperties": false,
+          "required": ["seam_strategy", "blend_frames", "boundary_tolerance_px"],
+          "properties": {
+            "seam_strategy": {"enum": ["HARD_CUT", "CROSS_DISSOLVE", "OPTICAL_FLOW_WARP", "LATENT_INTERPOLATION"]},
+            "blend_frames": {"type": "integer", "minimum": 0, "maximum": 120},
+            "boundary_tolerance_px": {"type": "number", "minimum": 0.0}
+          }
+        },
+        "clip_provenance": {"oneOf": [{
+          "type": "object", "additionalProperties": false,
+          "required": ["provider", "model_id", "generation_run_id", "seed", "output_sha256", "generated_at"],
+          "properties": {
+            "provider": {"$ref": "approval-and-rights.schema.json#/$defs/provider"},
+            "model_id": {"$ref": "artifact-envelope.schema.json#/$defs/text"},
+            "generation_run_id": {"$ref": "artifact-envelope.schema.json#/$defs/id"},
+            "seed": {"type": "integer"},
+            "output_sha256": {"$ref": "artifact-envelope.schema.json#/$defs/sha256"},
+            "generated_at": {"$ref": "artifact-envelope.schema.json#/$defs/timestamp"}
+          }
+        }, {"type": "null"}]}
+      }
+    },
+    "generation_request": {"$ref": "#/$defs/three_layer_generation_request"},
+    "stem_layout": {"enum": ["MONO", "STEREO_2_0", "SURROUND_5_1", "SURROUND_7_1", "ATMOS_BED_7_1_2"]},
+    "content_record": {"oneOf": [
+      {"$ref": "#/$defs/fact_check_disposition"},
+      {"$ref": "#/$defs/participant_safety_review"},
+      {"$ref": "#/$defs/drift_audit_manifest"},
+      {"$ref": "#/$defs/audio_certification_record"},
+      {"$ref": "#/$defs/three_layer_generation_request"}
+    ]}
+  }
+}
