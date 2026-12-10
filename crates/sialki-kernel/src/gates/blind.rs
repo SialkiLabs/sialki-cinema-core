@@ -111,7 +111,10 @@ pub fn build_blind_packet(
 fn scan(node: &Value, path: &str, findings: &mut Vec<Finding>) {
     match node {
         Value::String(text) => {
-            if leakage_patterns().iter().any(|pattern| pattern.is_match(text)) {
+            if leakage_patterns()
+                .iter()
+                .any(|pattern| pattern.is_match(text))
+            {
                 findings.push(finding(
                     Status::Fail,
                     vec![path.to_string()],
@@ -142,13 +145,7 @@ fn scan(node: &Value, path: &str, findings: &mut Vec<Finding>) {
     }
 }
 
-pub fn check_blind_packet(
-    packet: Option<&Value>,
-    context: Option<&DecisionContext>,
-) -> Vec<Finding> {
-    let Some(packet) = packet else {
-        return vec![finding(Status::Blocked, Vec::new(), "Blind packet unavailable")];
-    };
+pub(crate) fn projection_findings(packet: &Value) -> (Vec<Finding>, bool) {
     let mut findings = Vec::new();
     let errors = KernelSchemas::shared().validate(packet, "blind-critic-packet", Some("packet"));
     let shape_valid = errors.is_empty();
@@ -237,6 +234,27 @@ pub fn check_blind_packet(
         }
     }
     scan(packet, "packet", &mut findings);
+    (findings, shape_valid)
+}
+
+pub(crate) fn redacted_text_safe(text: &str) -> bool {
+    let mut findings = Vec::new();
+    scan(&json!(text), "candidate", &mut findings);
+    findings.is_empty()
+}
+
+pub fn check_blind_packet(
+    packet: Option<&Value>,
+    context: Option<&DecisionContext>,
+) -> Vec<Finding> {
+    let Some(packet) = packet else {
+        return vec![finding(
+            Status::Blocked,
+            Vec::new(),
+            "Blind packet unavailable",
+        )];
+    };
+    let (mut findings, shape_valid) = projection_findings(packet);
     let complete = context.is_some_and(DecisionContext::graph_complete);
     if !complete {
         findings.push(finding(

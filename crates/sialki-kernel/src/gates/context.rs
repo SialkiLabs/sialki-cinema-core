@@ -312,8 +312,13 @@ pub fn load_decision_context(
 ) -> Result<Option<DecisionContext>, ContainmentError> {
     let default_path = root.root_path().join(".cinema-council").join("context.json");
     let path = context_path.unwrap_or(&default_path);
-    if !path.exists() {
-        return Ok(None);
+    match path.symlink_metadata() {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(ContainmentError::new(
+            "Runtime context path could not be inspected",
+            "CONTEXT_INVALID",
+        )),
+        Ok(_) => {}
     }
     match admit(root, installation_root, path) {
         Ok(context) => Ok(Some(context)),

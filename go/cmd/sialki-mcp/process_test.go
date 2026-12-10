@@ -1,0 +1,537 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	pb "github.com/sialki-labs/sialki-cinema-core/go/gen/sialki/cinema/v1"
+	"github.com/sialki-labs/sialki-cinema-core/go/internal/ipc"
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
+)
+
+const (
+	processProject = "PRJ-MCP-E2E"
+	processKeyID   = "test-attester"
+	processHost    = "test-host"
+)
+
+func TestMCPProcesses(t *testing.T) {
+	gateway, kernel, repo := buildTestProcesses(t)
+	root, controls := t.TempDir(), t.TempDir()
+	proofPath := filepath.Join(controls, "controller")
+	endpoint := filepath.Join(controls, "endpoint")
+	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy := digestHex([]byte("Test host policy"))
+	trust := fmt.Sprintf(`{"version":1,"keys":[{"key_id":%q,"project_id":%q,"policy_sha256":%q,"host_instance_id":%q,"public_key_hex":%q}]}`,
+		processKeyID, processProject, policy, processHost, hex.EncodeToString(publicKey))
+	if err := os.WriteFile(filepath.Join(root, "host-attesters.json"), []byte(trust), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 70*time.Second)
+	defer cancel()
+	command := exec.CommandContext(ctx, gateway, "--kernel", kernel, "--root", root,
+		"--controller-proof-file", proofPath, "--control-endpoint-file", endpoint)
+	command.Stderr = os.Stderr
+	client := mcp.NewClient(&mcp.Implementation{Name: "cinema-process-test", Version: "1"}, nil)
+	session, err := client.Connect(ctx, &mcp.CommandTransport{Command: command},
+		&mcp.ClientSessionOptions{ProtocolVersion: "2026-07-28"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	if got := session.InitializeResult().ProtocolVersion; got != "2026-07-28" {
+		t.Fatalf("stdio negotiated %q", got)
+	}
+	proof, err := ipc.ReadControllerProof(proofPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clear(proof[:])
+	observer, err := ipc.Attach(ctx, endpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer observer.Close()
+
+	owner := processTools{t: t, ctx: ctx, session: session, proof: proof[:]}
+	public := processTools{t: t, ctx: ctx, session: session}
+	var modes pb.ModeListResult
+	public.call("cinema_mode_list", &pb.ModeListRequest{}, &modes)
+	if len(modes.GetModes()) != 3 {
+		t.Fatal("expected all three privacy modes")
+	}
+	projectRequest := &pb.ProjectInitRequest{ProjectId: processProject, PrivacyMode: pb.PrivacyMode_PRIVACY_MODE_SOVEREIGN}
+	public.reject("cinema_project_init", projectRequest, "CAPABILITY_DENIED")
+	var project pb.ProjectInitResult
+	owner.call("cinema_project_init", projectRequest, &project)
+	if project.GetProjectId() != processProject || project.GetSessionId() == "" {
+		t.Fatal("kernel did not open the requested project session")
+	}
+
+	clean := readFountainFixture(t, repo, "preflight_clean.fountain")
+	rejected := readFountainFixture(t, repo, "preflight_emdash.fountain")
+	var draft, badDraft pb.SubmitDraftResponse
+	submit := &pb.SubmitDraftRequest{ProjectId: processProject, Format: pb.DraftFormat_DRAFT_FORMAT_FOUNTAIN,
+		PrivacyMode: pb.PrivacyMode_PRIVACY_MODE_SOVEREIGN, Source: clean}
+	owner.call("cinema_draft_submit", submit, &draft)
+	assertGate(t, draft.GetGateReport(), 0, "")
+	submit.Source = rejected
+	owner.call("cinema_draft_submit", submit, &badDraft)
+	assertGate(t, badDraft.GetGateReport(), 2, "LINT-EMDASH-001")
+
+	contextDir := filepath.Join(root, "projects", processProject, ".cinema-council")
+	if err := os.MkdirAll(contextDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	contextFile := filepath.Join(contextDir, "context.json")
+	if err := os.WriteFile(contextFile, []byte(`{"untrusted":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var gate pb.RunGatesResponse
+	owner.call("cinema_gate_validate", &pb.GateValidateRequest{ProjectId: processProject, DraftId: draft.GetDraftId()}, &gate)
+	assertGate(t, gate.GetGateReport(), 3, "CONTEXT_INVALID")
+	if err := os.Remove(contextFile); err != nil {
+		t.Fatal(err)
+	}
+	for _, deferred := range []string{"dispatch_gate", "production_plan_gate", "closure_gate", "I-01", "I-03", "VOICE-01"} {
+		owner.call("cinema_gate_validate", &pb.GateValidateRequest{ProjectId: processProject, DraftId: draft.GetDraftId(),
+			Gate: deferred}, &gate)
+		assertGate(t, gate.GetGateReport(), 3, deferred)
+	}
+
+	var canon pb.QueryLedgerResponse
+	owner.call("cinema_canon_query", &pb.QueryLedgerRequest{ProjectId: processProject, Query: "latch"}, &canon)
+	if len(canon.GetHits()) != 1 || canon.GetHits()[0].GetEntityId() != draft.GetDraftId() {
+		t.Fatal("canon search did not find the committed draft")
+	}
+
+	exportReq := &pb.ExportRequest{ProjectId: processProject, DraftId: draft.GetDraftId(),
+		Format: pb.ExportFormat_EXPORT_FORMAT_FDX, PrivacyMode: pb.PrivacyMode_PRIVACY_MODE_SOVEREIGN}
+	var fdx pb.ExportResponse
+	owner.call("cinema_export_interchange", exportReq, &fdx)
+	if !bytes.Contains(fdx.GetArtifact(), []byte("<FinalDraft")) ||
+		fdx.GetArtifactSha256() != digestHex(fdx.GetArtifact()) {
+		t.Fatal("FDX export bytes did not match the result")
+	}
+	exportReq.Format = pb.ExportFormat_EXPORT_FORMAT_PDF
+	owner.reject("cinema_export_interchange", exportReq, "UNIMPLEMENTED")
+	exportReq.Format = pb.ExportFormat_EXPORT_FORMAT_OTIO
+	owner.reject("cinema_export_interchange", exportReq, "UNIMPLEMENTED")
+
+	var packet pb.PacketMintResult
+	projection := blindTestProjection(t, clean)
+	owner.call("cinema_packet_mint", &pb.PacketMintRequest{ProjectId: processProject, DraftId: draft.GetDraftId(),
+		ProjectionJson: projection}, &packet)
+	var issued pb.IssueSeatTokenResponse
+	issue := &pb.SeatIssueRequest{ProjectId: processProject, SessionId: project.GetSessionId(),
+		SeatRole: pb.SeatRole_SEAT_ROLE_CRITIC, DraftSha256: draft.GetDraftSha256(), PacketId: packet.GetPacketId(),
+		TtlSeconds: 60}
+	seatControl(t, ctx, gateway, endpoint, proofPath, "seat-issue", issue, &issued)
+	if issued.GetClaims().GetPacketId() != packet.GetPacketId() ||
+		issued.GetClaims().GetPacketSha256() != packet.GetPacketSha256() ||
+		issued.GetClaims().GetSessionId() != project.GetSessionId() {
+		t.Fatal("issued critic token omitted a packet or session binding")
+	}
+	critic := processTools{t: t, ctx: ctx, session: session, token: issued.GetClaims()}
+	critic.reject("cinema_canon_query", &pb.QueryLedgerRequest{ProjectId: processProject, Query: "latch"},
+		"BLIND_ENVELOPE_VIOLATION")
+	critic.reject("cinema_ledger_check", &pb.LedgerCheckRequest{ProjectId: processProject}, "BLIND_ENVELOPE_VIOLATION")
+	critic.reject("cinema_packet_read", &pb.PacketReadRequest{ProjectId: processProject, PacketId: "PKT-OTHER"},
+		"BLIND_ENVELOPE_VIOLATION")
+	read := &pb.PacketReadRequest{ProjectId: processProject, PacketId: packet.GetPacketId()}
+	var delivery pb.PacketReadResult
+	critic.call("cinema_packet_read", read, &delivery)
+	if delivery.GetDelivery().GetPacketSha256() != packet.GetPacketSha256() ||
+		delivery.GetDelivery().GetByteCount() != uint64(len(delivery.GetProjectionJson())) {
+		t.Fatal("delivery record did not bind the returned bytes")
+	}
+	attestation := attestTestDelivery(t, privateKey, policy, delivery.GetDelivery())
+	finding := &pb.BlindFindingRequest{ProjectId: processProject, PacketId: packet.GetPacketId(),
+		FindingJson: blindTestFinding(t, delivery.GetProjectionJson()), Attestation: attestation}
+
+	finding.Attestation.SignatureEd25519[0] ^= 1
+	critic.reject("cinema_blind_review_submit", finding, "HOST_CONFINEMENT_UNVERIFIED")
+	finding.Attestation.SignatureEd25519[0] ^= 1
+	var review pb.SubmitBlindReviewResponse
+	critic.call("cinema_blind_review_submit", finding, &review)
+	if !review.GetAccepted() || review.GetReviewId() == "" || len(review.GetJournalEntrySha256()) != 64 {
+		t.Fatal("verified external attestation did not produce a committed review")
+	}
+	critic.reject("cinema_blind_review_submit", finding, "BLIND_ENVELOPE_VIOLATION")
+
+	var provenance pb.ProvenanceExportResult
+	owner.call("cinema_provenance_export", &pb.ProvenanceExportRequest{ProjectId: processProject}, &provenance)
+	verifyProvenance(t, &provenance, review.GetJournalEntrySha256())
+	var ledger pb.LedgerCheckResult
+	owner.call("cinema_ledger_check", &pb.LedgerCheckRequest{ProjectId: processProject}, &ledger)
+	assertGate(t, ledger.GetGateReport(), 0, "I-07")
+
+	seatControl(t, ctx, gateway, endpoint, proofPath, "seat-revoke", &pb.SeatRevokeRequest{
+		ProjectId: processProject, SessionId: project.GetSessionId(), TokenId: issued.GetClaims().GetTokenId()},
+		&pb.SeatRevokeResult{})
+	critic.reject("cinema_packet_read", read, "CAPABILITY_DENIED")
+	seatControl(t, ctx, gateway, endpoint, proofPath, "seat-issue", issue, &issued)
+	critic.token = issued.GetClaims()
+	owner.call("cinema_session_close", &pb.SessionCloseRequest{ProjectId: processProject, SessionId: project.GetSessionId()},
+		&pb.SessionCloseResult{})
+	critic.reject("cinema_packet_read", read, "CAPABILITY_DENIED")
+
+	testProcessOrigin(t, ctx, gateway, endpoint)
+	if err := session.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if command.ProcessState == nil || !command.ProcessState.Success() {
+		t.Fatalf("stdio gateway did not exit cleanly: %v", command.ProcessState)
+	}
+	_, err = observer.Call(ctx, &pb.KernelRequest{Operation: &pb.KernelRequest_Ping{Ping: &pb.PingRequest{}}})
+	if err == nil {
+		t.Fatal("kernel endpoint remained reachable after its gateway exited")
+	}
+	if _, err := os.Stat(endpoint); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("owner endpoint descriptor was not removed: %v", err)
+	}
+	if _, err := os.Stat(proofPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("owner controller proof was not removed: %v", err)
+	}
+}
+
+type processTools struct {
+	t       *testing.T
+	ctx     context.Context
+	session *mcp.ClientSession
+	proof   []byte
+	token   *pb.SeatTokenClaims
+}
+
+func (p processTools) call(name string, input, output proto.Message) {
+	p.t.Helper()
+	result, body := p.invoke(name, input)
+	if result.GetError() != nil || result.IsError {
+		p.t.Fatalf("%s: %s", name, body)
+	}
+	if err := protojson.Unmarshal([]byte(body), output); err != nil {
+		p.t.Fatalf("%s result: %v", name, err)
+	}
+}
+
+func (p processTools) reject(name string, input proto.Message, code string) {
+	p.t.Helper()
+	result, body := p.invoke(name, input)
+	if !result.IsError || !strings.HasPrefix(body, code+": ") {
+		p.t.Fatalf("%s: expected %s, got %s", name, code, body)
+	}
+	if strings.Contains(body, "sialki-ledger.db") || strings.Contains(body, os.TempDir()) {
+		p.t.Fatalf("%s disclosed a local path", name)
+	}
+}
+
+func (p processTools) invoke(name string, input proto.Message) (*mcp.CallToolResult, string) {
+	p.t.Helper()
+	raw, err := (protojson.MarshalOptions{UseProtoNames: true}).Marshal(input)
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	var arguments map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &arguments); err != nil {
+		p.t.Fatal(err)
+	}
+	if p.proof != nil {
+		arguments["controller_proof"], err = json.Marshal(p.proof)
+		if err != nil {
+			p.t.Fatal(err)
+		}
+	}
+	if p.token != nil {
+		arguments["seat_token"], err = (protojson.MarshalOptions{UseProtoNames: true}).Marshal(p.token)
+		if err != nil {
+			p.t.Fatal(err)
+		}
+	}
+	result, err := p.session.CallTool(p.ctx, &mcp.CallToolParams{Name: name, Arguments: arguments})
+	if err != nil {
+		p.t.Fatalf("%s: %v", name, err)
+	}
+	if len(result.Content) != 1 {
+		p.t.Fatalf("%s: expected one text result", name)
+	}
+	body, ok := result.Content[0].(*mcp.TextContent)
+	if !ok {
+		p.t.Fatalf("%s: expected text content", name)
+	}
+	return result, body.Text
+}
+
+func readFountainFixture(t *testing.T, repo, name string) []byte {
+	t.Helper()
+	path := filepath.Join(repo, "testdata", "golden-083c784", "03_DETERMINISTIC_HOOKS", "tests", "fixtures", "fountain", name)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func assertGate(t *testing.T, report *pb.GateReport, exit uint32, marker string) {
+	t.Helper()
+	if report == nil || report.GetProcessExitCode() != exit {
+		t.Fatalf("expected gate exit %d, got %v", exit, report)
+	}
+	if marker != "" {
+		for _, check := range report.GetChecks() {
+			if check.GetRuleId() == marker || strings.Contains(check.GetMessage(), marker) {
+				return
+			}
+		}
+		t.Fatalf("gate result missing %q: %v", marker, report)
+	}
+}
+
+func digestHex(data []byte) string {
+	digest := sha256.Sum256(data)
+	return hex.EncodeToString(digest[:])
+}
+
+func verifyProvenance(t *testing.T, provenance *pb.ProvenanceExportResult, reviewHash string) {
+	t.Helper()
+	var exported struct {
+		JournalFormat string `json:"journal_format"`
+		Events        []struct {
+			Event   map[string]json.RawMessage `json:"event"`
+			Receipt map[string]json.RawMessage `json:"receipt"`
+		} `json:"events"`
+	}
+	body := provenance.GetCanonicalJson()
+	if err := json.Unmarshal(body, &exported); err != nil {
+		t.Fatal(err)
+	}
+	if exported.JournalFormat != "cinema-cas-v1" || provenance.GetSha256() != digestHex(body) {
+		t.Fatal("provenance envelope did not match its canonical hash")
+	}
+	prev := "null"
+	for _, item := range exported.Events {
+		link := item.Event["previous_event_sha256"]
+		if string(link) != prev {
+			t.Fatal("provenance event is disconnected from its predecessor")
+		}
+		hash := verifyCanonicalRecord(t, item.Event, "event_sha256")
+		if string(item.Receipt["event_sha256"]) != hash {
+			t.Fatal("provenance receipt belongs to a different event")
+		}
+		verifyCanonicalRecord(t, item.Receipt, "receipt_sha256")
+		prev = hash
+	}
+	if prev != fmt.Sprintf("%q", reviewHash) {
+		t.Fatal("canonical provenance did not commit the accepted review")
+	}
+}
+
+func verifyCanonicalRecord(t *testing.T, record map[string]json.RawMessage, digestField string) string {
+	t.Helper()
+	hash := string(record[digestField])
+	delete(record, digestField)
+	// Test records use ASCII object keys and RFC 8785 canonical nested data.
+	canonical, err := json.Marshal(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hash != fmt.Sprintf("%q", digestHex(canonical)) {
+		t.Fatalf("provenance %s did not verify", digestField)
+	}
+	return hash
+}
+
+func buildTestProcesses(t *testing.T) (gateway, kernel, repo string) {
+	t.Helper()
+	repo, err := filepath.Abs("../../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gateway, kernel = os.Getenv("SIALKI_TEST_GATEWAY"), os.Getenv("SIALKI_TEST_KERNEL")
+	if gateway != "" || kernel != "" {
+		if gateway == "" || kernel == "" {
+			t.Fatal("SIALKI_TEST_GATEWAY and SIALKI_TEST_KERNEL must be set together")
+		}
+		return gateway, kernel, repo
+	}
+	bin := t.TempDir()
+	gateway, kernel = "sialki-mcp", "sialki-kerneld"
+	if runtime.GOOS == "windows" {
+		gateway += ".exe"
+		kernel += ".exe"
+	}
+	gateway = filepath.Join(bin, gateway)
+	target := os.Getenv("CARGO_TARGET_DIR")
+	if target == "" {
+		target = filepath.Join(repo, "target")
+	} else if !filepath.IsAbs(target) {
+		target = filepath.Join(repo, target)
+	}
+	kernel = filepath.Join(target, "debug", kernel)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
+	defer cancel()
+	rust := exec.CommandContext(ctx, "cargo", "build", "--locked", "-p", "sialki-kerneld", "--target-dir", target)
+	rust.Dir = repo
+	if output, err := rust.CombinedOutput(); err != nil {
+		t.Fatalf("build kernel: %v\n%s", err, output)
+	}
+	goBuild := exec.CommandContext(ctx, "go", "build", "-o", gateway, "./cmd/sialki-mcp")
+	goBuild.Dir = filepath.Join(repo, "go")
+	goBuild.Env = append(os.Environ(), "CGO_ENABLED=0")
+	if output, err := goBuild.CombinedOutput(); err != nil {
+		t.Fatalf("build pure Go gateway: %v\n%s", err, output)
+	}
+	return gateway, kernel, repo
+}
+
+func seatControl(t *testing.T, ctx context.Context, gateway, endpoint, proof, action string, in, out proto.Message) {
+	t.Helper()
+	request, err := (protojson.MarshalOptions{UseProtoNames: true}).Marshal(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	command := exec.CommandContext(ctx, gateway, action, "--control-endpoint-file", endpoint, "--controller-proof-file", proof)
+	command.Stdin = bytes.NewReader(request)
+	command.Stderr = os.Stderr
+	result, err := command.Output()
+	if err != nil {
+		t.Fatalf("%s: %v", action, err)
+	}
+	if err := protojson.Unmarshal(result, out); err != nil {
+		t.Fatalf("decode %s result: %v", action, err)
+	}
+}
+
+func blindTestProjection(t *testing.T, source []byte) json.RawMessage {
+	t.Helper()
+	redacted, err := json.Marshal(string(source))
+	if err != nil {
+		t.Fatal(err)
+	}
+	emptyDigest := strings.Repeat("0", 64)
+	return fmt.Appendf(nil, `{
+		"format": "feature",
+		"locked_parent_contract": {
+			"revision": {
+				"project_id": %q, "artifact_id": "ART-PARENT", "revision_id": "REV-PARENT",
+				"content_sha256": %q, "dependency_manifest_sha256": %q
+			},
+			"lock_approval_id": "APR-01", "lock_type": "story_contract_lock"
+		},
+		"rubric": {
+			"rubric_id": "CRT-01", "version": "1.1.0", "format": "feature",
+			"criteria": [{"criterion_id": "QCH-01", "test_question": "Does the scene sustain attention?",
+				"failure_threshold": "No visible change"}]
+		},
+		"redacted_source": %s
+	}`, processProject, emptyDigest, emptyDigest, redacted)
+}
+
+func blindTestFinding(t *testing.T, projection []byte) json.RawMessage {
+	t.Helper()
+	var delivered struct {
+		Packet map[string]json.RawMessage `json:"packet"`
+	}
+	if err := json.Unmarshal(projection, &delivered); err != nil {
+		t.Fatal(err)
+	}
+	finding := map[string]json.RawMessage{
+		"record_type": json.RawMessage(`"blind_review"`), "schema_version": json.RawMessage(`"1.1.0"`),
+		"project_id": delivered.Packet["project_id"], "review_id": json.RawMessage(`"REVW-001"`),
+		"packet_id": delivered.Packet["packet_id"], "packet_sha256": delivered.Packet["packet_sha256"],
+		"candidate": delivered.Packet["candidate"], "reviewer": json.RawMessage(`{"seat":3,"model":"Qwen4-Max"}`),
+		"verdict": json.RawMessage(`"APPROVE"`), "p0_blockers": json.RawMessage(`[]`),
+		"p1_must_fix": json.RawMessage(`[]`), "p2_advisory": json.RawMessage(`[]`),
+		"adjudication_question": json.RawMessage(`null`),
+		"created_at":            fmt.Appendf(nil, "%q", time.Now().UTC().Format(time.RFC3339)),
+	}
+	raw, err := json.Marshal(finding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func attestTestDelivery(t *testing.T, key ed25519.PrivateKey, policy string, delivery *pb.PacketDeliveryReceipt) *pb.HostConfinementAttestation {
+	t.Helper()
+	claims := &pb.HostConfinementClaims{Version: 1, KeyId: processKeyID, PolicySha256: policy,
+		HostInstanceId: processHost, Delivery: delivery, ObservedAtUnix: time.Now().Unix()}
+	// Keys are in RFC 8785 order. Generated identifiers use simple ASCII.
+	body := fmt.Appendf(nil,
+		`{"delivery":{"byte_count":%d,"delivered_at_unix":%d,"delivery_id":%q,"draft_sha256":%q,"packet_id":%q,"packet_sha256":%q,"project_id":%q,"session_id":%q},"host_instance_id":%q,"key_id":%q,"observed_at_unix":%d,"policy_sha256":%q,"version":%d}`,
+		delivery.GetByteCount(), delivery.GetDeliveredAtUnix(), delivery.GetDeliveryId(), delivery.GetDraftSha256(),
+		delivery.GetPacketId(), delivery.GetPacketSha256(), delivery.GetProjectId(), delivery.GetSessionId(),
+		claims.GetHostInstanceId(), claims.GetKeyId(), claims.GetObservedAtUnix(), claims.GetPolicySha256(), claims.GetVersion())
+	if !json.Valid(body) {
+		t.Fatal("test attestation body is invalid JSON")
+	}
+	signature := ed25519.Sign(key, append([]byte("sialki-host-confinement-v1\x00"), body...))
+	return &pb.HostConfinementAttestation{Claims: claims, SignatureEd25519: signature}
+}
+
+func testProcessOrigin(t *testing.T, parent context.Context, gateway, endpoint string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(parent, 12*time.Second)
+	defer cancel()
+	command := exec.CommandContext(ctx, gateway, "--attach-endpoint-file", endpoint, "--http", "127.0.0.1:0")
+	stderr, err := command.StderrPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		cancel()
+		_ = command.Wait()
+	}()
+	const prefix = "Streamable HTTP listening on "
+	var address string
+	scanner := bufio.NewScanner(stderr)
+	for scanner.Scan() {
+		if _, url, found := strings.Cut(scanner.Text(), prefix); found {
+			address = url
+			break
+		}
+	}
+	if address == "" {
+		t.Fatal("HTTP gateway failed to start")
+	}
+	body := strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{}}`)
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, address, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Origin", "https://foreign.example")
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusForbidden {
+		t.Fatalf("foreign Origin returned %d, want 403", response.StatusCode)
+	}
+}

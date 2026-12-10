@@ -24,6 +24,12 @@ pub struct SeatTokenClaims {
     pub privacy_mode: i32,
     #[prost(bytes="vec", tag="10")]
     pub signature_ed25519: ::prost::alloc::vec::Vec<u8>,
+    #[prost(string, tag="11")]
+    pub session_id: ::prost::alloc::string::String,
+    #[prost(string, tag="12")]
+    pub packet_id: ::prost::alloc::string::String,
+    #[prost(string, tag="13")]
+    pub packet_sha256: ::prost::alloc::string::String,
 }
 /// One deterministic gate finding.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -216,6 +222,288 @@ pub struct LedgerHit {
 pub struct QueryLedgerResponse {
     #[prost(message, repeated, tag="1")]
     pub hits: ::prost::alloc::vec::Vec<LedgerHit>,
+}
+/// The local wire uses one length prefixed request and response per connection.
+/// The transport bearer is independent of the controller proof and seat claims.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct KernelRequest {
+    #[prost(bytes="vec", tag="1")]
+    pub transport_bearer: ::prost::alloc::vec::Vec<u8>,
+    #[prost(bytes="vec", tag="2")]
+    pub controller_proof: ::prost::alloc::vec::Vec<u8>,
+    #[prost(message, optional, tag="3")]
+    pub seat_token: ::core::option::Option<SeatTokenClaims>,
+    #[prost(oneof="kernel_request::Operation", tags="10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24")]
+    pub operation: ::core::option::Option<kernel_request::Operation>,
+}
+/// Nested message and enum types in `KernelRequest`.
+pub mod kernel_request {
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
+    pub enum Operation {
+        #[prost(message, tag="10")]
+        ProjectInit(super::ProjectInitRequest),
+        #[prost(message, tag="11")]
+        ModeList(super::ModeListRequest),
+        #[prost(message, tag="12")]
+        CanonQuery(super::QueryLedgerRequest),
+        #[prost(message, tag="13")]
+        PacketMint(super::PacketMintRequest),
+        #[prost(message, tag="14")]
+        PacketRead(super::PacketReadRequest),
+        #[prost(message, tag="15")]
+        DraftSubmit(super::SubmitDraftRequest),
+        #[prost(message, tag="16")]
+        GateValidate(super::GateValidateRequest),
+        #[prost(message, tag="17")]
+        LedgerCheck(super::LedgerCheckRequest),
+        #[prost(message, tag="18")]
+        BlindReviewSubmit(super::BlindFindingRequest),
+        #[prost(message, tag="19")]
+        ExportInterchange(super::ExportRequest),
+        #[prost(message, tag="20")]
+        ProvenanceExport(super::ProvenanceExportRequest),
+        #[prost(message, tag="21")]
+        SessionClose(super::SessionCloseRequest),
+        #[prost(message, tag="22")]
+        SeatIssue(super::SeatIssueRequest),
+        #[prost(message, tag="23")]
+        SeatRevoke(super::SeatRevokeRequest),
+        #[prost(message, tag="24")]
+        Ping(super::PingRequest),
+    }
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct KernelResponse {
+    #[prost(message, optional, tag="1")]
+    pub error: ::core::option::Option<KernelError>,
+    #[prost(oneof="kernel_response::Result", tags="10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24")]
+    pub result: ::core::option::Option<kernel_response::Result>,
+}
+/// Nested message and enum types in `KernelResponse`.
+pub mod kernel_response {
+    #[derive(Clone, PartialEq, ::prost::Oneof)]
+    pub enum Result {
+        #[prost(message, tag="10")]
+        ProjectInit(super::ProjectInitResult),
+        #[prost(message, tag="11")]
+        ModeList(super::ModeListResult),
+        #[prost(message, tag="12")]
+        CanonQuery(super::QueryLedgerResponse),
+        #[prost(message, tag="13")]
+        PacketMint(super::PacketMintResult),
+        #[prost(message, tag="14")]
+        PacketRead(super::PacketReadResult),
+        #[prost(message, tag="15")]
+        DraftSubmit(super::SubmitDraftResponse),
+        #[prost(message, tag="16")]
+        GateValidate(super::RunGatesResponse),
+        #[prost(message, tag="17")]
+        LedgerCheck(super::LedgerCheckResult),
+        #[prost(message, tag="18")]
+        BlindReviewSubmit(super::SubmitBlindReviewResponse),
+        #[prost(message, tag="19")]
+        ExportInterchange(super::ExportResponse),
+        #[prost(message, tag="20")]
+        ProvenanceExport(super::ProvenanceExportResult),
+        #[prost(message, tag="21")]
+        SessionClose(super::SessionCloseResult),
+        #[prost(message, tag="22")]
+        SeatIssue(super::IssueSeatTokenResponse),
+        #[prost(message, tag="23")]
+        SeatRevoke(super::SeatRevokeResult),
+        #[prost(message, tag="24")]
+        Ping(super::PingResult),
+    }
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct KernelError {
+    #[prost(string, tag="1")]
+    pub code: ::prost::alloc::string::String,
+    #[prost(string, tag="2")]
+    pub message: ::prost::alloc::string::String,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ProjectInitRequest {
+    #[prost(string, tag="1")]
+    pub project_id: ::prost::alloc::string::String,
+    #[prost(enumeration="PrivacyMode", tag="2")]
+    pub privacy_mode: i32,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ProjectInitResult {
+    #[prost(string, tag="1")]
+    pub project_id: ::prost::alloc::string::String,
+    #[prost(enumeration="PrivacyMode", tag="2")]
+    pub privacy_mode: i32,
+    #[prost(string, tag="3")]
+    pub session_id: ::prost::alloc::string::String,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ModeListRequest {
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ModeListResult {
+    #[prost(enumeration="PrivacyMode", repeated, tag="1")]
+    pub modes: ::prost::alloc::vec::Vec<i32>,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PacketMintRequest {
+    #[prost(string, tag="1")]
+    pub project_id: ::prost::alloc::string::String,
+    #[prost(string, tag="2")]
+    pub draft_id: ::prost::alloc::string::String,
+    /// The controller supplies the redacted projection. The kernel validates it.
+    #[prost(bytes="vec", tag="3")]
+    pub projection_json: ::prost::alloc::vec::Vec<u8>,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PacketMintResult {
+    #[prost(string, tag="1")]
+    pub packet_id: ::prost::alloc::string::String,
+    #[prost(string, tag="2")]
+    pub packet_sha256: ::prost::alloc::string::String,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PacketReadRequest {
+    #[prost(string, tag="1")]
+    pub project_id: ::prost::alloc::string::String,
+    #[prost(string, tag="2")]
+    pub packet_id: ::prost::alloc::string::String,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PacketReadResult {
+    #[prost(bytes="vec", tag="1")]
+    pub projection_json: ::prost::alloc::vec::Vec<u8>,
+    #[prost(message, optional, tag="2")]
+    pub delivery: ::core::option::Option<PacketDeliveryReceipt>,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PacketDeliveryReceipt {
+    #[prost(string, tag="1")]
+    pub session_id: ::prost::alloc::string::String,
+    #[prost(string, tag="2")]
+    pub project_id: ::prost::alloc::string::String,
+    #[prost(string, tag="3")]
+    pub draft_sha256: ::prost::alloc::string::String,
+    #[prost(string, tag="4")]
+    pub packet_id: ::prost::alloc::string::String,
+    #[prost(string, tag="5")]
+    pub packet_sha256: ::prost::alloc::string::String,
+    #[prost(string, tag="6")]
+    pub delivery_id: ::prost::alloc::string::String,
+    #[prost(int64, tag="7")]
+    pub delivered_at_unix: i64,
+    #[prost(uint64, tag="8")]
+    pub byte_count: u64,
+}
+/// An external attester signs the canonical JSON body using a distinct key.
+/// This ordinary project contract is separate from the frozen canary receipt.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct HostConfinementClaims {
+    #[prost(uint32, tag="1")]
+    pub version: u32,
+    #[prost(string, tag="2")]
+    pub key_id: ::prost::alloc::string::String,
+    #[prost(string, tag="3")]
+    pub policy_sha256: ::prost::alloc::string::String,
+    #[prost(string, tag="4")]
+    pub host_instance_id: ::prost::alloc::string::String,
+    #[prost(message, optional, tag="5")]
+    pub delivery: ::core::option::Option<PacketDeliveryReceipt>,
+    #[prost(int64, tag="6")]
+    pub observed_at_unix: i64,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct HostConfinementAttestation {
+    #[prost(message, optional, tag="1")]
+    pub claims: ::core::option::Option<HostConfinementClaims>,
+    #[prost(bytes="vec", tag="2")]
+    pub signature_ed25519: ::prost::alloc::vec::Vec<u8>,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct GateValidateRequest {
+    #[prost(string, tag="1")]
+    pub project_id: ::prost::alloc::string::String,
+    #[prost(string, tag="2")]
+    pub draft_id: ::prost::alloc::string::String,
+    #[prost(string, tag="3")]
+    pub gate: ::prost::alloc::string::String,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct LedgerCheckRequest {
+    #[prost(string, tag="1")]
+    pub project_id: ::prost::alloc::string::String,
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct LedgerCheckResult {
+    #[prost(message, optional, tag="1")]
+    pub gate_report: ::core::option::Option<GateReport>,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct BlindFindingRequest {
+    #[prost(string, tag="1")]
+    pub project_id: ::prost::alloc::string::String,
+    #[prost(string, tag="2")]
+    pub packet_id: ::prost::alloc::string::String,
+    #[prost(bytes="vec", tag="3")]
+    pub finding_json: ::prost::alloc::vec::Vec<u8>,
+    #[prost(message, optional, tag="4")]
+    pub attestation: ::core::option::Option<HostConfinementAttestation>,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ProvenanceExportRequest {
+    #[prost(string, tag="1")]
+    pub project_id: ::prost::alloc::string::String,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ProvenanceExportResult {
+    #[prost(bytes="vec", tag="1")]
+    pub canonical_json: ::prost::alloc::vec::Vec<u8>,
+    #[prost(string, tag="2")]
+    pub sha256: ::prost::alloc::string::String,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SessionCloseRequest {
+    #[prost(string, tag="1")]
+    pub project_id: ::prost::alloc::string::String,
+    #[prost(string, tag="2")]
+    pub session_id: ::prost::alloc::string::String,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SessionCloseResult {
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SeatIssueRequest {
+    #[prost(string, tag="1")]
+    pub project_id: ::prost::alloc::string::String,
+    #[prost(string, tag="2")]
+    pub session_id: ::prost::alloc::string::String,
+    #[prost(enumeration="SeatRole", tag="3")]
+    pub seat_role: i32,
+    #[prost(string, tag="4")]
+    pub draft_sha256: ::prost::alloc::string::String,
+    #[prost(string, tag="5")]
+    pub packet_id: ::prost::alloc::string::String,
+    #[prost(uint32, tag="6")]
+    pub ttl_seconds: u32,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SeatRevokeRequest {
+    #[prost(string, tag="1")]
+    pub project_id: ::prost::alloc::string::String,
+    #[prost(string, tag="2")]
+    pub session_id: ::prost::alloc::string::String,
+    #[prost(string, tag="3")]
+    pub token_id: ::prost::alloc::string::String,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SeatRevokeResult {
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PingRequest {
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PingResult {
 }
 /// Seat roles of the cinema council. Mirrors the golden oracle seat model
 /// (Seat 0 chair through Seat 4 preproduction) without copying oracle code.
@@ -410,6 +698,7 @@ pub enum ExportFormat {
     Fountain = 1,
     Fdx = 2,
     Pdf = 3,
+    Otio = 4,
 }
 impl ExportFormat {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -422,6 +711,7 @@ impl ExportFormat {
             Self::Fountain => "EXPORT_FORMAT_FOUNTAIN",
             Self::Fdx => "EXPORT_FORMAT_FDX",
             Self::Pdf => "EXPORT_FORMAT_PDF",
+            Self::Otio => "EXPORT_FORMAT_OTIO",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -431,6 +721,7 @@ impl ExportFormat {
             "EXPORT_FORMAT_FOUNTAIN" => Some(Self::Fountain),
             "EXPORT_FORMAT_FDX" => Some(Self::Fdx),
             "EXPORT_FORMAT_PDF" => Some(Self::Pdf),
+            "EXPORT_FORMAT_OTIO" => Some(Self::Otio),
             _ => None,
         }
     }

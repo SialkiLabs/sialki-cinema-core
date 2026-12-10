@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 
 use crate::journal::hex;
 
@@ -44,7 +44,10 @@ pub struct Ledger {
 
 impl Ledger {
     pub fn open(path: &Path) -> rusqlite::Result<Self> {
-        Self::init(Connection::open(path)?)
+        Self::init(Connection::open_with_flags(
+            path,
+            OpenFlags::default() | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )?)
     }
 
     pub fn open_in_memory() -> rusqlite::Result<Self> {
@@ -79,17 +82,61 @@ impl Ledger {
     }
 
     pub fn insert_artifact(&self, a: &NewArtifact<'_>) -> rusqlite::Result<()> {
-        self.conn.execute(
+        let tx = self.conn.unchecked_transaction()?;
+        let inserted = tx.execute(
             "INSERT INTO artifacts (artifact_id, project_id, kind, sha256, content, created_at_unix)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT(artifact_id) DO NOTHING",
             params![a.artifact_id, a.project_id, a.kind, a.sha256, a.content, a.created_at_unix],
         )?;
-        self.conn.execute(
-            "INSERT INTO artifacts_fts (artifact_id, project_id, kind, text_content)
-             VALUES (?1, ?2, ?3, ?4)",
-            params![a.artifact_id, a.project_id, a.kind, a.text],
-        )?;
-        Ok(())
+        if inserted == 1 && a.kind != "blind_packet" {
+            tx.execute(
+                "INSERT INTO artifacts_fts (artifact_id, project_id, kind, text_content)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![a.artifact_id, a.project_id, a.kind, a.text],
+            )?;
+        }
+        if inserted == 0 {
+            let matches: bool = tx.query_row(
+                "SELECT project_id = ?2 AND kind = ?3 AND sha256 = ?4 AND content = ?5
+                 FROM artifacts WHERE artifact_id = ?1",
+                params![a.artifact_id, a.project_id, a.kind, a.sha256, a.content],
+                |row| row.get(0),
+            )?;
+            if !matches {
+                return Err(rusqlite::Error::InvalidQuery);
+            }
+        }
+        tx.commit()
+    }
+
+    pub(crate) fn project_mode(&self, project: &str) -> rusqlite::Result<Option<String>> {
+        self.conn
+            .query_row(
+                "SELECT privacy_mode FROM projects WHERE project_id = ?1",
+                [project],
+                |row| row.get(0),
+            )
+            .optional()
+    }
+
+    pub(crate) fn artifact(
+        &self,
+        project: &str,
+        id: &str,
+    ) -> rusqlite::Result<Option<(String, String, Vec<u8>)>> {
+        self.conn.query_row(
+            "SELECT kind, sha256, content FROM artifacts WHERE project_id = ?1 AND artifact_id = ?2",
+            [project, id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        ).optional()
+    }
+
+    pub(crate) fn has_draft_hash(&self, project: &str, sha: &str) -> rusqlite::Result<bool> {
+        self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM artifacts WHERE project_id = ?1 AND sha256 = ?2
+             AND kind IN ('fountain', 'fdx'))",
+            [project, sha],
+            |row| row.get(0),
+        )
     }
 
     pub fn search_artifacts(
@@ -162,8 +209,7 @@ impl Ledger {
             if prev != expected_prev {
                 return Ok(false);
             }
-            let recomputed =
-                entry_hash(&prev, project_id, &actor, &action, &payload, created);
+            let recomputed = entry_hash(&prev, project_id, &actor, &action, &payload, created);
             if recomputed != hash {
                 return Ok(false);
             }
@@ -186,7 +232,10 @@ mod tests {
                 .unwrap()
                 .as_nanos();
             let mut p = std::env::temp_dir();
-            p.push(format!("sialki-kernel-test-{}-{nanos}.db", std::process::id()));
+            p.push(format!(
+                "sialki-kernel-test-{}-{nanos}.db",
+                std::process::id()
+            ));
             Self(p)
         }
     }

@@ -201,6 +201,10 @@ pub fn classify_roundtrip(
 ) -> Vec<(Classification, SpannedElement)> {
     let a: Vec<Key> = source.elements.iter().map(exact_key).collect();
     let b: Vec<Key> = target.elements.iter().map(exact_key).collect();
+    if a == b {
+        return source.elements.iter().cloned()
+            .map(|element| (Classification::Preserved, element)).collect();
+    }
     let matcher = Matcher::new(&a, &b);
     let mut result = Vec::new();
     for (tag, i1, i2, j1, j2) in matcher.opcodes() {

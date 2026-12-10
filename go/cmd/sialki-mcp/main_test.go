@@ -2,27 +2,29 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	pb "github.com/sialki-labs/sialki-cinema-core/go/gen/sialki/cinema/v1"
 )
 
 func TestNonLoopbackBindRejected(t *testing.T) {
-	for _, host := range []string{"0.0.0.0", "192.168.1.5", "example.com"} {
+	for _, host := range []string{"0.0.0.0", "192.168.1.5", "example.com", "::1", "localhost"} {
 		if isLoopbackHost(host) {
-			t.Errorf("host %q must not be accepted as loopback", host)
+			t.Errorf("host %q must not be accepted for a 127.0.0.1 listener", host)
 		}
 	}
-	for _, host := range []string{"127.0.0.1", "::1", "localhost"} {
-		if !isLoopbackHost(host) {
-			t.Errorf("host %q must be accepted as loopback", host)
-		}
+	if !isLoopbackHost("127.0.0.1") {
+		t.Error("127.0.0.1 must be accepted")
 	}
 }
 
 func TestStreamableHandlerRejectsCrossOriginPost(t *testing.T) {
-	server := newServer()
+	server := newServer(nil)
 	handler := newStreamableHandler(server)
 	ts := httptest.NewServer(handler)
 	defer ts.Close()
@@ -34,6 +36,7 @@ func TestStreamableHandlerRejectsCrossOriginPost(t *testing.T) {
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Origin", "https://evil.example")
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
 	resp, err := ts.Client().Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -41,5 +44,109 @@ func TestStreamableHandlerRejectsCrossOriginPost(t *testing.T) {
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("cross-origin POST: expected 403, got %d", resp.StatusCode)
+	}
+}
+
+func TestStreamableHandlerRejectsReboundHost(t *testing.T) {
+	handler := newStreamableHandler(newServer(nil))
+	req := httptest.NewRequest(http.MethodPost, "http://rebound.example:8765/mcp", strings.NewReader("{}"))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", "http://rebound.example:8765")
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, req)
+	if response.Code != http.StatusForbidden {
+		t.Fatalf("rebound Host: expected 403, got %d", response.Code)
+	}
+}
+
+type callKernelFunc func(context.Context, *pb.KernelRequest) (*pb.KernelResponse, error)
+
+func (call callKernelFunc) Call(ctx context.Context, request *pb.KernelRequest) (*pb.KernelResponse, error) {
+	return call(ctx, request)
+}
+
+func TestStreamableHandlerNegotiatesCurrentProtocol(t *testing.T) {
+	kernel := callKernelFunc(func(_ context.Context, request *pb.KernelRequest) (*pb.KernelResponse, error) {
+		draft := request.GetDraftSubmit()
+		if draft.GetProjectId() != "project" || string(draft.GetSource()) != "Test" ||
+			draft.GetFormat() != pb.DraftFormat_DRAFT_FORMAT_FOUNTAIN {
+			t.Errorf("unexpected draft request: %v", draft)
+		}
+		return &pb.KernelResponse{Result: &pb.KernelResponse_DraftSubmit{DraftSubmit: &pb.SubmitDraftResponse{
+			DraftId: "draft",
+			GateReport: &pb.GateReport{
+				ExitCode: pb.GateExitCode_GATE_EXIT_CODE_PASS,
+			},
+		}}}, nil
+	})
+	server := httptest.NewServer(newStreamableHandler(newServer(kernel)))
+	defer server.Close()
+	client := mcp.NewClient(&mcp.Implementation{Name: "gateway-test", Version: "1"}, nil)
+	ctx := t.Context()
+	session, err := client.Connect(ctx, &mcp.StreamableClientTransport{
+		Endpoint:             server.URL + "/mcp",
+		HTTPClient:           server.Client(),
+		DisableStandaloneSSE: true,
+	}, &mcp.ClientSessionOptions{ProtocolVersion: "2026-07-28"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	if got := session.InitializeResult().ProtocolVersion; got != "2026-07-28" {
+		t.Fatalf("MCP protocol = %q, want 2026-07-28", got)
+	}
+	toolList, err := session.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(toolList.Tools) != 12 {
+		t.Fatalf("MCP tools = %d, want 12", len(toolList.Tools))
+	}
+	result, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "cinema_draft_submit",
+		Arguments: json.RawMessage(`{"project_id":"project","format":"DRAFT_FORMAT_FOUNTAIN","source":"VGVzdA=="}`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.IsError || len(result.Content) != 1 {
+		t.Fatalf("unexpected MCP call result: %v", result)
+	}
+	payload, ok := result.Content[0].(*mcp.TextContent)
+	if !ok {
+		t.Fatalf("unexpected draft result: %v", result.Content)
+	}
+	var decoded struct {
+		GateReport map[string]json.RawMessage `json:"gate_report"`
+	}
+	if err := json.Unmarshal([]byte(payload.Text), &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(decoded.GateReport["process_exit_code"]); got != "0" {
+		t.Fatalf("process exit code = %q, want explicit 0", got)
+	}
+}
+
+func TestDecodeToolArgumentsProtectsEnvelope(t *testing.T) {
+	operation := (&pb.KernelRequest{}).ProtoReflect().Descriptor().Fields().ByName("export_interchange")
+	for _, input := range []string{
+		`{"controller_proof":null,"seat_token":null}`,
+		`{"transport_bearer":"AAA="}`,
+		`{"seat_issue":{}}`,
+		`{"seat_token":null}`,
+		`{"controller_proof":"AAA="}`,
+		`{"format":"fdx","format":"pdf_typst"}`,
+		`{"format":"fdx"}{}`,
+	} {
+		if _, err := decodeToolArguments(operation, json.RawMessage(input)); err == nil {
+			t.Errorf("bad envelope accepted: %s", input)
+		}
+	}
+	for wire, want := range interchangeFormats {
+		request, err := decodeToolArguments(operation, json.RawMessage(`{"format":"`+wire+`"}`))
+		if err != nil || request.GetExportInterchange().GetFormat() != want {
+			t.Errorf("format alias %q not accepted: %v, %v", wire, request, err)
+		}
 	}
 }

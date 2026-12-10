@@ -314,6 +314,7 @@ const (
 	ExportFormat_EXPORT_FORMAT_FOUNTAIN    ExportFormat = 1
 	ExportFormat_EXPORT_FORMAT_FDX         ExportFormat = 2
 	ExportFormat_EXPORT_FORMAT_PDF         ExportFormat = 3
+	ExportFormat_EXPORT_FORMAT_OTIO        ExportFormat = 4
 )
 
 // Enum value maps for ExportFormat.
@@ -323,12 +324,14 @@ var (
 		1: "EXPORT_FORMAT_FOUNTAIN",
 		2: "EXPORT_FORMAT_FDX",
 		3: "EXPORT_FORMAT_PDF",
+		4: "EXPORT_FORMAT_OTIO",
 	}
 	ExportFormat_value = map[string]int32{
 		"EXPORT_FORMAT_UNSPECIFIED": 0,
 		"EXPORT_FORMAT_FOUNTAIN":    1,
 		"EXPORT_FORMAT_FDX":         2,
 		"EXPORT_FORMAT_PDF":         3,
+		"EXPORT_FORMAT_OTIO":        4,
 	}
 )
 
@@ -373,6 +376,9 @@ type SeatTokenClaims struct {
 	DraftSha256      string                 `protobuf:"bytes,8,opt,name=draft_sha256,json=draftSha256,proto3" json:"draft_sha256,omitempty"`
 	PrivacyMode      PrivacyMode            `protobuf:"varint,9,opt,name=privacy_mode,json=privacyMode,proto3,enum=sialki.cinema.v1.PrivacyMode" json:"privacy_mode,omitempty"`
 	SignatureEd25519 []byte                 `protobuf:"bytes,10,opt,name=signature_ed25519,json=signatureEd25519,proto3" json:"signature_ed25519,omitempty"`
+	SessionId        string                 `protobuf:"bytes,11,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	PacketId         string                 `protobuf:"bytes,12,opt,name=packet_id,json=packetId,proto3" json:"packet_id,omitempty"`
+	PacketSha256     string                 `protobuf:"bytes,13,opt,name=packet_sha256,json=packetSha256,proto3" json:"packet_sha256,omitempty"`
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
 }
@@ -475,6 +481,27 @@ func (x *SeatTokenClaims) GetSignatureEd25519() []byte {
 		return x.SignatureEd25519
 	}
 	return nil
+}
+
+func (x *SeatTokenClaims) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *SeatTokenClaims) GetPacketId() string {
+	if x != nil {
+		return x.PacketId
+	}
+	return ""
+}
+
+func (x *SeatTokenClaims) GetPacketSha256() string {
+	if x != nil {
+		return x.PacketSha256
+	}
+	return ""
 }
 
 // One deterministic gate finding.
@@ -1659,11 +1686,1976 @@ func (x *QueryLedgerResponse) GetHits() []*LedgerHit {
 	return nil
 }
 
+// The local wire uses one length prefixed request and response per connection.
+// The transport bearer is independent of the controller proof and seat claims.
+type KernelRequest struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	TransportBearer []byte                 `protobuf:"bytes,1,opt,name=transport_bearer,json=transportBearer,proto3" json:"transport_bearer,omitempty"`
+	ControllerProof []byte                 `protobuf:"bytes,2,opt,name=controller_proof,json=controllerProof,proto3" json:"controller_proof,omitempty"`
+	SeatToken       *SeatTokenClaims       `protobuf:"bytes,3,opt,name=seat_token,json=seatToken,proto3" json:"seat_token,omitempty"`
+	// Types that are valid to be assigned to Operation:
+	//
+	//	*KernelRequest_ProjectInit
+	//	*KernelRequest_ModeList
+	//	*KernelRequest_CanonQuery
+	//	*KernelRequest_PacketMint
+	//	*KernelRequest_PacketRead
+	//	*KernelRequest_DraftSubmit
+	//	*KernelRequest_GateValidate
+	//	*KernelRequest_LedgerCheck
+	//	*KernelRequest_BlindReviewSubmit
+	//	*KernelRequest_ExportInterchange
+	//	*KernelRequest_ProvenanceExport
+	//	*KernelRequest_SessionClose
+	//	*KernelRequest_SeatIssue
+	//	*KernelRequest_SeatRevoke
+	//	*KernelRequest_Ping
+	Operation     isKernelRequest_Operation `protobuf_oneof:"operation"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *KernelRequest) Reset() {
+	*x = KernelRequest{}
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *KernelRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*KernelRequest) ProtoMessage() {}
+
+func (x *KernelRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use KernelRequest.ProtoReflect.Descriptor instead.
+func (*KernelRequest) Descriptor() ([]byte, []int) {
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *KernelRequest) GetTransportBearer() []byte {
+	if x != nil {
+		return x.TransportBearer
+	}
+	return nil
+}
+
+func (x *KernelRequest) GetControllerProof() []byte {
+	if x != nil {
+		return x.ControllerProof
+	}
+	return nil
+}
+
+func (x *KernelRequest) GetSeatToken() *SeatTokenClaims {
+	if x != nil {
+		return x.SeatToken
+	}
+	return nil
+}
+
+func (x *KernelRequest) GetOperation() isKernelRequest_Operation {
+	if x != nil {
+		return x.Operation
+	}
+	return nil
+}
+
+func (x *KernelRequest) GetProjectInit() *ProjectInitRequest {
+	if x != nil {
+		if x, ok := x.Operation.(*KernelRequest_ProjectInit); ok {
+			return x.ProjectInit
+		}
+	}
+	return nil
+}
+
+func (x *KernelRequest) GetModeList() *ModeListRequest {
+	if x != nil {
+		if x, ok := x.Operation.(*KernelRequest_ModeList); ok {
+			return x.ModeList
+		}
+	}
+	return nil
+}
+
+func (x *KernelRequest) GetCanonQuery() *QueryLedgerRequest {
+	if x != nil {
+		if x, ok := x.Operation.(*KernelRequest_CanonQuery); ok {
+			return x.CanonQuery
+		}
+	}
+	return nil
+}
+
+func (x *KernelRequest) GetPacketMint() *PacketMintRequest {
+	if x != nil {
+		if x, ok := x.Operation.(*KernelRequest_PacketMint); ok {
+			return x.PacketMint
+		}
+	}
+	return nil
+}
+
+func (x *KernelRequest) GetPacketRead() *PacketReadRequest {
+	if x != nil {
+		if x, ok := x.Operation.(*KernelRequest_PacketRead); ok {
+			return x.PacketRead
+		}
+	}
+	return nil
+}
+
+func (x *KernelRequest) GetDraftSubmit() *SubmitDraftRequest {
+	if x != nil {
+		if x, ok := x.Operation.(*KernelRequest_DraftSubmit); ok {
+			return x.DraftSubmit
+		}
+	}
+	return nil
+}
+
+func (x *KernelRequest) GetGateValidate() *GateValidateRequest {
+	if x != nil {
+		if x, ok := x.Operation.(*KernelRequest_GateValidate); ok {
+			return x.GateValidate
+		}
+	}
+	return nil
+}
+
+func (x *KernelRequest) GetLedgerCheck() *LedgerCheckRequest {
+	if x != nil {
+		if x, ok := x.Operation.(*KernelRequest_LedgerCheck); ok {
+			return x.LedgerCheck
+		}
+	}
+	return nil
+}
+
+func (x *KernelRequest) GetBlindReviewSubmit() *BlindFindingRequest {
+	if x != nil {
+		if x, ok := x.Operation.(*KernelRequest_BlindReviewSubmit); ok {
+			return x.BlindReviewSubmit
+		}
+	}
+	return nil
+}
+
+func (x *KernelRequest) GetExportInterchange() *ExportRequest {
+	if x != nil {
+		if x, ok := x.Operation.(*KernelRequest_ExportInterchange); ok {
+			return x.ExportInterchange
+		}
+	}
+	return nil
+}
+
+func (x *KernelRequest) GetProvenanceExport() *ProvenanceExportRequest {
+	if x != nil {
+		if x, ok := x.Operation.(*KernelRequest_ProvenanceExport); ok {
+			return x.ProvenanceExport
+		}
+	}
+	return nil
+}
+
+func (x *KernelRequest) GetSessionClose() *SessionCloseRequest {
+	if x != nil {
+		if x, ok := x.Operation.(*KernelRequest_SessionClose); ok {
+			return x.SessionClose
+		}
+	}
+	return nil
+}
+
+func (x *KernelRequest) GetSeatIssue() *SeatIssueRequest {
+	if x != nil {
+		if x, ok := x.Operation.(*KernelRequest_SeatIssue); ok {
+			return x.SeatIssue
+		}
+	}
+	return nil
+}
+
+func (x *KernelRequest) GetSeatRevoke() *SeatRevokeRequest {
+	if x != nil {
+		if x, ok := x.Operation.(*KernelRequest_SeatRevoke); ok {
+			return x.SeatRevoke
+		}
+	}
+	return nil
+}
+
+func (x *KernelRequest) GetPing() *PingRequest {
+	if x != nil {
+		if x, ok := x.Operation.(*KernelRequest_Ping); ok {
+			return x.Ping
+		}
+	}
+	return nil
+}
+
+type isKernelRequest_Operation interface {
+	isKernelRequest_Operation()
+}
+
+type KernelRequest_ProjectInit struct {
+	ProjectInit *ProjectInitRequest `protobuf:"bytes,10,opt,name=project_init,json=projectInit,proto3,oneof"`
+}
+
+type KernelRequest_ModeList struct {
+	ModeList *ModeListRequest `protobuf:"bytes,11,opt,name=mode_list,json=modeList,proto3,oneof"`
+}
+
+type KernelRequest_CanonQuery struct {
+	CanonQuery *QueryLedgerRequest `protobuf:"bytes,12,opt,name=canon_query,json=canonQuery,proto3,oneof"`
+}
+
+type KernelRequest_PacketMint struct {
+	PacketMint *PacketMintRequest `protobuf:"bytes,13,opt,name=packet_mint,json=packetMint,proto3,oneof"`
+}
+
+type KernelRequest_PacketRead struct {
+	PacketRead *PacketReadRequest `protobuf:"bytes,14,opt,name=packet_read,json=packetRead,proto3,oneof"`
+}
+
+type KernelRequest_DraftSubmit struct {
+	DraftSubmit *SubmitDraftRequest `protobuf:"bytes,15,opt,name=draft_submit,json=draftSubmit,proto3,oneof"`
+}
+
+type KernelRequest_GateValidate struct {
+	GateValidate *GateValidateRequest `protobuf:"bytes,16,opt,name=gate_validate,json=gateValidate,proto3,oneof"`
+}
+
+type KernelRequest_LedgerCheck struct {
+	LedgerCheck *LedgerCheckRequest `protobuf:"bytes,17,opt,name=ledger_check,json=ledgerCheck,proto3,oneof"`
+}
+
+type KernelRequest_BlindReviewSubmit struct {
+	BlindReviewSubmit *BlindFindingRequest `protobuf:"bytes,18,opt,name=blind_review_submit,json=blindReviewSubmit,proto3,oneof"`
+}
+
+type KernelRequest_ExportInterchange struct {
+	ExportInterchange *ExportRequest `protobuf:"bytes,19,opt,name=export_interchange,json=exportInterchange,proto3,oneof"`
+}
+
+type KernelRequest_ProvenanceExport struct {
+	ProvenanceExport *ProvenanceExportRequest `protobuf:"bytes,20,opt,name=provenance_export,json=provenanceExport,proto3,oneof"`
+}
+
+type KernelRequest_SessionClose struct {
+	SessionClose *SessionCloseRequest `protobuf:"bytes,21,opt,name=session_close,json=sessionClose,proto3,oneof"`
+}
+
+type KernelRequest_SeatIssue struct {
+	SeatIssue *SeatIssueRequest `protobuf:"bytes,22,opt,name=seat_issue,json=seatIssue,proto3,oneof"`
+}
+
+type KernelRequest_SeatRevoke struct {
+	SeatRevoke *SeatRevokeRequest `protobuf:"bytes,23,opt,name=seat_revoke,json=seatRevoke,proto3,oneof"`
+}
+
+type KernelRequest_Ping struct {
+	Ping *PingRequest `protobuf:"bytes,24,opt,name=ping,proto3,oneof"`
+}
+
+func (*KernelRequest_ProjectInit) isKernelRequest_Operation() {}
+
+func (*KernelRequest_ModeList) isKernelRequest_Operation() {}
+
+func (*KernelRequest_CanonQuery) isKernelRequest_Operation() {}
+
+func (*KernelRequest_PacketMint) isKernelRequest_Operation() {}
+
+func (*KernelRequest_PacketRead) isKernelRequest_Operation() {}
+
+func (*KernelRequest_DraftSubmit) isKernelRequest_Operation() {}
+
+func (*KernelRequest_GateValidate) isKernelRequest_Operation() {}
+
+func (*KernelRequest_LedgerCheck) isKernelRequest_Operation() {}
+
+func (*KernelRequest_BlindReviewSubmit) isKernelRequest_Operation() {}
+
+func (*KernelRequest_ExportInterchange) isKernelRequest_Operation() {}
+
+func (*KernelRequest_ProvenanceExport) isKernelRequest_Operation() {}
+
+func (*KernelRequest_SessionClose) isKernelRequest_Operation() {}
+
+func (*KernelRequest_SeatIssue) isKernelRequest_Operation() {}
+
+func (*KernelRequest_SeatRevoke) isKernelRequest_Operation() {}
+
+func (*KernelRequest_Ping) isKernelRequest_Operation() {}
+
+type KernelResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Error *KernelError           `protobuf:"bytes,1,opt,name=error,proto3" json:"error,omitempty"`
+	// Types that are valid to be assigned to Result:
+	//
+	//	*KernelResponse_ProjectInit
+	//	*KernelResponse_ModeList
+	//	*KernelResponse_CanonQuery
+	//	*KernelResponse_PacketMint
+	//	*KernelResponse_PacketRead
+	//	*KernelResponse_DraftSubmit
+	//	*KernelResponse_GateValidate
+	//	*KernelResponse_LedgerCheck
+	//	*KernelResponse_BlindReviewSubmit
+	//	*KernelResponse_ExportInterchange
+	//	*KernelResponse_ProvenanceExport
+	//	*KernelResponse_SessionClose
+	//	*KernelResponse_SeatIssue
+	//	*KernelResponse_SeatRevoke
+	//	*KernelResponse_Ping
+	Result        isKernelResponse_Result `protobuf_oneof:"result"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *KernelResponse) Reset() {
+	*x = KernelResponse{}
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *KernelResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*KernelResponse) ProtoMessage() {}
+
+func (x *KernelResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use KernelResponse.ProtoReflect.Descriptor instead.
+func (*KernelResponse) Descriptor() ([]byte, []int) {
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *KernelResponse) GetError() *KernelError {
+	if x != nil {
+		return x.Error
+	}
+	return nil
+}
+
+func (x *KernelResponse) GetResult() isKernelResponse_Result {
+	if x != nil {
+		return x.Result
+	}
+	return nil
+}
+
+func (x *KernelResponse) GetProjectInit() *ProjectInitResult {
+	if x != nil {
+		if x, ok := x.Result.(*KernelResponse_ProjectInit); ok {
+			return x.ProjectInit
+		}
+	}
+	return nil
+}
+
+func (x *KernelResponse) GetModeList() *ModeListResult {
+	if x != nil {
+		if x, ok := x.Result.(*KernelResponse_ModeList); ok {
+			return x.ModeList
+		}
+	}
+	return nil
+}
+
+func (x *KernelResponse) GetCanonQuery() *QueryLedgerResponse {
+	if x != nil {
+		if x, ok := x.Result.(*KernelResponse_CanonQuery); ok {
+			return x.CanonQuery
+		}
+	}
+	return nil
+}
+
+func (x *KernelResponse) GetPacketMint() *PacketMintResult {
+	if x != nil {
+		if x, ok := x.Result.(*KernelResponse_PacketMint); ok {
+			return x.PacketMint
+		}
+	}
+	return nil
+}
+
+func (x *KernelResponse) GetPacketRead() *PacketReadResult {
+	if x != nil {
+		if x, ok := x.Result.(*KernelResponse_PacketRead); ok {
+			return x.PacketRead
+		}
+	}
+	return nil
+}
+
+func (x *KernelResponse) GetDraftSubmit() *SubmitDraftResponse {
+	if x != nil {
+		if x, ok := x.Result.(*KernelResponse_DraftSubmit); ok {
+			return x.DraftSubmit
+		}
+	}
+	return nil
+}
+
+func (x *KernelResponse) GetGateValidate() *RunGatesResponse {
+	if x != nil {
+		if x, ok := x.Result.(*KernelResponse_GateValidate); ok {
+			return x.GateValidate
+		}
+	}
+	return nil
+}
+
+func (x *KernelResponse) GetLedgerCheck() *LedgerCheckResult {
+	if x != nil {
+		if x, ok := x.Result.(*KernelResponse_LedgerCheck); ok {
+			return x.LedgerCheck
+		}
+	}
+	return nil
+}
+
+func (x *KernelResponse) GetBlindReviewSubmit() *SubmitBlindReviewResponse {
+	if x != nil {
+		if x, ok := x.Result.(*KernelResponse_BlindReviewSubmit); ok {
+			return x.BlindReviewSubmit
+		}
+	}
+	return nil
+}
+
+func (x *KernelResponse) GetExportInterchange() *ExportResponse {
+	if x != nil {
+		if x, ok := x.Result.(*KernelResponse_ExportInterchange); ok {
+			return x.ExportInterchange
+		}
+	}
+	return nil
+}
+
+func (x *KernelResponse) GetProvenanceExport() *ProvenanceExportResult {
+	if x != nil {
+		if x, ok := x.Result.(*KernelResponse_ProvenanceExport); ok {
+			return x.ProvenanceExport
+		}
+	}
+	return nil
+}
+
+func (x *KernelResponse) GetSessionClose() *SessionCloseResult {
+	if x != nil {
+		if x, ok := x.Result.(*KernelResponse_SessionClose); ok {
+			return x.SessionClose
+		}
+	}
+	return nil
+}
+
+func (x *KernelResponse) GetSeatIssue() *IssueSeatTokenResponse {
+	if x != nil {
+		if x, ok := x.Result.(*KernelResponse_SeatIssue); ok {
+			return x.SeatIssue
+		}
+	}
+	return nil
+}
+
+func (x *KernelResponse) GetSeatRevoke() *SeatRevokeResult {
+	if x != nil {
+		if x, ok := x.Result.(*KernelResponse_SeatRevoke); ok {
+			return x.SeatRevoke
+		}
+	}
+	return nil
+}
+
+func (x *KernelResponse) GetPing() *PingResult {
+	if x != nil {
+		if x, ok := x.Result.(*KernelResponse_Ping); ok {
+			return x.Ping
+		}
+	}
+	return nil
+}
+
+type isKernelResponse_Result interface {
+	isKernelResponse_Result()
+}
+
+type KernelResponse_ProjectInit struct {
+	ProjectInit *ProjectInitResult `protobuf:"bytes,10,opt,name=project_init,json=projectInit,proto3,oneof"`
+}
+
+type KernelResponse_ModeList struct {
+	ModeList *ModeListResult `protobuf:"bytes,11,opt,name=mode_list,json=modeList,proto3,oneof"`
+}
+
+type KernelResponse_CanonQuery struct {
+	CanonQuery *QueryLedgerResponse `protobuf:"bytes,12,opt,name=canon_query,json=canonQuery,proto3,oneof"`
+}
+
+type KernelResponse_PacketMint struct {
+	PacketMint *PacketMintResult `protobuf:"bytes,13,opt,name=packet_mint,json=packetMint,proto3,oneof"`
+}
+
+type KernelResponse_PacketRead struct {
+	PacketRead *PacketReadResult `protobuf:"bytes,14,opt,name=packet_read,json=packetRead,proto3,oneof"`
+}
+
+type KernelResponse_DraftSubmit struct {
+	DraftSubmit *SubmitDraftResponse `protobuf:"bytes,15,opt,name=draft_submit,json=draftSubmit,proto3,oneof"`
+}
+
+type KernelResponse_GateValidate struct {
+	GateValidate *RunGatesResponse `protobuf:"bytes,16,opt,name=gate_validate,json=gateValidate,proto3,oneof"`
+}
+
+type KernelResponse_LedgerCheck struct {
+	LedgerCheck *LedgerCheckResult `protobuf:"bytes,17,opt,name=ledger_check,json=ledgerCheck,proto3,oneof"`
+}
+
+type KernelResponse_BlindReviewSubmit struct {
+	BlindReviewSubmit *SubmitBlindReviewResponse `protobuf:"bytes,18,opt,name=blind_review_submit,json=blindReviewSubmit,proto3,oneof"`
+}
+
+type KernelResponse_ExportInterchange struct {
+	ExportInterchange *ExportResponse `protobuf:"bytes,19,opt,name=export_interchange,json=exportInterchange,proto3,oneof"`
+}
+
+type KernelResponse_ProvenanceExport struct {
+	ProvenanceExport *ProvenanceExportResult `protobuf:"bytes,20,opt,name=provenance_export,json=provenanceExport,proto3,oneof"`
+}
+
+type KernelResponse_SessionClose struct {
+	SessionClose *SessionCloseResult `protobuf:"bytes,21,opt,name=session_close,json=sessionClose,proto3,oneof"`
+}
+
+type KernelResponse_SeatIssue struct {
+	SeatIssue *IssueSeatTokenResponse `protobuf:"bytes,22,opt,name=seat_issue,json=seatIssue,proto3,oneof"`
+}
+
+type KernelResponse_SeatRevoke struct {
+	SeatRevoke *SeatRevokeResult `protobuf:"bytes,23,opt,name=seat_revoke,json=seatRevoke,proto3,oneof"`
+}
+
+type KernelResponse_Ping struct {
+	Ping *PingResult `protobuf:"bytes,24,opt,name=ping,proto3,oneof"`
+}
+
+func (*KernelResponse_ProjectInit) isKernelResponse_Result() {}
+
+func (*KernelResponse_ModeList) isKernelResponse_Result() {}
+
+func (*KernelResponse_CanonQuery) isKernelResponse_Result() {}
+
+func (*KernelResponse_PacketMint) isKernelResponse_Result() {}
+
+func (*KernelResponse_PacketRead) isKernelResponse_Result() {}
+
+func (*KernelResponse_DraftSubmit) isKernelResponse_Result() {}
+
+func (*KernelResponse_GateValidate) isKernelResponse_Result() {}
+
+func (*KernelResponse_LedgerCheck) isKernelResponse_Result() {}
+
+func (*KernelResponse_BlindReviewSubmit) isKernelResponse_Result() {}
+
+func (*KernelResponse_ExportInterchange) isKernelResponse_Result() {}
+
+func (*KernelResponse_ProvenanceExport) isKernelResponse_Result() {}
+
+func (*KernelResponse_SessionClose) isKernelResponse_Result() {}
+
+func (*KernelResponse_SeatIssue) isKernelResponse_Result() {}
+
+func (*KernelResponse_SeatRevoke) isKernelResponse_Result() {}
+
+func (*KernelResponse_Ping) isKernelResponse_Result() {}
+
+type KernelError struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Code          string                 `protobuf:"bytes,1,opt,name=code,proto3" json:"code,omitempty"`
+	Message       string                 `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *KernelError) Reset() {
+	*x = KernelError{}
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *KernelError) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*KernelError) ProtoMessage() {}
+
+func (x *KernelError) ProtoReflect() protoreflect.Message {
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use KernelError.ProtoReflect.Descriptor instead.
+func (*KernelError) Descriptor() ([]byte, []int) {
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *KernelError) GetCode() string {
+	if x != nil {
+		return x.Code
+	}
+	return ""
+}
+
+func (x *KernelError) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
+type ProjectInitRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ProjectId     string                 `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	PrivacyMode   PrivacyMode            `protobuf:"varint,2,opt,name=privacy_mode,json=privacyMode,proto3,enum=sialki.cinema.v1.PrivacyMode" json:"privacy_mode,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ProjectInitRequest) Reset() {
+	*x = ProjectInitRequest{}
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[22]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ProjectInitRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ProjectInitRequest) ProtoMessage() {}
+
+func (x *ProjectInitRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[22]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ProjectInitRequest.ProtoReflect.Descriptor instead.
+func (*ProjectInitRequest) Descriptor() ([]byte, []int) {
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{22}
+}
+
+func (x *ProjectInitRequest) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+func (x *ProjectInitRequest) GetPrivacyMode() PrivacyMode {
+	if x != nil {
+		return x.PrivacyMode
+	}
+	return PrivacyMode_PRIVACY_MODE_UNSPECIFIED
+}
+
+type ProjectInitResult struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ProjectId     string                 `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	PrivacyMode   PrivacyMode            `protobuf:"varint,2,opt,name=privacy_mode,json=privacyMode,proto3,enum=sialki.cinema.v1.PrivacyMode" json:"privacy_mode,omitempty"`
+	SessionId     string                 `protobuf:"bytes,3,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ProjectInitResult) Reset() {
+	*x = ProjectInitResult{}
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[23]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ProjectInitResult) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ProjectInitResult) ProtoMessage() {}
+
+func (x *ProjectInitResult) ProtoReflect() protoreflect.Message {
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[23]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ProjectInitResult.ProtoReflect.Descriptor instead.
+func (*ProjectInitResult) Descriptor() ([]byte, []int) {
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{23}
+}
+
+func (x *ProjectInitResult) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+func (x *ProjectInitResult) GetPrivacyMode() PrivacyMode {
+	if x != nil {
+		return x.PrivacyMode
+	}
+	return PrivacyMode_PRIVACY_MODE_UNSPECIFIED
+}
+
+func (x *ProjectInitResult) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+type ModeListRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ModeListRequest) Reset() {
+	*x = ModeListRequest{}
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[24]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ModeListRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ModeListRequest) ProtoMessage() {}
+
+func (x *ModeListRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[24]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ModeListRequest.ProtoReflect.Descriptor instead.
+func (*ModeListRequest) Descriptor() ([]byte, []int) {
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{24}
+}
+
+type ModeListResult struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Modes         []PrivacyMode          `protobuf:"varint,1,rep,packed,name=modes,proto3,enum=sialki.cinema.v1.PrivacyMode" json:"modes,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ModeListResult) Reset() {
+	*x = ModeListResult{}
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[25]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ModeListResult) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ModeListResult) ProtoMessage() {}
+
+func (x *ModeListResult) ProtoReflect() protoreflect.Message {
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[25]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ModeListResult.ProtoReflect.Descriptor instead.
+func (*ModeListResult) Descriptor() ([]byte, []int) {
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{25}
+}
+
+func (x *ModeListResult) GetModes() []PrivacyMode {
+	if x != nil {
+		return x.Modes
+	}
+	return nil
+}
+
+type PacketMintRequest struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	ProjectId string                 `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	DraftId   string                 `protobuf:"bytes,2,opt,name=draft_id,json=draftId,proto3" json:"draft_id,omitempty"`
+	// The controller supplies the redacted projection. The kernel validates it.
+	ProjectionJson []byte `protobuf:"bytes,3,opt,name=projection_json,json=projectionJson,proto3" json:"projection_json,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *PacketMintRequest) Reset() {
+	*x = PacketMintRequest{}
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[26]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PacketMintRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PacketMintRequest) ProtoMessage() {}
+
+func (x *PacketMintRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[26]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PacketMintRequest.ProtoReflect.Descriptor instead.
+func (*PacketMintRequest) Descriptor() ([]byte, []int) {
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{26}
+}
+
+func (x *PacketMintRequest) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+func (x *PacketMintRequest) GetDraftId() string {
+	if x != nil {
+		return x.DraftId
+	}
+	return ""
+}
+
+func (x *PacketMintRequest) GetProjectionJson() []byte {
+	if x != nil {
+		return x.ProjectionJson
+	}
+	return nil
+}
+
+type PacketMintResult struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	PacketId      string                 `protobuf:"bytes,1,opt,name=packet_id,json=packetId,proto3" json:"packet_id,omitempty"`
+	PacketSha256  string                 `protobuf:"bytes,2,opt,name=packet_sha256,json=packetSha256,proto3" json:"packet_sha256,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PacketMintResult) Reset() {
+	*x = PacketMintResult{}
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[27]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PacketMintResult) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PacketMintResult) ProtoMessage() {}
+
+func (x *PacketMintResult) ProtoReflect() protoreflect.Message {
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[27]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PacketMintResult.ProtoReflect.Descriptor instead.
+func (*PacketMintResult) Descriptor() ([]byte, []int) {
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{27}
+}
+
+func (x *PacketMintResult) GetPacketId() string {
+	if x != nil {
+		return x.PacketId
+	}
+	return ""
+}
+
+func (x *PacketMintResult) GetPacketSha256() string {
+	if x != nil {
+		return x.PacketSha256
+	}
+	return ""
+}
+
+type PacketReadRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ProjectId     string                 `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	PacketId      string                 `protobuf:"bytes,2,opt,name=packet_id,json=packetId,proto3" json:"packet_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PacketReadRequest) Reset() {
+	*x = PacketReadRequest{}
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[28]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PacketReadRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PacketReadRequest) ProtoMessage() {}
+
+func (x *PacketReadRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[28]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PacketReadRequest.ProtoReflect.Descriptor instead.
+func (*PacketReadRequest) Descriptor() ([]byte, []int) {
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{28}
+}
+
+func (x *PacketReadRequest) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+func (x *PacketReadRequest) GetPacketId() string {
+	if x != nil {
+		return x.PacketId
+	}
+	return ""
+}
+
+type PacketReadResult struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	ProjectionJson []byte                 `protobuf:"bytes,1,opt,name=projection_json,json=projectionJson,proto3" json:"projection_json,omitempty"`
+	Delivery       *PacketDeliveryReceipt `protobuf:"bytes,2,opt,name=delivery,proto3" json:"delivery,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *PacketReadResult) Reset() {
+	*x = PacketReadResult{}
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[29]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PacketReadResult) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PacketReadResult) ProtoMessage() {}
+
+func (x *PacketReadResult) ProtoReflect() protoreflect.Message {
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[29]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PacketReadResult.ProtoReflect.Descriptor instead.
+func (*PacketReadResult) Descriptor() ([]byte, []int) {
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{29}
+}
+
+func (x *PacketReadResult) GetProjectionJson() []byte {
+	if x != nil {
+		return x.ProjectionJson
+	}
+	return nil
+}
+
+func (x *PacketReadResult) GetDelivery() *PacketDeliveryReceipt {
+	if x != nil {
+		return x.Delivery
+	}
+	return nil
+}
+
+type PacketDeliveryReceipt struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	SessionId       string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	ProjectId       string                 `protobuf:"bytes,2,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	DraftSha256     string                 `protobuf:"bytes,3,opt,name=draft_sha256,json=draftSha256,proto3" json:"draft_sha256,omitempty"`
+	PacketId        string                 `protobuf:"bytes,4,opt,name=packet_id,json=packetId,proto3" json:"packet_id,omitempty"`
+	PacketSha256    string                 `protobuf:"bytes,5,opt,name=packet_sha256,json=packetSha256,proto3" json:"packet_sha256,omitempty"`
+	DeliveryId      string                 `protobuf:"bytes,6,opt,name=delivery_id,json=deliveryId,proto3" json:"delivery_id,omitempty"`
+	DeliveredAtUnix int64                  `protobuf:"varint,7,opt,name=delivered_at_unix,json=deliveredAtUnix,proto3" json:"delivered_at_unix,omitempty"`
+	ByteCount       uint64                 `protobuf:"varint,8,opt,name=byte_count,json=byteCount,proto3" json:"byte_count,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *PacketDeliveryReceipt) Reset() {
+	*x = PacketDeliveryReceipt{}
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[30]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PacketDeliveryReceipt) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PacketDeliveryReceipt) ProtoMessage() {}
+
+func (x *PacketDeliveryReceipt) ProtoReflect() protoreflect.Message {
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[30]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PacketDeliveryReceipt.ProtoReflect.Descriptor instead.
+func (*PacketDeliveryReceipt) Descriptor() ([]byte, []int) {
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{30}
+}
+
+func (x *PacketDeliveryReceipt) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *PacketDeliveryReceipt) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+func (x *PacketDeliveryReceipt) GetDraftSha256() string {
+	if x != nil {
+		return x.DraftSha256
+	}
+	return ""
+}
+
+func (x *PacketDeliveryReceipt) GetPacketId() string {
+	if x != nil {
+		return x.PacketId
+	}
+	return ""
+}
+
+func (x *PacketDeliveryReceipt) GetPacketSha256() string {
+	if x != nil {
+		return x.PacketSha256
+	}
+	return ""
+}
+
+func (x *PacketDeliveryReceipt) GetDeliveryId() string {
+	if x != nil {
+		return x.DeliveryId
+	}
+	return ""
+}
+
+func (x *PacketDeliveryReceipt) GetDeliveredAtUnix() int64 {
+	if x != nil {
+		return x.DeliveredAtUnix
+	}
+	return 0
+}
+
+func (x *PacketDeliveryReceipt) GetByteCount() uint64 {
+	if x != nil {
+		return x.ByteCount
+	}
+	return 0
+}
+
+// An external attester signs the canonical JSON body using a distinct key.
+// This ordinary project contract is separate from the frozen canary receipt.
+type HostConfinementClaims struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	Version        uint32                 `protobuf:"varint,1,opt,name=version,proto3" json:"version,omitempty"`
+	KeyId          string                 `protobuf:"bytes,2,opt,name=key_id,json=keyId,proto3" json:"key_id,omitempty"`
+	PolicySha256   string                 `protobuf:"bytes,3,opt,name=policy_sha256,json=policySha256,proto3" json:"policy_sha256,omitempty"`
+	HostInstanceId string                 `protobuf:"bytes,4,opt,name=host_instance_id,json=hostInstanceId,proto3" json:"host_instance_id,omitempty"`
+	Delivery       *PacketDeliveryReceipt `protobuf:"bytes,5,opt,name=delivery,proto3" json:"delivery,omitempty"`
+	ObservedAtUnix int64                  `protobuf:"varint,6,opt,name=observed_at_unix,json=observedAtUnix,proto3" json:"observed_at_unix,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *HostConfinementClaims) Reset() {
+	*x = HostConfinementClaims{}
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[31]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *HostConfinementClaims) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*HostConfinementClaims) ProtoMessage() {}
+
+func (x *HostConfinementClaims) ProtoReflect() protoreflect.Message {
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[31]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use HostConfinementClaims.ProtoReflect.Descriptor instead.
+func (*HostConfinementClaims) Descriptor() ([]byte, []int) {
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{31}
+}
+
+func (x *HostConfinementClaims) GetVersion() uint32 {
+	if x != nil {
+		return x.Version
+	}
+	return 0
+}
+
+func (x *HostConfinementClaims) GetKeyId() string {
+	if x != nil {
+		return x.KeyId
+	}
+	return ""
+}
+
+func (x *HostConfinementClaims) GetPolicySha256() string {
+	if x != nil {
+		return x.PolicySha256
+	}
+	return ""
+}
+
+func (x *HostConfinementClaims) GetHostInstanceId() string {
+	if x != nil {
+		return x.HostInstanceId
+	}
+	return ""
+}
+
+func (x *HostConfinementClaims) GetDelivery() *PacketDeliveryReceipt {
+	if x != nil {
+		return x.Delivery
+	}
+	return nil
+}
+
+func (x *HostConfinementClaims) GetObservedAtUnix() int64 {
+	if x != nil {
+		return x.ObservedAtUnix
+	}
+	return 0
+}
+
+type HostConfinementAttestation struct {
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	Claims           *HostConfinementClaims `protobuf:"bytes,1,opt,name=claims,proto3" json:"claims,omitempty"`
+	SignatureEd25519 []byte                 `protobuf:"bytes,2,opt,name=signature_ed25519,json=signatureEd25519,proto3" json:"signature_ed25519,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
+}
+
+func (x *HostConfinementAttestation) Reset() {
+	*x = HostConfinementAttestation{}
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[32]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *HostConfinementAttestation) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*HostConfinementAttestation) ProtoMessage() {}
+
+func (x *HostConfinementAttestation) ProtoReflect() protoreflect.Message {
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[32]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use HostConfinementAttestation.ProtoReflect.Descriptor instead.
+func (*HostConfinementAttestation) Descriptor() ([]byte, []int) {
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{32}
+}
+
+func (x *HostConfinementAttestation) GetClaims() *HostConfinementClaims {
+	if x != nil {
+		return x.Claims
+	}
+	return nil
+}
+
+func (x *HostConfinementAttestation) GetSignatureEd25519() []byte {
+	if x != nil {
+		return x.SignatureEd25519
+	}
+	return nil
+}
+
+type GateValidateRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ProjectId     string                 `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	DraftId       string                 `protobuf:"bytes,2,opt,name=draft_id,json=draftId,proto3" json:"draft_id,omitempty"`
+	Gate          string                 `protobuf:"bytes,3,opt,name=gate,proto3" json:"gate,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GateValidateRequest) Reset() {
+	*x = GateValidateRequest{}
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[33]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GateValidateRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GateValidateRequest) ProtoMessage() {}
+
+func (x *GateValidateRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[33]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GateValidateRequest.ProtoReflect.Descriptor instead.
+func (*GateValidateRequest) Descriptor() ([]byte, []int) {
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{33}
+}
+
+func (x *GateValidateRequest) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+func (x *GateValidateRequest) GetDraftId() string {
+	if x != nil {
+		return x.DraftId
+	}
+	return ""
+}
+
+func (x *GateValidateRequest) GetGate() string {
+	if x != nil {
+		return x.Gate
+	}
+	return ""
+}
+
+type LedgerCheckRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ProjectId     string                 `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LedgerCheckRequest) Reset() {
+	*x = LedgerCheckRequest{}
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[34]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LedgerCheckRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LedgerCheckRequest) ProtoMessage() {}
+
+func (x *LedgerCheckRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[34]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LedgerCheckRequest.ProtoReflect.Descriptor instead.
+func (*LedgerCheckRequest) Descriptor() ([]byte, []int) {
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{34}
+}
+
+func (x *LedgerCheckRequest) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+type LedgerCheckResult struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	GateReport    *GateReport            `protobuf:"bytes,1,opt,name=gate_report,json=gateReport,proto3" json:"gate_report,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LedgerCheckResult) Reset() {
+	*x = LedgerCheckResult{}
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[35]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LedgerCheckResult) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LedgerCheckResult) ProtoMessage() {}
+
+func (x *LedgerCheckResult) ProtoReflect() protoreflect.Message {
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[35]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LedgerCheckResult.ProtoReflect.Descriptor instead.
+func (*LedgerCheckResult) Descriptor() ([]byte, []int) {
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{35}
+}
+
+func (x *LedgerCheckResult) GetGateReport() *GateReport {
+	if x != nil {
+		return x.GateReport
+	}
+	return nil
+}
+
+type BlindFindingRequest struct {
+	state         protoimpl.MessageState      `protogen:"open.v1"`
+	ProjectId     string                      `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	PacketId      string                      `protobuf:"bytes,2,opt,name=packet_id,json=packetId,proto3" json:"packet_id,omitempty"`
+	FindingJson   []byte                      `protobuf:"bytes,3,opt,name=finding_json,json=findingJson,proto3" json:"finding_json,omitempty"`
+	Attestation   *HostConfinementAttestation `protobuf:"bytes,4,opt,name=attestation,proto3" json:"attestation,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BlindFindingRequest) Reset() {
+	*x = BlindFindingRequest{}
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[36]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BlindFindingRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BlindFindingRequest) ProtoMessage() {}
+
+func (x *BlindFindingRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[36]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BlindFindingRequest.ProtoReflect.Descriptor instead.
+func (*BlindFindingRequest) Descriptor() ([]byte, []int) {
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{36}
+}
+
+func (x *BlindFindingRequest) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+func (x *BlindFindingRequest) GetPacketId() string {
+	if x != nil {
+		return x.PacketId
+	}
+	return ""
+}
+
+func (x *BlindFindingRequest) GetFindingJson() []byte {
+	if x != nil {
+		return x.FindingJson
+	}
+	return nil
+}
+
+func (x *BlindFindingRequest) GetAttestation() *HostConfinementAttestation {
+	if x != nil {
+		return x.Attestation
+	}
+	return nil
+}
+
+type ProvenanceExportRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ProjectId     string                 `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ProvenanceExportRequest) Reset() {
+	*x = ProvenanceExportRequest{}
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[37]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ProvenanceExportRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ProvenanceExportRequest) ProtoMessage() {}
+
+func (x *ProvenanceExportRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[37]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ProvenanceExportRequest.ProtoReflect.Descriptor instead.
+func (*ProvenanceExportRequest) Descriptor() ([]byte, []int) {
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{37}
+}
+
+func (x *ProvenanceExportRequest) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+type ProvenanceExportResult struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	CanonicalJson []byte                 `protobuf:"bytes,1,opt,name=canonical_json,json=canonicalJson,proto3" json:"canonical_json,omitempty"`
+	Sha256        string                 `protobuf:"bytes,2,opt,name=sha256,proto3" json:"sha256,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ProvenanceExportResult) Reset() {
+	*x = ProvenanceExportResult{}
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[38]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ProvenanceExportResult) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ProvenanceExportResult) ProtoMessage() {}
+
+func (x *ProvenanceExportResult) ProtoReflect() protoreflect.Message {
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[38]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ProvenanceExportResult.ProtoReflect.Descriptor instead.
+func (*ProvenanceExportResult) Descriptor() ([]byte, []int) {
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{38}
+}
+
+func (x *ProvenanceExportResult) GetCanonicalJson() []byte {
+	if x != nil {
+		return x.CanonicalJson
+	}
+	return nil
+}
+
+func (x *ProvenanceExportResult) GetSha256() string {
+	if x != nil {
+		return x.Sha256
+	}
+	return ""
+}
+
+type SessionCloseRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ProjectId     string                 `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	SessionId     string                 `protobuf:"bytes,2,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SessionCloseRequest) Reset() {
+	*x = SessionCloseRequest{}
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[39]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SessionCloseRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SessionCloseRequest) ProtoMessage() {}
+
+func (x *SessionCloseRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[39]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SessionCloseRequest.ProtoReflect.Descriptor instead.
+func (*SessionCloseRequest) Descriptor() ([]byte, []int) {
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{39}
+}
+
+func (x *SessionCloseRequest) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+func (x *SessionCloseRequest) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+type SessionCloseResult struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SessionCloseResult) Reset() {
+	*x = SessionCloseResult{}
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[40]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SessionCloseResult) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SessionCloseResult) ProtoMessage() {}
+
+func (x *SessionCloseResult) ProtoReflect() protoreflect.Message {
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[40]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SessionCloseResult.ProtoReflect.Descriptor instead.
+func (*SessionCloseResult) Descriptor() ([]byte, []int) {
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{40}
+}
+
+type SeatIssueRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ProjectId     string                 `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	SessionId     string                 `protobuf:"bytes,2,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	SeatRole      SeatRole               `protobuf:"varint,3,opt,name=seat_role,json=seatRole,proto3,enum=sialki.cinema.v1.SeatRole" json:"seat_role,omitempty"`
+	DraftSha256   string                 `protobuf:"bytes,4,opt,name=draft_sha256,json=draftSha256,proto3" json:"draft_sha256,omitempty"`
+	PacketId      string                 `protobuf:"bytes,5,opt,name=packet_id,json=packetId,proto3" json:"packet_id,omitempty"`
+	TtlSeconds    uint32                 `protobuf:"varint,6,opt,name=ttl_seconds,json=ttlSeconds,proto3" json:"ttl_seconds,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SeatIssueRequest) Reset() {
+	*x = SeatIssueRequest{}
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[41]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SeatIssueRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SeatIssueRequest) ProtoMessage() {}
+
+func (x *SeatIssueRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[41]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SeatIssueRequest.ProtoReflect.Descriptor instead.
+func (*SeatIssueRequest) Descriptor() ([]byte, []int) {
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{41}
+}
+
+func (x *SeatIssueRequest) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+func (x *SeatIssueRequest) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *SeatIssueRequest) GetSeatRole() SeatRole {
+	if x != nil {
+		return x.SeatRole
+	}
+	return SeatRole_SEAT_ROLE_UNSPECIFIED
+}
+
+func (x *SeatIssueRequest) GetDraftSha256() string {
+	if x != nil {
+		return x.DraftSha256
+	}
+	return ""
+}
+
+func (x *SeatIssueRequest) GetPacketId() string {
+	if x != nil {
+		return x.PacketId
+	}
+	return ""
+}
+
+func (x *SeatIssueRequest) GetTtlSeconds() uint32 {
+	if x != nil {
+		return x.TtlSeconds
+	}
+	return 0
+}
+
+type SeatRevokeRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ProjectId     string                 `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	SessionId     string                 `protobuf:"bytes,2,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	TokenId       string                 `protobuf:"bytes,3,opt,name=token_id,json=tokenId,proto3" json:"token_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SeatRevokeRequest) Reset() {
+	*x = SeatRevokeRequest{}
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[42]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SeatRevokeRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SeatRevokeRequest) ProtoMessage() {}
+
+func (x *SeatRevokeRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[42]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SeatRevokeRequest.ProtoReflect.Descriptor instead.
+func (*SeatRevokeRequest) Descriptor() ([]byte, []int) {
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{42}
+}
+
+func (x *SeatRevokeRequest) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+func (x *SeatRevokeRequest) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *SeatRevokeRequest) GetTokenId() string {
+	if x != nil {
+		return x.TokenId
+	}
+	return ""
+}
+
+type SeatRevokeResult struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SeatRevokeResult) Reset() {
+	*x = SeatRevokeResult{}
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[43]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SeatRevokeResult) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SeatRevokeResult) ProtoMessage() {}
+
+func (x *SeatRevokeResult) ProtoReflect() protoreflect.Message {
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[43]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SeatRevokeResult.ProtoReflect.Descriptor instead.
+func (*SeatRevokeResult) Descriptor() ([]byte, []int) {
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{43}
+}
+
+type PingRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PingRequest) Reset() {
+	*x = PingRequest{}
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[44]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PingRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PingRequest) ProtoMessage() {}
+
+func (x *PingRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[44]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PingRequest.ProtoReflect.Descriptor instead.
+func (*PingRequest) Descriptor() ([]byte, []int) {
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{44}
+}
+
+type PingResult struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PingResult) Reset() {
+	*x = PingResult{}
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[45]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PingResult) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PingResult) ProtoMessage() {}
+
+func (x *PingResult) ProtoReflect() protoreflect.Message {
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[45]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PingResult.ProtoReflect.Descriptor instead.
+func (*PingResult) Descriptor() ([]byte, []int) {
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{45}
+}
+
 var File_sialki_cinema_v1_cinema_proto protoreflect.FileDescriptor
 
 const file_sialki_cinema_v1_cinema_proto_rawDesc = "" +
 	"\n" +
-	"\x1dsialki/cinema/v1/cinema.proto\x12\x10sialki.cinema.v1\"\x93\x03\n" +
+	"\x1dsialki/cinema/v1/cinema.proto\x12\x10sialki.cinema.v1\"\xf4\x03\n" +
 	"\x0fSeatTokenClaims\x12\x19\n" +
 	"\btoken_id\x18\x01 \x01(\tR\atokenId\x12\x1d\n" +
 	"\n" +
@@ -1676,7 +3668,11 @@ const file_sialki_cinema_v1_cinema_proto_rawDesc = "" +
 	"\fdraft_sha256\x18\b \x01(\tR\vdraftSha256\x12@\n" +
 	"\fprivacy_mode\x18\t \x01(\x0e2\x1d.sialki.cinema.v1.PrivacyModeR\vprivacyMode\x12+\n" +
 	"\x11signature_ed25519\x18\n" +
-	" \x01(\fR\x10signatureEd25519\"\xa5\x01\n" +
+	" \x01(\fR\x10signatureEd25519\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\v \x01(\tR\tsessionId\x12\x1b\n" +
+	"\tpacket_id\x18\f \x01(\tR\bpacketId\x12#\n" +
+	"\rpacket_sha256\x18\r \x01(\tR\fpacketSha256\"\xa5\x01\n" +
 	"\rGateViolation\x12\x17\n" +
 	"\arule_id\x18\x01 \x01(\tR\x06ruleId\x125\n" +
 	"\x06status\x18\x02 \x01(\x0e2\x1d.sialki.cinema.v1.CheckStatusR\x06status\x12\x18\n" +
@@ -1774,7 +3770,162 @@ const file_sialki_cinema_v1_cinema_proto_rawDesc = "" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x18\n" +
 	"\asnippet\x18\x03 \x01(\tR\asnippet\"F\n" +
 	"\x13QueryLedgerResponse\x12/\n" +
-	"\x04hits\x18\x01 \x03(\v2\x1b.sialki.cinema.v1.LedgerHitR\x04hits*\x9c\x01\n" +
+	"\x04hits\x18\x01 \x03(\v2\x1b.sialki.cinema.v1.LedgerHitR\x04hits\"\x93\n" +
+	"\n" +
+	"\rKernelRequest\x12)\n" +
+	"\x10transport_bearer\x18\x01 \x01(\fR\x0ftransportBearer\x12)\n" +
+	"\x10controller_proof\x18\x02 \x01(\fR\x0fcontrollerProof\x12@\n" +
+	"\n" +
+	"seat_token\x18\x03 \x01(\v2!.sialki.cinema.v1.SeatTokenClaimsR\tseatToken\x12I\n" +
+	"\fproject_init\x18\n" +
+	" \x01(\v2$.sialki.cinema.v1.ProjectInitRequestH\x00R\vprojectInit\x12@\n" +
+	"\tmode_list\x18\v \x01(\v2!.sialki.cinema.v1.ModeListRequestH\x00R\bmodeList\x12G\n" +
+	"\vcanon_query\x18\f \x01(\v2$.sialki.cinema.v1.QueryLedgerRequestH\x00R\n" +
+	"canonQuery\x12F\n" +
+	"\vpacket_mint\x18\r \x01(\v2#.sialki.cinema.v1.PacketMintRequestH\x00R\n" +
+	"packetMint\x12F\n" +
+	"\vpacket_read\x18\x0e \x01(\v2#.sialki.cinema.v1.PacketReadRequestH\x00R\n" +
+	"packetRead\x12I\n" +
+	"\fdraft_submit\x18\x0f \x01(\v2$.sialki.cinema.v1.SubmitDraftRequestH\x00R\vdraftSubmit\x12L\n" +
+	"\rgate_validate\x18\x10 \x01(\v2%.sialki.cinema.v1.GateValidateRequestH\x00R\fgateValidate\x12I\n" +
+	"\fledger_check\x18\x11 \x01(\v2$.sialki.cinema.v1.LedgerCheckRequestH\x00R\vledgerCheck\x12W\n" +
+	"\x13blind_review_submit\x18\x12 \x01(\v2%.sialki.cinema.v1.BlindFindingRequestH\x00R\x11blindReviewSubmit\x12P\n" +
+	"\x12export_interchange\x18\x13 \x01(\v2\x1f.sialki.cinema.v1.ExportRequestH\x00R\x11exportInterchange\x12X\n" +
+	"\x11provenance_export\x18\x14 \x01(\v2).sialki.cinema.v1.ProvenanceExportRequestH\x00R\x10provenanceExport\x12L\n" +
+	"\rsession_close\x18\x15 \x01(\v2%.sialki.cinema.v1.SessionCloseRequestH\x00R\fsessionClose\x12C\n" +
+	"\n" +
+	"seat_issue\x18\x16 \x01(\v2\".sialki.cinema.v1.SeatIssueRequestH\x00R\tseatIssue\x12F\n" +
+	"\vseat_revoke\x18\x17 \x01(\v2#.sialki.cinema.v1.SeatRevokeRequestH\x00R\n" +
+	"seatRevoke\x123\n" +
+	"\x04ping\x18\x18 \x01(\v2\x1d.sialki.cinema.v1.PingRequestH\x00R\x04pingB\v\n" +
+	"\toperation\"\xb1\t\n" +
+	"\x0eKernelResponse\x123\n" +
+	"\x05error\x18\x01 \x01(\v2\x1d.sialki.cinema.v1.KernelErrorR\x05error\x12H\n" +
+	"\fproject_init\x18\n" +
+	" \x01(\v2#.sialki.cinema.v1.ProjectInitResultH\x00R\vprojectInit\x12?\n" +
+	"\tmode_list\x18\v \x01(\v2 .sialki.cinema.v1.ModeListResultH\x00R\bmodeList\x12H\n" +
+	"\vcanon_query\x18\f \x01(\v2%.sialki.cinema.v1.QueryLedgerResponseH\x00R\n" +
+	"canonQuery\x12E\n" +
+	"\vpacket_mint\x18\r \x01(\v2\".sialki.cinema.v1.PacketMintResultH\x00R\n" +
+	"packetMint\x12E\n" +
+	"\vpacket_read\x18\x0e \x01(\v2\".sialki.cinema.v1.PacketReadResultH\x00R\n" +
+	"packetRead\x12J\n" +
+	"\fdraft_submit\x18\x0f \x01(\v2%.sialki.cinema.v1.SubmitDraftResponseH\x00R\vdraftSubmit\x12I\n" +
+	"\rgate_validate\x18\x10 \x01(\v2\".sialki.cinema.v1.RunGatesResponseH\x00R\fgateValidate\x12H\n" +
+	"\fledger_check\x18\x11 \x01(\v2#.sialki.cinema.v1.LedgerCheckResultH\x00R\vledgerCheck\x12]\n" +
+	"\x13blind_review_submit\x18\x12 \x01(\v2+.sialki.cinema.v1.SubmitBlindReviewResponseH\x00R\x11blindReviewSubmit\x12Q\n" +
+	"\x12export_interchange\x18\x13 \x01(\v2 .sialki.cinema.v1.ExportResponseH\x00R\x11exportInterchange\x12W\n" +
+	"\x11provenance_export\x18\x14 \x01(\v2(.sialki.cinema.v1.ProvenanceExportResultH\x00R\x10provenanceExport\x12K\n" +
+	"\rsession_close\x18\x15 \x01(\v2$.sialki.cinema.v1.SessionCloseResultH\x00R\fsessionClose\x12I\n" +
+	"\n" +
+	"seat_issue\x18\x16 \x01(\v2(.sialki.cinema.v1.IssueSeatTokenResponseH\x00R\tseatIssue\x12E\n" +
+	"\vseat_revoke\x18\x17 \x01(\v2\".sialki.cinema.v1.SeatRevokeResultH\x00R\n" +
+	"seatRevoke\x122\n" +
+	"\x04ping\x18\x18 \x01(\v2\x1c.sialki.cinema.v1.PingResultH\x00R\x04pingB\b\n" +
+	"\x06result\";\n" +
+	"\vKernelError\x12\x12\n" +
+	"\x04code\x18\x01 \x01(\tR\x04code\x12\x18\n" +
+	"\amessage\x18\x02 \x01(\tR\amessage\"u\n" +
+	"\x12ProjectInitRequest\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x01 \x01(\tR\tprojectId\x12@\n" +
+	"\fprivacy_mode\x18\x02 \x01(\x0e2\x1d.sialki.cinema.v1.PrivacyModeR\vprivacyMode\"\x93\x01\n" +
+	"\x11ProjectInitResult\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x01 \x01(\tR\tprojectId\x12@\n" +
+	"\fprivacy_mode\x18\x02 \x01(\x0e2\x1d.sialki.cinema.v1.PrivacyModeR\vprivacyMode\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x03 \x01(\tR\tsessionId\"\x11\n" +
+	"\x0fModeListRequest\"E\n" +
+	"\x0eModeListResult\x123\n" +
+	"\x05modes\x18\x01 \x03(\x0e2\x1d.sialki.cinema.v1.PrivacyModeR\x05modes\"v\n" +
+	"\x11PacketMintRequest\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x01 \x01(\tR\tprojectId\x12\x19\n" +
+	"\bdraft_id\x18\x02 \x01(\tR\adraftId\x12'\n" +
+	"\x0fprojection_json\x18\x03 \x01(\fR\x0eprojectionJson\"T\n" +
+	"\x10PacketMintResult\x12\x1b\n" +
+	"\tpacket_id\x18\x01 \x01(\tR\bpacketId\x12#\n" +
+	"\rpacket_sha256\x18\x02 \x01(\tR\fpacketSha256\"O\n" +
+	"\x11PacketReadRequest\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x01 \x01(\tR\tprojectId\x12\x1b\n" +
+	"\tpacket_id\x18\x02 \x01(\tR\bpacketId\"\x80\x01\n" +
+	"\x10PacketReadResult\x12'\n" +
+	"\x0fprojection_json\x18\x01 \x01(\fR\x0eprojectionJson\x12C\n" +
+	"\bdelivery\x18\x02 \x01(\v2'.sialki.cinema.v1.PacketDeliveryReceiptR\bdelivery\"\xa6\x02\n" +
+	"\x15PacketDeliveryReceipt\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x02 \x01(\tR\tprojectId\x12!\n" +
+	"\fdraft_sha256\x18\x03 \x01(\tR\vdraftSha256\x12\x1b\n" +
+	"\tpacket_id\x18\x04 \x01(\tR\bpacketId\x12#\n" +
+	"\rpacket_sha256\x18\x05 \x01(\tR\fpacketSha256\x12\x1f\n" +
+	"\vdelivery_id\x18\x06 \x01(\tR\n" +
+	"deliveryId\x12*\n" +
+	"\x11delivered_at_unix\x18\a \x01(\x03R\x0fdeliveredAtUnix\x12\x1d\n" +
+	"\n" +
+	"byte_count\x18\b \x01(\x04R\tbyteCount\"\x86\x02\n" +
+	"\x15HostConfinementClaims\x12\x18\n" +
+	"\aversion\x18\x01 \x01(\rR\aversion\x12\x15\n" +
+	"\x06key_id\x18\x02 \x01(\tR\x05keyId\x12#\n" +
+	"\rpolicy_sha256\x18\x03 \x01(\tR\fpolicySha256\x12(\n" +
+	"\x10host_instance_id\x18\x04 \x01(\tR\x0ehostInstanceId\x12C\n" +
+	"\bdelivery\x18\x05 \x01(\v2'.sialki.cinema.v1.PacketDeliveryReceiptR\bdelivery\x12(\n" +
+	"\x10observed_at_unix\x18\x06 \x01(\x03R\x0eobservedAtUnix\"\x8a\x01\n" +
+	"\x1aHostConfinementAttestation\x12?\n" +
+	"\x06claims\x18\x01 \x01(\v2'.sialki.cinema.v1.HostConfinementClaimsR\x06claims\x12+\n" +
+	"\x11signature_ed25519\x18\x02 \x01(\fR\x10signatureEd25519\"c\n" +
+	"\x13GateValidateRequest\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x01 \x01(\tR\tprojectId\x12\x19\n" +
+	"\bdraft_id\x18\x02 \x01(\tR\adraftId\x12\x12\n" +
+	"\x04gate\x18\x03 \x01(\tR\x04gate\"3\n" +
+	"\x12LedgerCheckRequest\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x01 \x01(\tR\tprojectId\"R\n" +
+	"\x11LedgerCheckResult\x12=\n" +
+	"\vgate_report\x18\x01 \x01(\v2\x1c.sialki.cinema.v1.GateReportR\n" +
+	"gateReport\"\xc4\x01\n" +
+	"\x13BlindFindingRequest\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x01 \x01(\tR\tprojectId\x12\x1b\n" +
+	"\tpacket_id\x18\x02 \x01(\tR\bpacketId\x12!\n" +
+	"\ffinding_json\x18\x03 \x01(\fR\vfindingJson\x12N\n" +
+	"\vattestation\x18\x04 \x01(\v2,.sialki.cinema.v1.HostConfinementAttestationR\vattestation\"8\n" +
+	"\x17ProvenanceExportRequest\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x01 \x01(\tR\tprojectId\"W\n" +
+	"\x16ProvenanceExportResult\x12%\n" +
+	"\x0ecanonical_json\x18\x01 \x01(\fR\rcanonicalJson\x12\x16\n" +
+	"\x06sha256\x18\x02 \x01(\tR\x06sha256\"S\n" +
+	"\x13SessionCloseRequest\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x01 \x01(\tR\tprojectId\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x02 \x01(\tR\tsessionId\"\x14\n" +
+	"\x12SessionCloseResult\"\xea\x01\n" +
+	"\x10SeatIssueRequest\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x01 \x01(\tR\tprojectId\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x02 \x01(\tR\tsessionId\x127\n" +
+	"\tseat_role\x18\x03 \x01(\x0e2\x1a.sialki.cinema.v1.SeatRoleR\bseatRole\x12!\n" +
+	"\fdraft_sha256\x18\x04 \x01(\tR\vdraftSha256\x12\x1b\n" +
+	"\tpacket_id\x18\x05 \x01(\tR\bpacketId\x12\x1f\n" +
+	"\vttl_seconds\x18\x06 \x01(\rR\n" +
+	"ttlSeconds\"l\n" +
+	"\x11SeatRevokeRequest\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x01 \x01(\tR\tprojectId\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x02 \x01(\tR\tsessionId\x12\x19\n" +
+	"\btoken_id\x18\x03 \x01(\tR\atokenId\"\x12\n" +
+	"\x10SeatRevokeResult\"\r\n" +
+	"\vPingRequest\"\f\n" +
+	"\n" +
+	"PingResult*\x9c\x01\n" +
 	"\bSeatRole\x12\x19\n" +
 	"\x15SEAT_ROLE_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fSEAT_ROLE_CHAIR\x10\x01\x12\x1d\n" +
@@ -1802,12 +3953,13 @@ const file_sialki_cinema_v1_cinema_proto_rawDesc = "" +
 	"\vDraftFormat\x12\x1c\n" +
 	"\x18DRAFT_FORMAT_UNSPECIFIED\x10\x00\x12\x19\n" +
 	"\x15DRAFT_FORMAT_FOUNTAIN\x10\x01\x12\x14\n" +
-	"\x10DRAFT_FORMAT_FDX\x10\x02*w\n" +
+	"\x10DRAFT_FORMAT_FDX\x10\x02*\x8f\x01\n" +
 	"\fExportFormat\x12\x1d\n" +
 	"\x19EXPORT_FORMAT_UNSPECIFIED\x10\x00\x12\x1a\n" +
 	"\x16EXPORT_FORMAT_FOUNTAIN\x10\x01\x12\x15\n" +
 	"\x11EXPORT_FORMAT_FDX\x10\x02\x12\x15\n" +
-	"\x11EXPORT_FORMAT_PDF\x10\x032\x9c\x05\n" +
+	"\x11EXPORT_FORMAT_PDF\x10\x03\x12\x16\n" +
+	"\x12EXPORT_FORMAT_OTIO\x10\x042\xe9\x05\n" +
 	"\rKernelService\x12Z\n" +
 	"\vSubmitDraft\x12$.sialki.cinema.v1.SubmitDraftRequest\x1a%.sialki.cinema.v1.SubmitDraftResponse\x12l\n" +
 	"\x11SubmitBlindReview\x12*.sialki.cinema.v1.SubmitBlindReviewRequest\x1a+.sialki.cinema.v1.SubmitBlindReviewResponse\x12K\n" +
@@ -1815,7 +3967,8 @@ const file_sialki_cinema_v1_cinema_proto_rawDesc = "" +
 	"\bRunGates\x12!.sialki.cinema.v1.RunGatesRequest\x1a\".sialki.cinema.v1.RunGatesResponse\x12c\n" +
 	"\x0eIssueSeatToken\x12'.sialki.cinema.v1.IssueSeatTokenRequest\x1a(.sialki.cinema.v1.IssueSeatTokenResponse\x12`\n" +
 	"\rAppendJournal\x12&.sialki.cinema.v1.AppendJournalRequest\x1a'.sialki.cinema.v1.AppendJournalResponse\x12Z\n" +
-	"\vQueryLedger\x12$.sialki.cinema.v1.QueryLedgerRequest\x1a%.sialki.cinema.v1.QueryLedgerResponseB\xd1\x01\n" +
+	"\vQueryLedger\x12$.sialki.cinema.v1.QueryLedgerRequest\x1a%.sialki.cinema.v1.QueryLedgerResponse\x12K\n" +
+	"\x06Kernel\x12\x1f.sialki.cinema.v1.KernelRequest\x1a .sialki.cinema.v1.KernelResponseB\xd1\x01\n" +
 	"\x14com.sialki.cinema.v1B\vCinemaProtoP\x01ZJgithub.com/sialki-labs/sialki-cinema-core/go/gen/sialki/cinema/v1;cinemav1\xa2\x02\x03SCX\xaa\x02\x10Sialki.Cinema.V1\xca\x02\x10Sialki\\Cinema\\V1\xe2\x02\x1cSialki\\Cinema\\V1\\GPBMetadata\xea\x02\x12Sialki::Cinema::V1b\x06proto3"
 
 var (
@@ -1831,33 +3984,60 @@ func file_sialki_cinema_v1_cinema_proto_rawDescGZIP() []byte {
 }
 
 var file_sialki_cinema_v1_cinema_proto_enumTypes = make([]protoimpl.EnumInfo, 6)
-var file_sialki_cinema_v1_cinema_proto_msgTypes = make([]protoimpl.MessageInfo, 19)
+var file_sialki_cinema_v1_cinema_proto_msgTypes = make([]protoimpl.MessageInfo, 46)
 var file_sialki_cinema_v1_cinema_proto_goTypes = []any{
-	(SeatRole)(0),                     // 0: sialki.cinema.v1.SeatRole
-	(PrivacyMode)(0),                  // 1: sialki.cinema.v1.PrivacyMode
-	(GateExitCode)(0),                 // 2: sialki.cinema.v1.GateExitCode
-	(CheckStatus)(0),                  // 3: sialki.cinema.v1.CheckStatus
-	(DraftFormat)(0),                  // 4: sialki.cinema.v1.DraftFormat
-	(ExportFormat)(0),                 // 5: sialki.cinema.v1.ExportFormat
-	(*SeatTokenClaims)(nil),           // 6: sialki.cinema.v1.SeatTokenClaims
-	(*GateViolation)(nil),             // 7: sialki.cinema.v1.GateViolation
-	(*GateReport)(nil),                // 8: sialki.cinema.v1.GateReport
-	(*BlindPacket)(nil),               // 9: sialki.cinema.v1.BlindPacket
-	(*SubmitDraftRequest)(nil),        // 10: sialki.cinema.v1.SubmitDraftRequest
-	(*SubmitDraftResponse)(nil),       // 11: sialki.cinema.v1.SubmitDraftResponse
-	(*SubmitBlindReviewRequest)(nil),  // 12: sialki.cinema.v1.SubmitBlindReviewRequest
-	(*SubmitBlindReviewResponse)(nil), // 13: sialki.cinema.v1.SubmitBlindReviewResponse
-	(*ExportRequest)(nil),             // 14: sialki.cinema.v1.ExportRequest
-	(*ExportResponse)(nil),            // 15: sialki.cinema.v1.ExportResponse
-	(*RunGatesRequest)(nil),           // 16: sialki.cinema.v1.RunGatesRequest
-	(*RunGatesResponse)(nil),          // 17: sialki.cinema.v1.RunGatesResponse
-	(*IssueSeatTokenRequest)(nil),     // 18: sialki.cinema.v1.IssueSeatTokenRequest
-	(*IssueSeatTokenResponse)(nil),    // 19: sialki.cinema.v1.IssueSeatTokenResponse
-	(*AppendJournalRequest)(nil),      // 20: sialki.cinema.v1.AppendJournalRequest
-	(*AppendJournalResponse)(nil),     // 21: sialki.cinema.v1.AppendJournalResponse
-	(*QueryLedgerRequest)(nil),        // 22: sialki.cinema.v1.QueryLedgerRequest
-	(*LedgerHit)(nil),                 // 23: sialki.cinema.v1.LedgerHit
-	(*QueryLedgerResponse)(nil),       // 24: sialki.cinema.v1.QueryLedgerResponse
+	(SeatRole)(0),                      // 0: sialki.cinema.v1.SeatRole
+	(PrivacyMode)(0),                   // 1: sialki.cinema.v1.PrivacyMode
+	(GateExitCode)(0),                  // 2: sialki.cinema.v1.GateExitCode
+	(CheckStatus)(0),                   // 3: sialki.cinema.v1.CheckStatus
+	(DraftFormat)(0),                   // 4: sialki.cinema.v1.DraftFormat
+	(ExportFormat)(0),                  // 5: sialki.cinema.v1.ExportFormat
+	(*SeatTokenClaims)(nil),            // 6: sialki.cinema.v1.SeatTokenClaims
+	(*GateViolation)(nil),              // 7: sialki.cinema.v1.GateViolation
+	(*GateReport)(nil),                 // 8: sialki.cinema.v1.GateReport
+	(*BlindPacket)(nil),                // 9: sialki.cinema.v1.BlindPacket
+	(*SubmitDraftRequest)(nil),         // 10: sialki.cinema.v1.SubmitDraftRequest
+	(*SubmitDraftResponse)(nil),        // 11: sialki.cinema.v1.SubmitDraftResponse
+	(*SubmitBlindReviewRequest)(nil),   // 12: sialki.cinema.v1.SubmitBlindReviewRequest
+	(*SubmitBlindReviewResponse)(nil),  // 13: sialki.cinema.v1.SubmitBlindReviewResponse
+	(*ExportRequest)(nil),              // 14: sialki.cinema.v1.ExportRequest
+	(*ExportResponse)(nil),             // 15: sialki.cinema.v1.ExportResponse
+	(*RunGatesRequest)(nil),            // 16: sialki.cinema.v1.RunGatesRequest
+	(*RunGatesResponse)(nil),           // 17: sialki.cinema.v1.RunGatesResponse
+	(*IssueSeatTokenRequest)(nil),      // 18: sialki.cinema.v1.IssueSeatTokenRequest
+	(*IssueSeatTokenResponse)(nil),     // 19: sialki.cinema.v1.IssueSeatTokenResponse
+	(*AppendJournalRequest)(nil),       // 20: sialki.cinema.v1.AppendJournalRequest
+	(*AppendJournalResponse)(nil),      // 21: sialki.cinema.v1.AppendJournalResponse
+	(*QueryLedgerRequest)(nil),         // 22: sialki.cinema.v1.QueryLedgerRequest
+	(*LedgerHit)(nil),                  // 23: sialki.cinema.v1.LedgerHit
+	(*QueryLedgerResponse)(nil),        // 24: sialki.cinema.v1.QueryLedgerResponse
+	(*KernelRequest)(nil),              // 25: sialki.cinema.v1.KernelRequest
+	(*KernelResponse)(nil),             // 26: sialki.cinema.v1.KernelResponse
+	(*KernelError)(nil),                // 27: sialki.cinema.v1.KernelError
+	(*ProjectInitRequest)(nil),         // 28: sialki.cinema.v1.ProjectInitRequest
+	(*ProjectInitResult)(nil),          // 29: sialki.cinema.v1.ProjectInitResult
+	(*ModeListRequest)(nil),            // 30: sialki.cinema.v1.ModeListRequest
+	(*ModeListResult)(nil),             // 31: sialki.cinema.v1.ModeListResult
+	(*PacketMintRequest)(nil),          // 32: sialki.cinema.v1.PacketMintRequest
+	(*PacketMintResult)(nil),           // 33: sialki.cinema.v1.PacketMintResult
+	(*PacketReadRequest)(nil),          // 34: sialki.cinema.v1.PacketReadRequest
+	(*PacketReadResult)(nil),           // 35: sialki.cinema.v1.PacketReadResult
+	(*PacketDeliveryReceipt)(nil),      // 36: sialki.cinema.v1.PacketDeliveryReceipt
+	(*HostConfinementClaims)(nil),      // 37: sialki.cinema.v1.HostConfinementClaims
+	(*HostConfinementAttestation)(nil), // 38: sialki.cinema.v1.HostConfinementAttestation
+	(*GateValidateRequest)(nil),        // 39: sialki.cinema.v1.GateValidateRequest
+	(*LedgerCheckRequest)(nil),         // 40: sialki.cinema.v1.LedgerCheckRequest
+	(*LedgerCheckResult)(nil),          // 41: sialki.cinema.v1.LedgerCheckResult
+	(*BlindFindingRequest)(nil),        // 42: sialki.cinema.v1.BlindFindingRequest
+	(*ProvenanceExportRequest)(nil),    // 43: sialki.cinema.v1.ProvenanceExportRequest
+	(*ProvenanceExportResult)(nil),     // 44: sialki.cinema.v1.ProvenanceExportResult
+	(*SessionCloseRequest)(nil),        // 45: sialki.cinema.v1.SessionCloseRequest
+	(*SessionCloseResult)(nil),         // 46: sialki.cinema.v1.SessionCloseResult
+	(*SeatIssueRequest)(nil),           // 47: sialki.cinema.v1.SeatIssueRequest
+	(*SeatRevokeRequest)(nil),          // 48: sialki.cinema.v1.SeatRevokeRequest
+	(*SeatRevokeResult)(nil),           // 49: sialki.cinema.v1.SeatRevokeResult
+	(*PingRequest)(nil),                // 50: sialki.cinema.v1.PingRequest
+	(*PingResult)(nil),                 // 51: sialki.cinema.v1.PingResult
 }
 var file_sialki_cinema_v1_cinema_proto_depIdxs = []int32{
 	0,  // 0: sialki.cinema.v1.SeatTokenClaims.seat_role:type_name -> sialki.cinema.v1.SeatRole
@@ -1877,25 +4057,68 @@ var file_sialki_cinema_v1_cinema_proto_depIdxs = []int32{
 	1,  // 14: sialki.cinema.v1.IssueSeatTokenRequest.privacy_mode:type_name -> sialki.cinema.v1.PrivacyMode
 	6,  // 15: sialki.cinema.v1.IssueSeatTokenResponse.claims:type_name -> sialki.cinema.v1.SeatTokenClaims
 	23, // 16: sialki.cinema.v1.QueryLedgerResponse.hits:type_name -> sialki.cinema.v1.LedgerHit
-	10, // 17: sialki.cinema.v1.KernelService.SubmitDraft:input_type -> sialki.cinema.v1.SubmitDraftRequest
-	12, // 18: sialki.cinema.v1.KernelService.SubmitBlindReview:input_type -> sialki.cinema.v1.SubmitBlindReviewRequest
-	14, // 19: sialki.cinema.v1.KernelService.Export:input_type -> sialki.cinema.v1.ExportRequest
-	16, // 20: sialki.cinema.v1.KernelService.RunGates:input_type -> sialki.cinema.v1.RunGatesRequest
-	18, // 21: sialki.cinema.v1.KernelService.IssueSeatToken:input_type -> sialki.cinema.v1.IssueSeatTokenRequest
-	20, // 22: sialki.cinema.v1.KernelService.AppendJournal:input_type -> sialki.cinema.v1.AppendJournalRequest
-	22, // 23: sialki.cinema.v1.KernelService.QueryLedger:input_type -> sialki.cinema.v1.QueryLedgerRequest
-	11, // 24: sialki.cinema.v1.KernelService.SubmitDraft:output_type -> sialki.cinema.v1.SubmitDraftResponse
-	13, // 25: sialki.cinema.v1.KernelService.SubmitBlindReview:output_type -> sialki.cinema.v1.SubmitBlindReviewResponse
-	15, // 26: sialki.cinema.v1.KernelService.Export:output_type -> sialki.cinema.v1.ExportResponse
-	17, // 27: sialki.cinema.v1.KernelService.RunGates:output_type -> sialki.cinema.v1.RunGatesResponse
-	19, // 28: sialki.cinema.v1.KernelService.IssueSeatToken:output_type -> sialki.cinema.v1.IssueSeatTokenResponse
-	21, // 29: sialki.cinema.v1.KernelService.AppendJournal:output_type -> sialki.cinema.v1.AppendJournalResponse
-	24, // 30: sialki.cinema.v1.KernelService.QueryLedger:output_type -> sialki.cinema.v1.QueryLedgerResponse
-	24, // [24:31] is the sub-list for method output_type
-	17, // [17:24] is the sub-list for method input_type
-	17, // [17:17] is the sub-list for extension type_name
-	17, // [17:17] is the sub-list for extension extendee
-	0,  // [0:17] is the sub-list for field type_name
+	6,  // 17: sialki.cinema.v1.KernelRequest.seat_token:type_name -> sialki.cinema.v1.SeatTokenClaims
+	28, // 18: sialki.cinema.v1.KernelRequest.project_init:type_name -> sialki.cinema.v1.ProjectInitRequest
+	30, // 19: sialki.cinema.v1.KernelRequest.mode_list:type_name -> sialki.cinema.v1.ModeListRequest
+	22, // 20: sialki.cinema.v1.KernelRequest.canon_query:type_name -> sialki.cinema.v1.QueryLedgerRequest
+	32, // 21: sialki.cinema.v1.KernelRequest.packet_mint:type_name -> sialki.cinema.v1.PacketMintRequest
+	34, // 22: sialki.cinema.v1.KernelRequest.packet_read:type_name -> sialki.cinema.v1.PacketReadRequest
+	10, // 23: sialki.cinema.v1.KernelRequest.draft_submit:type_name -> sialki.cinema.v1.SubmitDraftRequest
+	39, // 24: sialki.cinema.v1.KernelRequest.gate_validate:type_name -> sialki.cinema.v1.GateValidateRequest
+	40, // 25: sialki.cinema.v1.KernelRequest.ledger_check:type_name -> sialki.cinema.v1.LedgerCheckRequest
+	42, // 26: sialki.cinema.v1.KernelRequest.blind_review_submit:type_name -> sialki.cinema.v1.BlindFindingRequest
+	14, // 27: sialki.cinema.v1.KernelRequest.export_interchange:type_name -> sialki.cinema.v1.ExportRequest
+	43, // 28: sialki.cinema.v1.KernelRequest.provenance_export:type_name -> sialki.cinema.v1.ProvenanceExportRequest
+	45, // 29: sialki.cinema.v1.KernelRequest.session_close:type_name -> sialki.cinema.v1.SessionCloseRequest
+	47, // 30: sialki.cinema.v1.KernelRequest.seat_issue:type_name -> sialki.cinema.v1.SeatIssueRequest
+	48, // 31: sialki.cinema.v1.KernelRequest.seat_revoke:type_name -> sialki.cinema.v1.SeatRevokeRequest
+	50, // 32: sialki.cinema.v1.KernelRequest.ping:type_name -> sialki.cinema.v1.PingRequest
+	27, // 33: sialki.cinema.v1.KernelResponse.error:type_name -> sialki.cinema.v1.KernelError
+	29, // 34: sialki.cinema.v1.KernelResponse.project_init:type_name -> sialki.cinema.v1.ProjectInitResult
+	31, // 35: sialki.cinema.v1.KernelResponse.mode_list:type_name -> sialki.cinema.v1.ModeListResult
+	24, // 36: sialki.cinema.v1.KernelResponse.canon_query:type_name -> sialki.cinema.v1.QueryLedgerResponse
+	33, // 37: sialki.cinema.v1.KernelResponse.packet_mint:type_name -> sialki.cinema.v1.PacketMintResult
+	35, // 38: sialki.cinema.v1.KernelResponse.packet_read:type_name -> sialki.cinema.v1.PacketReadResult
+	11, // 39: sialki.cinema.v1.KernelResponse.draft_submit:type_name -> sialki.cinema.v1.SubmitDraftResponse
+	17, // 40: sialki.cinema.v1.KernelResponse.gate_validate:type_name -> sialki.cinema.v1.RunGatesResponse
+	41, // 41: sialki.cinema.v1.KernelResponse.ledger_check:type_name -> sialki.cinema.v1.LedgerCheckResult
+	13, // 42: sialki.cinema.v1.KernelResponse.blind_review_submit:type_name -> sialki.cinema.v1.SubmitBlindReviewResponse
+	15, // 43: sialki.cinema.v1.KernelResponse.export_interchange:type_name -> sialki.cinema.v1.ExportResponse
+	44, // 44: sialki.cinema.v1.KernelResponse.provenance_export:type_name -> sialki.cinema.v1.ProvenanceExportResult
+	46, // 45: sialki.cinema.v1.KernelResponse.session_close:type_name -> sialki.cinema.v1.SessionCloseResult
+	19, // 46: sialki.cinema.v1.KernelResponse.seat_issue:type_name -> sialki.cinema.v1.IssueSeatTokenResponse
+	49, // 47: sialki.cinema.v1.KernelResponse.seat_revoke:type_name -> sialki.cinema.v1.SeatRevokeResult
+	51, // 48: sialki.cinema.v1.KernelResponse.ping:type_name -> sialki.cinema.v1.PingResult
+	1,  // 49: sialki.cinema.v1.ProjectInitRequest.privacy_mode:type_name -> sialki.cinema.v1.PrivacyMode
+	1,  // 50: sialki.cinema.v1.ProjectInitResult.privacy_mode:type_name -> sialki.cinema.v1.PrivacyMode
+	1,  // 51: sialki.cinema.v1.ModeListResult.modes:type_name -> sialki.cinema.v1.PrivacyMode
+	36, // 52: sialki.cinema.v1.PacketReadResult.delivery:type_name -> sialki.cinema.v1.PacketDeliveryReceipt
+	36, // 53: sialki.cinema.v1.HostConfinementClaims.delivery:type_name -> sialki.cinema.v1.PacketDeliveryReceipt
+	37, // 54: sialki.cinema.v1.HostConfinementAttestation.claims:type_name -> sialki.cinema.v1.HostConfinementClaims
+	8,  // 55: sialki.cinema.v1.LedgerCheckResult.gate_report:type_name -> sialki.cinema.v1.GateReport
+	38, // 56: sialki.cinema.v1.BlindFindingRequest.attestation:type_name -> sialki.cinema.v1.HostConfinementAttestation
+	0,  // 57: sialki.cinema.v1.SeatIssueRequest.seat_role:type_name -> sialki.cinema.v1.SeatRole
+	10, // 58: sialki.cinema.v1.KernelService.SubmitDraft:input_type -> sialki.cinema.v1.SubmitDraftRequest
+	12, // 59: sialki.cinema.v1.KernelService.SubmitBlindReview:input_type -> sialki.cinema.v1.SubmitBlindReviewRequest
+	14, // 60: sialki.cinema.v1.KernelService.Export:input_type -> sialki.cinema.v1.ExportRequest
+	16, // 61: sialki.cinema.v1.KernelService.RunGates:input_type -> sialki.cinema.v1.RunGatesRequest
+	18, // 62: sialki.cinema.v1.KernelService.IssueSeatToken:input_type -> sialki.cinema.v1.IssueSeatTokenRequest
+	20, // 63: sialki.cinema.v1.KernelService.AppendJournal:input_type -> sialki.cinema.v1.AppendJournalRequest
+	22, // 64: sialki.cinema.v1.KernelService.QueryLedger:input_type -> sialki.cinema.v1.QueryLedgerRequest
+	25, // 65: sialki.cinema.v1.KernelService.Kernel:input_type -> sialki.cinema.v1.KernelRequest
+	11, // 66: sialki.cinema.v1.KernelService.SubmitDraft:output_type -> sialki.cinema.v1.SubmitDraftResponse
+	13, // 67: sialki.cinema.v1.KernelService.SubmitBlindReview:output_type -> sialki.cinema.v1.SubmitBlindReviewResponse
+	15, // 68: sialki.cinema.v1.KernelService.Export:output_type -> sialki.cinema.v1.ExportResponse
+	17, // 69: sialki.cinema.v1.KernelService.RunGates:output_type -> sialki.cinema.v1.RunGatesResponse
+	19, // 70: sialki.cinema.v1.KernelService.IssueSeatToken:output_type -> sialki.cinema.v1.IssueSeatTokenResponse
+	21, // 71: sialki.cinema.v1.KernelService.AppendJournal:output_type -> sialki.cinema.v1.AppendJournalResponse
+	24, // 72: sialki.cinema.v1.KernelService.QueryLedger:output_type -> sialki.cinema.v1.QueryLedgerResponse
+	26, // 73: sialki.cinema.v1.KernelService.Kernel:output_type -> sialki.cinema.v1.KernelResponse
+	66, // [66:74] is the sub-list for method output_type
+	58, // [58:66] is the sub-list for method input_type
+	58, // [58:58] is the sub-list for extension type_name
+	58, // [58:58] is the sub-list for extension extendee
+	0,  // [0:58] is the sub-list for field type_name
 }
 
 func init() { file_sialki_cinema_v1_cinema_proto_init() }
@@ -1903,13 +4126,47 @@ func file_sialki_cinema_v1_cinema_proto_init() {
 	if File_sialki_cinema_v1_cinema_proto != nil {
 		return
 	}
+	file_sialki_cinema_v1_cinema_proto_msgTypes[19].OneofWrappers = []any{
+		(*KernelRequest_ProjectInit)(nil),
+		(*KernelRequest_ModeList)(nil),
+		(*KernelRequest_CanonQuery)(nil),
+		(*KernelRequest_PacketMint)(nil),
+		(*KernelRequest_PacketRead)(nil),
+		(*KernelRequest_DraftSubmit)(nil),
+		(*KernelRequest_GateValidate)(nil),
+		(*KernelRequest_LedgerCheck)(nil),
+		(*KernelRequest_BlindReviewSubmit)(nil),
+		(*KernelRequest_ExportInterchange)(nil),
+		(*KernelRequest_ProvenanceExport)(nil),
+		(*KernelRequest_SessionClose)(nil),
+		(*KernelRequest_SeatIssue)(nil),
+		(*KernelRequest_SeatRevoke)(nil),
+		(*KernelRequest_Ping)(nil),
+	}
+	file_sialki_cinema_v1_cinema_proto_msgTypes[20].OneofWrappers = []any{
+		(*KernelResponse_ProjectInit)(nil),
+		(*KernelResponse_ModeList)(nil),
+		(*KernelResponse_CanonQuery)(nil),
+		(*KernelResponse_PacketMint)(nil),
+		(*KernelResponse_PacketRead)(nil),
+		(*KernelResponse_DraftSubmit)(nil),
+		(*KernelResponse_GateValidate)(nil),
+		(*KernelResponse_LedgerCheck)(nil),
+		(*KernelResponse_BlindReviewSubmit)(nil),
+		(*KernelResponse_ExportInterchange)(nil),
+		(*KernelResponse_ProvenanceExport)(nil),
+		(*KernelResponse_SessionClose)(nil),
+		(*KernelResponse_SeatIssue)(nil),
+		(*KernelResponse_SeatRevoke)(nil),
+		(*KernelResponse_Ping)(nil),
+	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_sialki_cinema_v1_cinema_proto_rawDesc), len(file_sialki_cinema_v1_cinema_proto_rawDesc)),
 			NumEnums:      6,
-			NumMessages:   19,
+			NumMessages:   46,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

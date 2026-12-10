@@ -61,10 +61,34 @@ jobs:
           CGO_ENABLED: "0"
         run: go build ./...
 
+      - name: Build process test binaries
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          cargo build --locked -p sialki-kerneld
+          suffix=""
+          if [[ "$RUNNER_OS" == "Windows" ]]; then suffix=".exe"; fi
+          (cd go && go build -o "../target/debug/sialki-mcp$suffix" ./cmd/sialki-mcp)
+          {
+            printf 'SIALKI_TEST_GATEWAY=%s\n' "$GITHUB_WORKSPACE/target/debug/sialki-mcp$suffix"
+            printf 'SIALKI_TEST_KERNEL=%s\n' "$GITHUB_WORKSPACE/target/debug/sialki-kerneld$suffix"
+          } >> "$GITHUB_ENV"
+
+      - name: Go tests and process integration (pure Go)
+        working-directory: go
+        env:
+          CGO_ENABLED: "0"
+        run: go test ./...
+
       # Exception for tests only: the Go race runtime requires cgo. Production
       # artifacts never link C; this step only exercises the race detector.
-      - name: Go race tests
+      - name: Go race tests and process integration
         working-directory: go
         env:
           CGO_ENABLED: "1"
-        run: go test -race ./...
+        run: |
+          suffix=""
+          if [[ "$RUNNER_OS" == "Windows" ]]; then suffix=".exe"; fi
+          go build -race -o "../target/debug/sialki-mcp-race$suffix" ./cmd/sialki-mcp
+          export SIALKI_TEST_GATEWAY="$GITHUB_WORKSPACE/target/debug/sialki-mcp-race$suffix"
+          go test -race ./...

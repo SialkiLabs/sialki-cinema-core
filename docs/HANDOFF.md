@@ -3,14 +3,15 @@
 Cold resume entry point. Read [AGENTS.md](../AGENTS.md) (six laws) and
 [ARCHITECTURE.md](ARCHITECTURE.md) first.
 
-## Current State (2026-12-10)
+## Current State (2026-12-11)
 
 Phase 1 Step 1 (repository bootstrap) is COMPLETE and pushed. Phase 1
 Step 2a (the deterministic script, interchange, containment and report
 gate pipeline) is COMPLETE and pushed. Phase 1 Step 2b (the admission
-validator subsystem) is COMPLETE, clean room ported and locally verified
-against the frozen oracle. Work is PAUSED for founder review before
-Phase 1 Step 3 (authenticated IPC and `sialki-mcp` wiring).
+validator subsystem) is COMPLETE and pushed. The founder approved Phase 1
+Step 3, including a separate external attestation contract and a controller
+proof generated at launch. Step 3 implementation and verification are
+recorded below.
 
 - Repository: `SialkiLabs/sialki-cinema-core`, visibility PRIVATE,
   default branch `main`.
@@ -24,7 +25,188 @@ Phase 1 Step 3 (authenticated IPC and `sialki-mcp` wiring).
   (`git status --porcelain` empty) at start AND finish, HEAD
   `083c7841a0a905b2de27683a9f0d8d4b87904f88`. Zero writes to the oracle.
 
-## Toolchain Status (observed, not assumed)
+## Step 3 Operator Contract
+
+- Start `sialki-mcp --root <local-state> --kernel <sialki-kerneld>` to
+  launch a private daemon. Use `--controller-proof-file <new-path>` and
+  `--control-endpoint-file <new-path>` to publish private credentials and
+  an endpoint descriptor for trusted controller commands. Keep both files
+  outside the workspace exposed to review hosts. The proof is reserved for
+  the owner or controller. Supply delegated seat claims as the
+  `seat_token` tool argument.
+- Commands `seat-issue` and `seat-revoke` read Protobuf JSON from stdin and
+  take `--control-endpoint-file` and `--controller-proof-file`. A critic
+  needs a project session, the draft hash, a packet ID and a TTL from 1
+  to 300 seconds. `cinema_session_close` records the revoked token IDs.
+- Optional loopback HTTP uses `--http 127.0.0.1:<port>`. The gateway uses
+  the SDK stateless protocol and rejects a foreign Origin with HTTP 403.
+- Put operator approved host public keys in
+  `<local-state>/host-attesters.json` before launch. The exact outer fields
+  are `version` (numeric 1) and `keys` (an array). Each key has
+  `key_id`, `project_id`, `policy_sha256`, `host_instance_id`, and
+  `public_key_hex`. The signature input is UTF-8
+  `sialki-host-confinement-v1`, a zero byte, then RFC 8785 JSON of the
+  snake case attestation claims. The fields in the nested delivery object
+  match `PacketDeliveryReceipt`. Use JSON numbers for timestamps and byte
+  count in the signing body. Protobuf JSON may represent those values as
+  decimal strings on the wire.
+- The kernel delivers only the requested blind projection. A finding
+  requires an external attestation bound to that delivery and a matching
+  closed review. A successful journal commit consumes that delivery for
+  finding submission. An incomplete journal tail blocks replay and
+  provenance export. The controlled CI signer is for tests only.
+
+## What Step 3 Delivered
+
+| Area | Change |
+|---|---|
+| `proto/sialki/cinema/v1/cinema.proto` | One `Kernel` RPC carrying `KernelRequest` and `KernelResponse` with typed operations: project init, mode list, packet mint and read, gate validation, ledger check, blind finding, provenance export, session close, seat issue and revoke, ping. Adds `PacketDeliveryReceipt`, `HostConfinementClaims` and `HostConfinementAttestation`. Generated Rust and Go code is committed |
+| `crates/sialki-kernel/src/service.rs`, `service/` | Authorized dispatch bound to one kernel launch: sessions, seat tokens, blind delivery records, host attester trust, interchange export, provenance export |
+| `gates/containment.rs`, `gates/containment/windows.rs`, `gates/containment/unix.rs` | Ancestor handle pinning. Each directory from the volume root down is opened relative to its held parent. Windows opens with `OBJ_DONT_REPARSE` and holds every chain handle with `FILE_SHARE_READ` only. POSIX uses `openat` with `O_NOFOLLOW` and `O_DIRECTORY`. A registered root is anchored by file identity and a replaced root reports `PATH_ESCAPE` |
+| `crates/sialki-kerneld` | Daemon on a Windows Named Pipe or a Unix Domain Socket, secrets passed over an inherited pipe, exit when the launcher closes that pipe or dies |
+| `go/internal/ipc` | Pure Go client: launch, attach, framing, private controller proof file |
+| `go/cmd/sialki-mcp` | All 12 tools forward typed requests to the kernel. Operator commands `seat-issue` and `seat-revoke`. Loopback HTTP with Origin validation |
+| `.github/workflows/ci.yml` | Builds `sialki-kerneld` and `sialki-mcp`, then runs the Go process integration tests in pure Go and again under the race detector |
+
+New direct dependencies: `subtle`, `time`, `tokio`, `rustix` (Unix),
+`libc` (Unix), `windows-sys` (Windows), `github.com/Microsoft/go-winio`
+and `golang.org/x/sys`. None adds cgo or a bundled C library. The three
+platform crates bind operating system interfaces only.
+
+## Step 3 Windows Daemon Startup Failure
+
+Symptom: on native Windows `sialki-kerneld` exited before readiness
+(`kernel daemon exited before readiness: exit status 1`). The kernel
+reported `SAFE_IO_FAILED` ("Contained I/O failed") while registering the
+installation root, and both `pin_tests` unit tests failed the same way.
+
+Root cause: `Directory::anchor()` duplicated the pinned leaf directory
+handle with the Win32 `ReOpenFile` call. `ReOpenFile` refuses a directory
+handle with `ERROR_ACCESS_DENIED` (os error 5) whatever the share mode or
+flags, and succeeds on a regular file. The cause was not a `\\?\` verbatim
+prefix mismatch, a UNC path, a reparse point or a sharing conflict.
+
+Fix (`crates/sialki-kernel/src/gates/containment/windows.rs`): the anchor
+is opened by name relative to the pinned parent handle through
+`NtCreateFile` with `OBJ_DONT_REPARSE`, `FILE_OPEN_REPARSE_POINT` and
+`FILE_DIRECTORY_FILE`, requesting `FILE_READ_ATTRIBUTES` only. A drive
+root is opened by its own path. The new handle must match the pinned leaf
+by volume serial number and 128 bit file ID, otherwise the open fails.
+Chain handles keep `FILE_SHARE_READ` only, so ancestor pinning is intact,
+and no rejection path was relaxed.
+
+Evidence: a standalone probe outside the repository rebuilt the same
+pinned chain. `ReOpenFile` failed with os error 5 for the pinned leaf, for
+an unpinned leaf opened with share read and for an unpinned leaf opened
+with full sharing. It succeeded for a regular file, and the relative open
+succeeded. The fix was already in the working tree when the finishing
+session began, so the failure was recovered from the earlier session logs
+and reproduced in isolation only.
+
+Two Windows only tests now guard the path forms:
+
+- `only_plain_disk_roots_are_opened` (unit): `strip_verbatim` converts
+  only a verbatim disk prefix and leaves verbatim UNC untouched.
+  `open_absolute` refuses UNC, verbatim UNC, verbatim disk, device
+  namespace, drive relative and rootless paths with `InvalidInput`.
+- `verbatim_disk_root_is_admitted_and_network_roots_fail_closed`
+  (`tests/containment.rs`): a `\\?\C:\` root is admitted and normalized,
+  a verbatim candidate path is `UNC_REJECTED`, and loopback share forms of
+  the same directory fail with `SAFE_IO_FAILED`.
+
+Caveat: the loopback admin share is unreachable from the local session, so
+the second test exercised only the branch where the network path cannot be
+resolved. The lexical refusal is proven by the unit test either way.
+
+## Step 3 Verification
+
+Local results on Windows x64 from the final tree:
+
+| Command | Result |
+|---|---|
+| `buf lint` (in `proto/`) | PASS, exit 0 |
+| `buf generate` (in `proto/`), SHA-256 of both generated files before and after | PASS, no drift |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` | PASS, zero warnings |
+| `cargo test --workspace --locked` | PASS: 307 tests, 0 failed, 0 ignored |
+| `CGO_ENABLED=0 go vet ./...` (in `go/`) | PASS |
+| `CGO_ENABLED=0 go build ./...` (in `go/`) | PASS |
+| `CGO_ENABLED=0 go test ./... -count=1 -v` (in `go/`) with `SIALKI_TEST_KERNEL` and `SIALKI_TEST_GATEWAY` naming fresh `target/debug` binaries | PASS: 14 tests, 0 failed, 0 skipped |
+| `CGO_ENABLED=1 go test -race ./...` locally | BLOCKED: `gcc` not found. NOT counted as passed, covered by CI |
+| Em and en dash scan of all 128 tracked and new files | ZERO U+2014 and U+2013 outside the one byte frozen negative fixture |
+| Hyphen scan of authored docs and Step 3 comments | ZERO prose compounds. Every hit in `docs/` is an identifier |
+| `gitleaks protect --staged --redact` | PASS, no leaks found |
+| Oracle `git status --porcelain` at start and finish | EMPTY, HEAD `083c7841a0a905b2de27683a9f0d8d4b87904f88` |
+
+Without `SIALKI_TEST_KERNEL` the daemon process tests skip, so a bare
+`go test ./...` does not prove the cross process path. Build both binaries
+first, as the CI step "Build process test binaries" does.
+
+### Step 3 Kernel Test Inventory (307 on Windows)
+
+| Test binary | Count |
+|---|---|
+| unit (`src/lib.rs`) | 18 |
+| `bible_causality` | 7 |
+| `bible_continuity` | 7 |
+| `bible_continuity_export` | 6 |
+| `bible_formats` | 5 |
+| `bible_ranges` | 9 |
+| `bible_readiness` | 4 |
+| `bible_timing` | 6 |
+| `blind_packet` | 13 |
+| `canonical_boundaries` | 6 |
+| `canonical_vectors` | 5 |
+| `containment` | 20 |
+| `context_admission` | 25 |
+| `digest_helpers` | 4 |
+| `digests_gate` | 10 |
+| `fdx_ingest` | 11 |
+| `fountain_parser` | 12 |
+| `golden_fixtures` | 5 |
+| `governance_gates` | 18 |
+| `identity_helpers` | 12 |
+| `interchange` | 8 |
+| `journal_chain` | 24 |
+| `narrative_ledger` | 15 |
+| `report_contract` | 16 |
+| `routing_gate` | 16 |
+| `schema_foundation` | 11 |
+| `script_runner` | 11 |
+| `sqlite_runtime` | 3 |
+
+Change from the Step 2b baseline of 294: unit 12 to 18, `containment` 15
+to 20, `journal_chain` 22 to 24. `sialki-kerneld` and `sialki-proto` have
+no unit tests. The two Windows only tests do not compile on Linux or
+macOS, so the expected count there is 305.
+
+### Step 3 Go Test Inventory (14)
+
+| Package | Count | Tests |
+|---|---|---|
+| `cmd/sialki-mcp` | 6 | `TestNonLoopbackBindRejected`, `TestStreamableHandlerRejectsCrossOriginPost`, `TestStreamableHandlerRejectsReboundHost`, `TestStreamableHandlerNegotiatesCurrentProtocol`, `TestDecodeToolArgumentsProtectsEnvelope`, `TestMCPProcesses` |
+| `internal/catalog` | 1 | `TestExactlyTwelveUniqueTools` |
+| `internal/hostconfig` | 1 | `TestEightUniqueHosts` |
+| `internal/ipc` | 6 | `TestFrameEncoding`, `TestFrameRejectsInvalidSizesAndTruncation`, `TestControllerProofRequiresPrivateExactFile`, `TestDaemonRejectsWrongTransportBearer`, `TestDaemonGeneratesFreshControllerProofOnEachLaunch`, `TestDaemonStopsAfterLauncherIsKilled` |
+
+`cmd/sialki-cloud` and `gen` have no test files.
+
+## Step 3 NOT Done
+
+- The founder security diff audit of the Step 3 diff. It gates Step 4.
+- `sialki connect` host configuration writers and smoke tests across
+  hosts (Step 4).
+- Provisioning of a live external attester. Until then finding submission
+  fails closed. The controlled CI signer is for tests only.
+- PDF and OTIO export return `UNIMPLEMENTED`.
+- The dispatch, production plan, closure, standalone I-01, I-03 and
+  VOICE-01 gates remain unported and fail closed through MCP.
+- Local race tests: blocked by the missing C compiler on this machine.
+- Source comments committed in Steps 2a and 2b still hold 34 hyphenated
+  words across 17 files (for example `cross-process` in `journal.rs` and
+  `Per-check` in `cinema.proto`). Step 3 added none. Rewording the proto
+  comments changes generated code, so the cleanup needs its own commit.
+
+## Step 2b Toolchain Status
 
 | Tool | Version | Notes |
 |---|---|---|
@@ -159,8 +341,9 @@ freeze outranks the dash law for fixtures.
    oracle process numbers travel in `GateReport.process_exit_code`.
 3. Race tests use test only `CGO_ENABLED=1` in CI; the local Windows race
    run is blocked by missing gcc and was NOT counted as passed.
-4. All 12 MCP tools are registered but return explicit unimplemented
-   errors until kernel wiring lands. No tool fakes success.
+4. Through Step 2b all 12 MCP tools were registered but returned explicit
+   unimplemented errors. Step 3 wired them to the kernel. No tool fakes
+   success.
 5. LINT-HYPHEN-001 is a kernel advisory ADDITION beyond the oracle, kept
    as a separate function so the script runner dependency manifest stays
    oracle exact for golden decision hash parity.
@@ -170,8 +353,8 @@ freeze outranks the dash law for fixtures.
    differ (for example sharp s).
 7. Containment rejects every symlink and reparse component plus multiply
    linked files and canonicalizes both sides of the escape check. Full
-   ancestor handle pinning (Windows no share handles, POSIX O_NOFOLLOW
-   dirfd walks) lands with the authenticated kerneld IPC step.
+   ancestor handle pinning (Windows handles shared for read only, POSIX
+   O_NOFOLLOW dirfd walks) landed in Step 3.
 8. Step 2b narrative Unicode: faithful NFKC normalization and full
    Unicode casefold for speaker name matching use `icu_normalizer` and
    `icu_casemap` (pure Rust, no C FFI), added as workspace dependencies.
@@ -181,7 +364,7 @@ freeze outranks the dash law for fixtures.
    `checked_mul` (they return Result on overflow), matching the std
    checked arithmetic convention rather than the std::ops traits.
 
-## NOT Done (honest scope list)
+## Scope Deferred at the Step 2b Handoff
 
 - Journal governance semantic admission: the oracle structural branch
   depends on the lease, state, effects and dispatch gate subsystems,
@@ -231,7 +414,9 @@ freeze outranks the dash law for fixtures.
 
 ## Next Concrete Step
 
-Founder review of the verified Step 2b admission validator subsystem.
-Then approve Phase 1 Step 3: authenticated local IPC (Named Pipe / UDS)
-and wiring `sialki-mcp` to the kernel gates, including blind read receipt
-host confinement verification and seat token brokering.
+Founder review of Step 3 after the verified three platform CI run. Step 4
+covers `sialki connect` host configuration writers and multi host smoke tests.
+Live blind host confinement requires approval and provisioning of an
+external attester. Until that evidence is available, finding submission
+fails closed. The deferred dispatch, production plan, closure, standalone
+I-01 and I-03, and VOICE-01 gates also fail closed through MCP.

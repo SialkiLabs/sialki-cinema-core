@@ -13,7 +13,8 @@
 
 use crate::canonical::{canonicalize, parse_ijson, sha256_bytes, sha256_canonical};
 use crate::gates::containment::{
-    read_contained_bytes, verify_path_containment, ContainmentError, ProjectRoot,
+    open_contained_directory, verify_path_containment, ContainedDirectory, ContainmentError,
+    ProjectRoot,
 };
 use crate::gates::report::{Finding, Status};
 use serde_json::{json, Map, Value};
@@ -237,27 +238,6 @@ fn instant(value: &Value) -> Result<i128, JournalIntegrityError> {
     Ok(seconds as i128 * 1_000_000_000 + nanos)
 }
 
-fn absolute(path: &Path) -> PathBuf {
-    let base = if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        std::env::current_dir()
-            .unwrap_or_default()
-            .join(path)
-    };
-    let mut out = PathBuf::new();
-    for component in base.components() {
-        match component {
-            std::path::Component::CurDir => {}
-            std::path::Component::ParentDir => {
-                out.pop();
-            }
-            other => out.push(other.as_os_str()),
-        }
-    }
-    out
-}
-
 #[derive(Debug, Clone)]
 pub struct JournalRecord {
     pub sequence: i64,
@@ -265,6 +245,7 @@ pub struct JournalRecord {
     pub previous_event_sha256: Option<String>,
     pub event_sha256: String,
     pub canonical_bytes: Vec<u8>,
+    pub canonical_receipt_bytes: Vec<u8>,
     pub kind: String,
     pub receipt_sha256: Option<String>,
 }
@@ -306,15 +287,8 @@ impl WorkJournal {
     ) -> Result<WorkJournal, JournalIntegrityError> {
         let journal_id = id(&json!(journal_id), "INVALID_ID")?;
         id(&json!(root.project_id()), "INVALID_ID")?;
-        let raw = journal_path.to_string_lossy();
-        if raw.split(['\\', '/']).any(|part| part == "..") {
-            return Err(
-                ContainmentError::new("Lexical traversal rejected", "AMBIGUOUS_PATH").into(),
-            );
-        }
-        verify_path_containment(journal_path, root)?;
-        let path = absolute(&root.root_path().join(journal_path));
-        if path == absolute(root.root_path()) {
+        let path = verify_path_containment(journal_path, root)?;
+        if path == root.real_path() {
             return Err(ContainmentError::new(
                 "Root cannot be the journal store",
                 "INVALID_FILE_KIND",
@@ -343,17 +317,18 @@ impl WorkJournal {
         Ok(self.path.join(format!("{sequence:012}.recovery.json")))
     }
 
-    fn entries(&self) -> Result<(BTreeSet<i64>, BTreeSet<i64>), JournalIntegrityError> {
-        verify_path_containment(&self.path, &self.root)?;
-        if !self.path.exists() {
-            return Ok((BTreeSet::new(), BTreeSet::new()));
-        }
-        let metadata = std::fs::symlink_metadata(&self.path)
-            .map_err(|_| JournalIntegrityError::block("JOURNAL_UNREADABLE"))?;
-        if !metadata.is_dir() || metadata.file_type().is_symlink() {
-            return Err(JournalIntegrityError::block("JOURNAL_NOT_DIRECTORY"));
-        }
-        let listing = std::fs::read_dir(&self.path)
+    fn open_store(&self, create: bool) -> Result<Option<ContainedDirectory>, JournalIntegrityError> {
+        open_contained_directory(&self.path, &self.root, create).map_err(|error| {
+            if matches!(error.reason.as_str(), "INVALID_FILE_KIND" | "REPARSE_REJECTED") {
+                JournalIntegrityError::block("JOURNAL_NOT_DIRECTORY")
+            } else {
+                error.into()
+            }
+        })
+    }
+
+    fn entries(directory: &ContainedDirectory) -> Result<(BTreeSet<i64>, BTreeSet<i64>), JournalIntegrityError> {
+        let listing = directory.names()
             .map_err(|_| JournalIntegrityError::block("JOURNAL_UNREADABLE"))?;
         let mut events = BTreeSet::new();
         let mut receipts = BTreeSet::new();
@@ -362,9 +337,8 @@ impl WorkJournal {
             if count >= 3 * MAX_EVENTS {
                 return Err(JournalIntegrityError::block("JOURNAL_LIMIT"));
             }
-            let entry =
+            let name =
                 entry.map_err(|_| JournalIntegrityError::block("JOURNAL_UNREADABLE"))?;
-            let name = entry.file_name();
             let name = name.to_string_lossy();
             let captures = entry_pattern()
                 .captures(&name)
@@ -393,15 +367,15 @@ impl WorkJournal {
     }
 
     fn read_record(
-        &self,
+        directory: &ContainedDirectory,
         path: &Path,
         tail: bool,
         receipt: bool,
     ) -> Result<(Vec<u8>, Value), JournalIntegrityError> {
         let label = if receipt { "RECEIPT" } else { "EVENT" };
-        let raw = read_contained_bytes(path, &self.root, MAX_RECORD_BYTES).map_err(|_| {
-            JournalIntegrityError::block(&format!("{label}_UNREADABLE"))
-        })?;
+        let name = path.file_name().expect("journal entry path includes a filename");
+        let raw = directory.read_file(name, MAX_RECORD_BYTES)
+            .map_err(|_| JournalIntegrityError::block(&format!("{label}_UNREADABLE")))?;
         let parsed = std::str::from_utf8(&raw)
             .map_err(|_| ())
             .and_then(|text| parse_ijson(text).map_err(|_| ()));
@@ -509,13 +483,13 @@ impl WorkJournal {
         body
     }
 
-    fn scan(&self) -> Result<State, JournalIntegrityError> {
-        let (events, receipts) = self.entries()?;
+    fn scan(&self, directory: &ContainedDirectory) -> Result<State, JournalIntegrityError> {
+        let (events, receipts) = Self::entries(directory)?;
         let mut state = State::default();
         let last_sequence = events.iter().next_back().copied();
         for sequence in &events {
             let tail = Some(*sequence) == last_sequence;
-            let (raw, event) = self.read_record(&self.event_path(*sequence)?, tail, false)?;
+            let (raw, event) = Self::read_record(directory, &self.event_path(*sequence)?, tail, false)?;
             let mut keys: Vec<&str> = EVENT_KEYS.to_vec();
             if event.get("admission").is_some() {
                 keys.push("admission");
@@ -558,14 +532,14 @@ impl WorkJournal {
                 return Err(JournalIntegrityError::reject("EVIDENCE_BINDING_MISMATCH"));
             }
             let mut body = self.receipt_body(&event, &raw, "COMMITTED");
-            let receipt_digest = if !receipts.contains(sequence) {
+            let (receipt_digest, receipt_bytes) = if !receipts.contains(sequence) {
                 if !tail {
                     return Err(JournalIntegrityError::reject("RECEIPT_MISSING"));
                 }
                 return Err(JournalIntegrityError::block("RECEIPT_PENDING"));
             } else {
-                let (_, receipt) =
-                    self.read_record(&self.receipt_path(*sequence)?, tail, true)?;
+                let (receipt_bytes, receipt) =
+                    Self::read_record(directory, &self.receipt_path(*sequence)?, tail, true)?;
                 let receipt_digest = sha(
                     receipt.get("receipt_sha256").unwrap_or(&Value::Null),
                     "INVALID_DIGEST",
@@ -579,8 +553,9 @@ impl WorkJournal {
                     return Err(JournalIntegrityError::reject("RECEIPT_DIGEST_MISMATCH"));
                 }
                 if receipt["mode"] == json!("RECOVERED") {
-                    let (snapshot_raw, _) =
-                        self.read_record(&self.recovery_path(*sequence)?, tail, false)?;
+                    let (snapshot_raw, _) = Self::read_record(
+                        directory, &self.recovery_path(*sequence)?, tail, false,
+                    )?;
                     if snapshot_raw != raw {
                         return Err(JournalIntegrityError::reject("RECOVERY_SNAPSHOT_MISMATCH"));
                     }
@@ -598,7 +573,9 @@ impl WorkJournal {
                         ));
                     }
                     body = self.receipt_body(&event, &raw, "RECOVERED");
-                } else if self.recovery_path(*sequence)?.exists() {
+                } else if directory.entry_exists(
+                    self.recovery_path(*sequence)?.file_name().expect("recovery filename"),
+                )? {
                     return Err(JournalIntegrityError::reject("UNEXPECTED_RECOVERY_SNAPSHOT"));
                 }
                 let mut receipt_body = receipt.as_object().unwrap().clone();
@@ -606,7 +583,7 @@ impl WorkJournal {
                 if Value::Object(receipt_body) != body {
                     return Err(JournalIntegrityError::reject("RECEIPT_MISMATCH"));
                 }
-                Some(receipt_digest)
+                (receipt_digest, receipt_bytes)
             };
             state.records.push(JournalRecord {
                 sequence: *sequence,
@@ -614,15 +591,19 @@ impl WorkJournal {
                 previous_event_sha256: expected_prev,
                 event_sha256: digest,
                 canonical_bytes: raw,
+                canonical_receipt_bytes: receipt_bytes,
                 kind: kind.to_string(),
-                receipt_sha256: receipt_digest,
+                receipt_sha256: Some(receipt_digest),
             });
         }
         Ok(state)
     }
 
     pub fn replay(&self) -> Result<ReplayState, JournalIntegrityError> {
-        let state = self.scan()?;
+        let state = match self.open_store(false)? {
+            Some(directory) => self.scan(&directory)?,
+            None => State::default(),
+        };
         Ok(ReplayState {
             records: state.records,
             max_epoch: state.max_epoch,
@@ -631,7 +612,7 @@ impl WorkJournal {
     }
 
     fn write(
-        &self,
+        directory: &ContainedDirectory,
         path: &Path,
         raw: &[u8],
         failure: &str,
@@ -640,26 +621,14 @@ impl WorkJournal {
         if raw.len() > MAX_RECORD_BYTES {
             return Err(JournalIntegrityError::block("RECORD_LIMIT"));
         }
-        let conflict_or = |error: JournalIntegrityError| {
-            if exclusive_event && path.exists() {
+        let name = path.file_name().expect("journal entry path includes a filename");
+        let mut file = directory.create_file(name).map_err(|error| {
+            if exclusive_event && error.kind() == std::io::ErrorKind::AlreadyExists {
                 JournalIntegrityError::reject("CAS_SEQUENCE_CONFLICT")
             } else {
-                error
+                JournalIntegrityError::block(failure)
             }
-        };
-        verify_path_containment(path, &self.root).map_err(|error| {
-            conflict_or(JournalIntegrityError::from(error))
         })?;
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(|_| {
-                conflict_or(JournalIntegrityError::block(failure))
-            })?;
-        }
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(path)
-            .map_err(|_| conflict_or(JournalIntegrityError::block(failure)))?;
         use std::io::Write;
         file.write_all(raw).map_err(|_| {
             if exclusive_event {
@@ -692,7 +661,11 @@ impl WorkJournal {
         if let Some(previous) = expected_prev_sha {
             sha(&json!(previous), "INVALID_DIGEST")?;
         }
-        let mut state = self.scan()?;
+        let directory = self.open_store(false)?;
+        let mut state = match &directory {
+            Some(directory) => self.scan(directory)?,
+            None => State::default(),
+        };
         if expected_sequence != state.records.len() as i64 + 1 {
             return Err(JournalIntegrityError::reject("CAS_SEQUENCE_CONFLICT"));
         }
@@ -737,13 +710,26 @@ impl WorkJournal {
             .map_err(|_| JournalIntegrityError::reject("INVALID_PAYLOAD"))?);
         let receipt_raw = canonicalize(&body)
             .map_err(|_| JournalIntegrityError::reject("INVALID_PAYLOAD"))?;
-        self.write(
+        let directory = match directory {
+            Some(directory) => directory,
+            None => {
+                let created = self.open_store(true)?
+                    .ok_or_else(|| JournalIntegrityError::block("JOURNAL_UNREADABLE"))?;
+                if !self.scan(&created)?.records.is_empty() {
+                    return Err(JournalIntegrityError::reject("CAS_SEQUENCE_CONFLICT"));
+                }
+                created
+            }
+        };
+        Self::write(
+            &directory,
             &self.event_path(expected_sequence)?,
             raw.as_bytes(),
             "EVENT_WRITE_FAILED",
             true,
         )?;
-        self.write(
+        Self::write(
+            &directory,
             &self.receipt_path(expected_sequence)?,
             receipt_raw.as_bytes(),
             "RECEIPT_WRITE_FAILED",
@@ -755,6 +741,7 @@ impl WorkJournal {
             previous_event_sha256: previous,
             event_sha256: event["event_sha256"].as_str().unwrap().to_string(),
             canonical_bytes: raw.into_bytes(),
+            canonical_receipt_bytes: receipt_raw.into_bytes(),
             kind: kind.to_string(),
             receipt_sha256: body["receipt_sha256"].as_str().map(str::to_string),
         })

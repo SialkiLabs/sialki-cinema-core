@@ -78,6 +78,37 @@ fn empty_journal_blocks() {
 }
 
 #[test]
+fn journal_cas_rejects_a_substituted_link() {
+    let (_dir, root) = project();
+    let outside = common::TempDir::new();
+    let store = journal(&root);
+    let path = store_path(&root);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    #[cfg(unix)]
+    let link = std::os::unix::fs::symlink(outside.path(), &path);
+    #[cfg(windows)]
+    let link = std::os::windows::fs::symlink_dir(outside.path(), &path);
+    if link.is_err() {
+        eprintln!("symlink creation unavailable on this host");
+        return;
+    }
+    let error = store.commit_cas(1, None, 0, &json!({}), "LOCAL", None).unwrap_err();
+    reason(&error, "JOURNAL_NOT_DIRECTORY", 3);
+    assert!(std::fs::read_dir(outside.path()).unwrap().next().is_none());
+}
+
+#[test]
+fn journal_replay_rejects_a_multiply_linked_event() {
+    let (_dir, root) = project();
+    let outside = common::TempDir::new();
+    let store = journal(&root);
+    store.commit_cas(1, None, 0, &json!({}), "LOCAL", None).unwrap();
+    std::fs::hard_link(store.event_path(1).unwrap(), outside.path().join("linked.json")).unwrap();
+    let error = store.replay().unwrap_err();
+    reason(&error, "EVENT_UNREADABLE", 3);
+}
+
+#[test]
 fn genesis_commit_uses_null_previous_and_canonical_digest() {
     let (_dir, root) = project();
     let store = journal(&root);

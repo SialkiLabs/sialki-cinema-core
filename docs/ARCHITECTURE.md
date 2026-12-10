@@ -1,6 +1,6 @@
 # SIALKI Cinema Core Architecture
 
-Status: Phase 1 Step 2 (deterministic gate port). See [HANDOFF.md](HANDOFF.md)
+Status: Phase 1 Step 3 (authenticated IPC). See [HANDOFF.md](HANDOFF.md)
 for live state.
 
 ## ADR Summary
@@ -30,12 +30,26 @@ against those fixtures: exit 0 PASS, exit 2 VALIDATION_FAIL, exit 3 BLOCKED
 `01_HARVESTED_REPOS` is never copied.
 
 ### ADR-04: Local First Authenticated Kernel IPC
-The Rust kernel daemon (`sialki-kerneld`) exposes `KernelService` over an
-authenticated local channel: Windows Named Pipe, macOS/Linux Unix Domain
-Socket. Seat capability tokens are Ed25519 signed (SIALPHAW), bound to one
-draft SHA-256 with a bounded TTL. The work journal is a SHA-256 hash chain;
-verification recomputes every link. The Go MCP gateway is a client of the
-kernel, never a reimplementation.
+The Rust daemon (`sialki-kerneld`) handles `KernelService` operations over a
+Windows Named Pipe or a macOS/Linux Unix Domain Socket. Each connection
+carries one request and response with a four byte size prefix. The gateway
+passes independent random transport, controller and signing secrets to its
+child over an inherited anonymous pipe. The controller proof is available
+to the operator through a private file created exclusively for that launch.
+The child exits when the launcher closes its pipe or dies. Windows also
+binds the child to a job that terminates on handle close.
+
+Seat tokens use Ed25519 (SIALPHAW) with a maximum TTL of 300 seconds. A
+critic token binds the session, project, draft hash, packet ID and delivered
+packet hash. The controller is the only authority for issuance, revocation
+and session closure. The `cinema-cas-v1` journal records those events and
+accepted blind findings. Verification recomputes every link.
+
+The delivery record identifies the exact projection bytes served by the
+kernel. A separate host confinement attestation requires a signature from
+an operator approved external key. The kernel binds the signature to the
+delivery record and verifies it before committing a blind finding. The Go
+gateway forwards typed requests and responses.
 
 ### ADR-05: Locked Desktop and Reserved Crates
 Phase 3 desktop is stable Tauri v2.13.x only (never Tauri v3 alpha) with
@@ -51,24 +65,25 @@ Tier 1 SDK: `github.com/modelcontextprotocol/go-sdk`.
 
 | # | Tool | Purpose |
 |---|---|---|
-| 1 | project_create | Create a project with a privacy mode |
-| 2 | project_list | List local projects |
-| 3 | screenplay_submit_draft | Submit Fountain/FDX, receive gate report |
-| 4 | screenplay_compile | Compile to canonical screenplay AST |
-| 5 | gates_run | Run deterministic gates again |
-| 6 | ledger_query | FTS5 query over the Narrative Causal Ledger |
-| 7 | journal_append | Append a journal entry secured by the hash chain |
-| 8 | journal_verify | Verify the journal hash chain |
-| 9 | seat_token_issue | Broker Ed25519 capability seat tokens |
-| 10 | blind_review_submit | Seat 3 blind review bound to a BlindPacket |
-| 11 | export_request | Fountain/FDX now, PDF in Phase 2 |
-| 12 | connect_configure | Configure a supported host automatically |
+| 1 | cinema_project_init | Initialize a project and open a session |
+| 2 | cinema_mode_list | List available privacy modes |
+| 3 | cinema_canon_query | Search the Narrative Causal Ledger |
+| 4 | cinema_packet_mint | Create a closed blind projection for a validated draft |
+| 5 | cinema_packet_read | Read the projection bound to a critic token |
+| 6 | cinema_draft_submit | Submit Fountain or FDX and receive a gate report |
+| 7 | cinema_gate_validate | Evaluate gates for a stored draft |
+| 8 | cinema_ledger_check | Verify the journal chain for a project |
+| 9 | cinema_blind_review_submit | Commit a finding with independently signed host evidence |
+| 10 | cinema_export_interchange | Export Fountain or FDX with I-16 validation |
+| 11 | cinema_provenance_export | Export the verified journal as canonical JSON |
+| 12 | cinema_session_close | Close a session and revoke its seat tokens |
 
 Supported hosts for `sialki connect`: Claude Code, Claude Desktop, OpenAI
 Codex CLI, DeepSeek Harness, OpenCode, Cursor, Windsurf, Qoder.
 
-In Phase 1 Step 1 all 12 tools were registered with honest unimplemented
-errors; none fakes success. Kernel wiring follows in Phase 1 Step 3.
+The gateway uses stateless Streamable HTTP for `2026-07-28` and accepts
+explicit seat tokens with tool requests. Operator commands `seat-issue`
+and `seat-revoke` use the private control endpoint.
 
 ## Privacy Modes
 

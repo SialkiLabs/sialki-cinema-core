@@ -5,16 +5,24 @@
 //! names, alternate data streams, realpath containment against the project
 //! root, closed allowlist loading and bounded contained reads.
 //!
-//! The oracle pins ancestor handles (Windows no-share CreateFileW, POSIX
-//! O_NOFOLLOW dirfd walks) for the whole I/O window. This kernel rejects
-//! every symlink and reparse component plus multiply linked files before
-//! reading and canonicalizes both sides of the containment check; full
-//! handle pinning lands with the authenticated kerneld IPC step.
+//! File I/O retains the opened directory chain and validates the opened
+//! file. POSIX resolves each component relative to its parent descriptor.
+//! Windows holds the directory handles against write and delete opens.
 
 use crate::canonical::parse_ijson;
+use std::ffi::{OsStr, OsString};
 use std::fmt;
-use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::fs::File;
+use std::io::{self, Read};
+use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
+
+#[cfg(unix)]
+#[path = "containment/unix.rs"]
+mod platform;
+#[cfg(windows)]
+#[path = "containment/windows.rs"]
+mod platform;
 
 const WIN_RESERVED_NAMES: [&str; 22] = [
     "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
@@ -58,25 +66,71 @@ impl std::error::Error for ContainmentError {}
 pub struct ProjectRoot {
     project_id: String,
     root_path: PathBuf,
+    absolute_path: PathBuf,
     real_path: PathBuf,
+    anchor: Arc<File>,
 }
 
 impl ProjectRoot {
     pub fn new(project_id: &str, root_path: &Path) -> Result<Self, ContainmentError> {
-        let real_path = resolve_real(root_path)?;
+        let absolute_path = std::path::absolute(root_path).map_err(containment_io_error)?;
+        let real_path = std::fs::canonicalize(&absolute_path)
+            .map(strip_verbatim)
+            .map_err(containment_io_error)?;
+        let directory =
+            platform::Directory::open_absolute(&real_path).map_err(containment_io_error)?;
+        Self::bind(
+            project_id,
+            root_path.to_path_buf(),
+            absolute_path,
+            real_path,
+            &directory,
+        )
+    }
+
+    fn bind(
+        project_id: &str,
+        root_path: PathBuf,
+        absolute_path: PathBuf,
+        real_path: PathBuf,
+        directory: &platform::Directory,
+    ) -> Result<Self, ContainmentError> {
+        let anchor = directory.anchor().map_err(containment_io_error)?;
         Ok(ProjectRoot {
             project_id: project_id.to_string(),
-            root_path: root_path.to_path_buf(),
+            root_path,
+            absolute_path,
             real_path,
+            anchor: Arc::new(anchor),
         })
     }
 
-    fn from_real(project_id: &str, real_path: PathBuf) -> Self {
-        ProjectRoot {
-            project_id: project_id.to_string(),
-            root_path: real_path.clone(),
-            real_path,
+    pub fn child_create(&self, project_id: &str, path: &Path) -> Result<Self, ContainmentError> {
+        self.child(project_id, path, true)
+    }
+
+    pub fn child_open(&self, project_id: &str, path: &Path) -> Result<Self, ContainmentError> {
+        self.child(project_id, path, false)
+    }
+
+    fn child(&self, project_id: &str, path: &Path, create: bool) -> Result<Self, ContainmentError> {
+        let relative = contained_relative(path, self)?;
+        if relative.as_os_str().is_empty() {
+            return Err(ContainmentError::new(
+                "Project root is not a child",
+                "INVALID_FILE_KIND",
+            ));
         }
+        let directory = descend(self, &relative, create)?.ok_or_else(|| {
+            ContainmentError::new("Contained project directory is missing", "SAFE_IO_FAILED")
+        })?;
+        Self::bind(
+            project_id,
+            self.root_path.join(&relative),
+            self.absolute_path.join(&relative),
+            self.real_path.join(relative),
+            &directory.0,
+        )
     }
 
     pub fn project_id(&self) -> &str {
@@ -106,11 +160,7 @@ pub fn is_drive_relative(path_str: &str) -> bool {
 }
 
 pub fn check_windows_reserved_and_ads(path_str: &str) -> Result<(), ContainmentError> {
-    if path_str.is_empty()
-        || path_str
-            .chars()
-            .any(|c| c < ' ' || "<>\"|?*".contains(c))
-    {
+    if path_str.is_empty() || path_str.chars().any(|c| c < ' ' || "<>\"|?*".contains(c)) {
         return Err(ContainmentError::new(
             "Empty or unsafe path characters",
             "INVALID_PATH",
@@ -164,26 +214,32 @@ pub fn check_windows_reserved_and_ads(path_str: &str) -> Result<(), ContainmentE
 }
 
 fn strip_verbatim(path: PathBuf) -> PathBuf {
-    let text = path.to_string_lossy();
-    if let Some(rest) = text.strip_prefix("\\\\?\\UNC\\") {
-        PathBuf::from(format!("\\\\{rest}"))
-    } else if let Some(rest) = text.strip_prefix("\\\\?\\") {
-        PathBuf::from(rest)
-    } else {
-        path
+    #[cfg(windows)]
+    {
+        use std::path::Prefix;
+        let mut parts = path.components();
+        if let (Some(Component::Prefix(prefix)), Some(Component::RootDir)) =
+            (parts.next(), parts.next())
+        {
+            if let Prefix::VerbatimDisk(drive) = prefix.kind() {
+                let root = PathBuf::from(format!("{}:\\", char::from(drive)));
+                return root.join(parts.as_path());
+            }
+        }
     }
+    path
 }
 
 fn resolve_real(path: &Path) -> Result<PathBuf, ContainmentError> {
     if let Ok(real) = std::fs::canonicalize(path) {
         return Ok(strip_verbatim(real));
     }
-    let parent = path.parent().ok_or_else(|| {
-        ContainmentError::new("Path cannot be resolved", "INVALID_PATH")
-    })?;
-    let name = path.file_name().ok_or_else(|| {
-        ContainmentError::new("Path cannot be resolved", "INVALID_PATH")
-    })?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| ContainmentError::new("Path cannot be resolved", "INVALID_PATH"))?;
+    let name = path
+        .file_name()
+        .ok_or_else(|| ContainmentError::new("Path cannot be resolved", "INVALID_PATH"))?;
     if parent == path {
         return Err(ContainmentError::new(
             "Path cannot be resolved",
@@ -201,23 +257,29 @@ fn normcase(text: &str) -> String {
     }
 }
 
-fn is_within(candidate: &Path, root: &Path) -> bool {
-    let candidate_text = normcase(&candidate.to_string_lossy());
-    let root_text = normcase(&root.to_string_lossy());
-    let mut candidate_components = Path::new(&candidate_text).components();
-    for root_component in Path::new(&root_text).components() {
-        match candidate_components.next() {
-            Some(component) if component == root_component => {}
-            _ => return false,
-        }
+fn strip_registered_root<'a>(path: &'a Path, root: &Path) -> Option<&'a Path> {
+    if let Ok(relative) = path.strip_prefix(root) {
+        return Some(relative);
     }
-    true
+    #[cfg(windows)]
+    {
+        let mut candidate = path.components();
+        for prefix in root.components() {
+            let part = candidate.next()?;
+            if part != prefix
+                && part.as_os_str().to_str()?.to_lowercase()
+                    != prefix.as_os_str().to_str()?.to_lowercase()
+            {
+                return None;
+            }
+        }
+        Some(candidate.as_path())
+    }
+    #[cfg(unix)]
+    None
 }
 
-pub fn verify_path_containment(
-    candidate: &Path,
-    root: &ProjectRoot,
-) -> Result<PathBuf, ContainmentError> {
+fn contained_relative(candidate: &Path, root: &ProjectRoot) -> Result<PathBuf, ContainmentError> {
     let raw_str = candidate.to_string_lossy();
     if is_unc_path(&raw_str) {
         return Err(ContainmentError::new(
@@ -226,22 +288,48 @@ pub fn verify_path_containment(
         ));
     }
     check_windows_reserved_and_ads(&raw_str)?;
-    let path = if candidate.is_absolute() {
-        candidate.to_path_buf()
-    } else {
-        root.root_path.join(candidate)
-    };
-    let candidate_real = resolve_real(&path)?;
-    let root_real = resolve_real(&root.real_path)?;
-    if !is_within(&candidate_real, &root_real) {
+    if raw_str.split(['\\', '/']).any(|part| part == "..") {
         return Err(ContainmentError::new(
-            &format!(
-                "Candidate path {candidate_real:?} escapes project root {root_real:?}"
-            ),
-            "PATH_ESCAPE",
+            "Lexical parent traversal is not an admitted file path",
+            "AMBIGUOUS_PATH",
         ));
     }
-    Ok(candidate_real)
+    let relative = if candidate.is_absolute() {
+        strip_registered_root(candidate, &root.absolute_path)
+            .or_else(|| strip_registered_root(candidate, &root.real_path))
+            .ok_or_else(|| {
+                ContainmentError::new("Candidate is outside the project", "PATH_ESCAPE")
+            })?
+    } else {
+        candidate
+    };
+    let mut clean = PathBuf::new();
+    for component in relative.components() {
+        match component {
+            Component::CurDir => {}
+            Component::Normal(name) => clean.push(name),
+            _ => {
+                return Err(ContainmentError::new(
+                    "Unsupported path component",
+                    "INVALID_PATH",
+                ))
+            }
+        }
+    }
+    Ok(clean)
+}
+
+pub fn verify_path_containment(
+    candidate: &Path,
+    root: &ProjectRoot,
+) -> Result<PathBuf, ContainmentError> {
+    let relative = contained_relative(candidate, root)?;
+    if let (Some(parent), Some(name)) = (relative.parent(), relative.file_name()) {
+        if let Some(directory) = descend(root, parent, false)? {
+            directory.entry_exists(name)?;
+        }
+    }
+    Ok(root.real_path.join(relative))
 }
 
 pub fn verify_project_root(
@@ -305,40 +393,86 @@ pub fn verify_project_identity(
     Ok(())
 }
 
-fn is_reparse(metadata: &std::fs::Metadata) -> bool {
-    if metadata.file_type().is_symlink() {
-        return true;
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        if metadata.file_attributes() & 0x400 != 0 {
-            return true;
+fn containment_io_error(error: io::Error) -> ContainmentError {
+    match error.kind() {
+        io::ErrorKind::InvalidData => {
+            ContainmentError::new("Symlink or reparse point rejected", "REPARSE_REJECTED")
         }
+        io::ErrorKind::NotADirectory | io::ErrorKind::IsADirectory => ContainmentError::new(
+            "Unexpected file kind or multiply linked file rejected",
+            "INVALID_FILE_KIND",
+        ),
+        _ => ContainmentError::new("Contained I/O failed", "SAFE_IO_FAILED"),
     }
-    false
 }
 
-fn reject_link_components(target: &Path, root_real: &Path) -> Result<(), ContainmentError> {
-    let mut current = target;
-    loop {
-        let metadata = std::fs::symlink_metadata(current).map_err(|_| {
-            ContainmentError::new("Contained I/O failed (stat)", "SAFE_IO_FAILED")
-        })?;
-        if is_reparse(&metadata) {
-            return Err(ContainmentError::new(
-                "Reparse point access rejected",
-                "REPARSE_REJECTED",
-            ));
-        }
-        if current == root_real {
-            return Ok(());
-        }
-        match current.parent() {
-            Some(parent) if parent != current => current = parent,
-            _ => return Ok(()),
+fn descend(
+    root: &ProjectRoot,
+    relative: &Path,
+    create: bool,
+) -> Result<Option<ContainedDirectory>, ContainmentError> {
+    let mut directory =
+        platform::Directory::open_absolute(&root.real_path).map_err(containment_io_error)?;
+    if !directory
+        .matches(&root.anchor)
+        .map_err(containment_io_error)?
+    {
+        return Err(ContainmentError::new(
+            "Registered project root was replaced",
+            "PATH_ESCAPE",
+        ));
+    }
+    for name in relative {
+        match directory.enter(name, create) {
+            Err(error) if !create && error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            result => result.map_err(containment_io_error)?,
         }
     }
+    Ok(Some(ContainedDirectory(directory)))
+}
+
+#[derive(Debug)]
+pub(crate) struct ContainedDirectory(platform::Directory);
+
+impl ContainedDirectory {
+    pub(crate) fn names(&self) -> io::Result<impl Iterator<Item = io::Result<OsString>> + '_> {
+        self.0.names()
+    }
+
+    pub(crate) fn entry_exists(&self, name: &OsStr) -> Result<bool, ContainmentError> {
+        self.0.entry_exists(name).map_err(containment_io_error)
+    }
+
+    pub(crate) fn read_file(
+        &self,
+        name: &OsStr,
+        max_bytes: usize,
+    ) -> Result<Vec<u8>, ContainmentError> {
+        let file = self.0.open_file(name).map_err(containment_io_error)?;
+        let mut data = Vec::new();
+        file.take((max_bytes as u64).saturating_add(1))
+            .read_to_end(&mut data)
+            .map_err(containment_io_error)?;
+        if data.len() > max_bytes {
+            return Err(ContainmentError::new(
+                "Input exceeds byte limit",
+                "INPUT_TOO_LARGE",
+            ));
+        }
+        Ok(data)
+    }
+
+    pub(crate) fn create_file(&self, name: &OsStr) -> io::Result<File> {
+        self.0.create_file(name)
+    }
+}
+
+pub(crate) fn open_contained_directory(
+    path: &Path,
+    root: &ProjectRoot,
+    create: bool,
+) -> Result<Option<ContainedDirectory>, ContainmentError> {
+    descend(root, &contained_relative(path, root)?, create)
 }
 
 pub fn read_contained_bytes(
@@ -352,57 +486,17 @@ pub fn read_contained_bytes(
             "INVALID_PATH",
         ));
     }
-    let raw_str = path.to_string_lossy();
-    if raw_str.split(['\\', '/']).any(|part| part == "..") {
-        return Err(ContainmentError::new(
-            "Lexical parent traversal is not an admitted file path",
-            "AMBIGUOUS_PATH",
-        ));
-    }
-    let resolved = verify_path_containment(path, root)?;
-    let root_real = resolve_real(&root.real_path)?;
-    if normcase(&resolved.to_string_lossy()) == normcase(&root_real.to_string_lossy()) {
+    let relative = contained_relative(path, root)?;
+    let (Some(parent), Some(name)) = (relative.parent(), relative.file_name()) else {
         return Err(ContainmentError::new(
             "Project root is not a file",
             "INVALID_FILE_KIND",
         ));
-    }
-    reject_link_components(&resolved, &root_real)?;
-    let metadata = std::fs::metadata(&resolved).map_err(|_| {
-        ContainmentError::new("Contained I/O failed (stat)", "SAFE_IO_FAILED")
+    };
+    let directory = descend(root, parent, false)?.ok_or_else(|| {
+        ContainmentError::new("Contained file directory is missing", "SAFE_IO_FAILED")
     })?;
-    if !metadata.is_file() {
-        return Err(ContainmentError::new(
-            "Nonregular or multiply linked file rejected",
-            "INVALID_FILE_KIND",
-        ));
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        if metadata.nlink() != 1 {
-            return Err(ContainmentError::new(
-                "Nonregular or multiply linked file rejected",
-                "INVALID_FILE_KIND",
-            ));
-        }
-    }
-    let file = std::fs::File::open(&resolved).map_err(|_| {
-        ContainmentError::new("Contained I/O failed (open)", "SAFE_IO_FAILED")
-    })?;
-    let mut data = Vec::new();
-    file.take(max_bytes as u64 + 1)
-        .read_to_end(&mut data)
-        .map_err(|_| {
-            ContainmentError::new("Contained I/O failed (read)", "SAFE_IO_FAILED")
-        })?;
-    if data.len() > max_bytes {
-        return Err(ContainmentError::new(
-            "Input exceeds byte limit",
-            "INPUT_TOO_LARGE",
-        ));
-    }
-    Ok(data)
+    directory.read_file(name, max_bytes)
 }
 
 pub fn load_allowlist(roots_file: &Path) -> Result<Vec<ProjectRoot>, ContainmentError> {
@@ -422,11 +516,17 @@ pub fn load_allowlist(roots_file: &Path) -> Result<Vec<ProjectRoot>, Containment
             .join(configuration_root)
     };
     let trusted = ProjectRoot::new("PRJ-INSTALLATION", &configuration_root)?;
-    let raw = read_contained_bytes(roots_file, &trusted, MAX_CONTAINED_BYTES)?;
-    let text = std::str::from_utf8(&raw)
-        .map_err(|_| ContainmentError::new("Installation root allowlist rejected", "ALLOWLIST_INVALID"))?;
-    let data = parse_ijson(text)
-        .map_err(|_| ContainmentError::new("Installation root allowlist rejected", "ALLOWLIST_INVALID"))?;
+    let raw = read_contained_bytes(
+        &std::path::absolute(roots_file).map_err(containment_io_error)?,
+        &trusted,
+        MAX_CONTAINED_BYTES,
+    )?;
+    let text = std::str::from_utf8(&raw).map_err(|_| {
+        ContainmentError::new("Installation root allowlist rejected", "ALLOWLIST_INVALID")
+    })?;
+    let data = parse_ijson(text).map_err(|_| {
+        ContainmentError::new("Installation root allowlist rejected", "ALLOWLIST_INVALID")
+    })?;
     validate_allowlist(&data)
 }
 
@@ -441,7 +541,9 @@ fn validate_allowlist(data: &serde_json::Value) -> Result<Vec<ProjectRoot>, Cont
     if keys != ["roots", "schema_version"] {
         return Err(allowlist_invalid());
     }
-    let schema = object["schema_version"].as_str().ok_or_else(allowlist_invalid)?;
+    let schema = object["schema_version"]
+        .as_str()
+        .ok_or_else(allowlist_invalid)?;
     if schema != "1.0.0" && schema != "1.1.0" {
         return Err(allowlist_invalid());
     }
@@ -449,10 +551,8 @@ fn validate_allowlist(data: &serde_json::Value) -> Result<Vec<ProjectRoot>, Cont
     if entries.len() > 10000 {
         return Err(allowlist_invalid());
     }
-    let project_id_pattern = regex::Regex::new(
-        r"^[A-Z][A-Z0-9]*-[A-Za-z0-9][A-Za-z0-9_-]{0,95}$",
-    )
-    .expect("static allowlist pattern");
+    let project_id_pattern = regex::Regex::new(r"^[A-Z][A-Z0-9]*-[A-Za-z0-9][A-Za-z0-9_-]{0,95}$")
+        .expect("static allowlist pattern");
     let mut allowlist = Vec::new();
     let mut paths: Vec<String> = Vec::new();
     let mut project_ids: Vec<String> = Vec::new();
@@ -461,7 +561,10 @@ fn validate_allowlist(data: &serde_json::Value) -> Result<Vec<ProjectRoot>, Cont
         if !entry.contains_key("project_id") || !entry.contains_key("path") {
             return Err(allowlist_invalid());
         }
-        if entry.keys().any(|k| k != "project_id" && k != "path" && k != "description") {
+        if entry
+            .keys()
+            .any(|k| k != "project_id" && k != "path" && k != "description")
+        {
             return Err(allowlist_invalid());
         }
         let project_id = entry["project_id"].as_str().ok_or_else(allowlist_invalid)?;
@@ -479,17 +582,132 @@ fn validate_allowlist(data: &serde_json::Value) -> Result<Vec<ProjectRoot>, Cont
             }
         }
         check_windows_reserved_and_ads(raw_path)?;
-        let resolved = resolve_real(Path::new(raw_path))?;
-        let canonical_path = normcase(&resolved.to_string_lossy());
+        let root =
+            ProjectRoot::new(project_id, Path::new(raw_path)).map_err(|_| allowlist_invalid())?;
+        let canonical_path = normcase(&root.real_path().to_string_lossy());
         if paths.contains(&canonical_path) || project_ids.iter().any(|id| id == project_id) {
-            return Err(allowlist_invalid());
-        }
-        if !resolved.is_dir() {
             return Err(allowlist_invalid());
         }
         paths.push(canonical_path);
         project_ids.push(project_id.to_string());
-        allowlist.push(ProjectRoot::from_real(project_id, resolved));
+        allowlist.push(root);
     }
     Ok(allowlist)
+}
+
+#[cfg(test)]
+mod pin_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
+
+    struct TestDirectory(PathBuf);
+
+    impl TestDirectory {
+        fn new() -> Self {
+            let suffix = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let path = std::env::temp_dir().join(format!(
+                "sialki-pins-{}-{suffix}-{}",
+                std::process::id(),
+                NEXT_DIR.fetch_add(1, Ordering::Relaxed)
+            ));
+            std::fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for TestDirectory {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn ancestor_pin_keeps_reads_and_creates_on_the_admitted_directory() {
+        let dir = TestDirectory::new();
+        let root = ProjectRoot::new("PRJ-PINS", &dir.0).unwrap();
+        let original = dir.0.join("outer/inner");
+        let moved = dir.0.join("moved/inner");
+        std::fs::create_dir_all(&original).unwrap();
+        std::fs::write(original.join("read.txt"), b"original").unwrap();
+        let pins = open_contained_directory(Path::new("outer/inner"), &root, false)
+            .unwrap()
+            .unwrap();
+
+        #[cfg(unix)]
+        let admitted = {
+            std::fs::rename(original.parent().unwrap(), moved.parent().unwrap()).unwrap();
+            std::fs::create_dir_all(&original).unwrap();
+            std::fs::write(original.join("read.txt"), b"replacement").unwrap();
+            moved.clone()
+        };
+        #[cfg(windows)]
+        let admitted = {
+            let error = std::fs::rename(original.parent().unwrap(), moved.parent().unwrap());
+            assert!(error.is_err());
+            original.clone()
+        };
+
+        assert_eq!(
+            pins.read_file(OsStr::new("read.txt"), 24).unwrap(),
+            b"original"
+        );
+        pins.create_file(OsStr::new("write.txt"))
+            .unwrap()
+            .sync_all()
+            .unwrap();
+        assert!(admitted.join("write.txt").is_file());
+        #[cfg(unix)]
+        assert!(!original.join("write.txt").exists());
+        drop(pins);
+
+        #[cfg(windows)]
+        {
+            std::fs::rename(original.parent().unwrap(), moved.parent().unwrap()).unwrap();
+            assert!(moved.join("write.txt").is_file());
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn only_plain_disk_roots_are_opened() {
+        assert_eq!(
+            strip_verbatim(PathBuf::from(r"\\?\C:\project\data")),
+            PathBuf::from(r"C:\project\data")
+        );
+        let network = PathBuf::from(r"\\?\UNC\server\share\project");
+        assert_eq!(strip_verbatim(network.clone()), network);
+        for path in [
+            r"\\server\share\project",
+            r"\\?\UNC\server\share\project",
+            r"\\?\C:\project",
+            r"\\.\C:\project",
+            r"C:project",
+            r"\project",
+        ] {
+            let error = platform::Directory::open_absolute(Path::new(path)).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::InvalidInput, "path: {path}");
+        }
+    }
+
+    #[test]
+    fn held_directory_lists_more_than_one_read_buffer() {
+        let dir = TestDirectory::new();
+        let root = ProjectRoot::new("PRJ-PINS", &dir.0).unwrap();
+        let pins = open_contained_directory(Path::new("work"), &root, true)
+            .unwrap()
+            .unwrap();
+        let expected: std::collections::BTreeSet<_> = (0..192)
+            .map(|number| OsString::from(format!("entry-{number:04}.txt")))
+            .collect();
+        for name in &expected {
+            pins.create_file(name).unwrap();
+        }
+        let actual = pins.names().unwrap().collect::<io::Result<_>>().unwrap();
+        assert_eq!(expected, actual);
+    }
 }

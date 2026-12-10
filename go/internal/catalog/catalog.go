@@ -6,19 +6,20 @@ package catalog
 type Tool struct {
 	Name        string
 	Description string
+	Required    []string
 }
 
 var Tools = []Tool{
-	{"project_create", "Create a cinema project with a privacy mode (SOVEREIGN, HYBRID, LITE)."},
-	{"project_list", "List cinema projects known to the local kernel."},
-	{"screenplay_submit_draft", "Submit a Fountain or FDX draft and receive its deterministic gate report."},
-	{"screenplay_compile", "Compile a draft into the canonical screenplay AST."},
-	{"gates_run", "Run deterministic screenplay gates again on a stored draft."},
-	{"ledger_query", "Full text query over the Narrative Causal Ledger (SQLite FTS5)."},
-	{"journal_append", "Append a work journal entry secured by the hash chain."},
-	{"journal_verify", "Verify the work journal hash chain for a project."},
-	{"seat_token_issue", "Broker a capability-scoped Ed25519 seat token bound to one draft hash."},
-	{"blind_review_submit", "Submit a Seat 3 blind review bound to a BlindPacket and seat token."},
-	{"export_request", "Export a draft as Fountain, FDX, or PDF (PDF arrives in Phase 2)."},
-	{"connect_configure", "Configure a supported host automatically to use this MCP server."},
+	{"cinema_project_init", "Open a local project session in the requested privacy mode.", []string{"project_id"}},
+	{"cinema_mode_list", "List the privacy modes understood by the kernel.", nil},
+	{"cinema_canon_query", "Search the Narrative Causal Ledger for the current project.", []string{"project_id", "query"}},
+	{"cinema_packet_mint", "Validate and bind a redacted blind packet to a draft.", []string{"project_id", "draft_id", "projection_json"}},
+	{"cinema_packet_read", "Read the redacted packet bound to a critic token and obtain its delivery record.", []string{"project_id", "packet_id", "seat_token"}},
+	{"cinema_draft_submit", "Submit Fountain or FDX source and receive the deterministic gate report.", []string{"project_id", "format", "source"}},
+	{"cinema_gate_validate", "Run the named deterministic gate against a stored draft.", []string{"project_id", "draft_id"}},
+	{"cinema_ledger_check", "Verify the local journal and ledger integrity for a project.", []string{"project_id"}},
+	{"cinema_blind_review_submit", "Submit an attested critic finding for the delivered packet.", []string{"project_id", "packet_id", "finding_json", "attestation", "seat_token"}},
+	{"cinema_export_interchange", "Export a stored draft as Fountain or FDX after lossless interchange checks.", []string{"project_id", "draft_id", "format"}},
+	{"cinema_provenance_export", "Export the canonical JSON journal bytes and their SHA-256 digest.", []string{"project_id"}},
+	{"cinema_session_close", "Close a project session and revoke its active seat tokens.", []string{"project_id", "session_id"}},
 }

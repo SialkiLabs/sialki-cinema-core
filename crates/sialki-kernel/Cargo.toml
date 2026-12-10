@@ -16,3 +16,12 @@ jsonschema.workspace = true
 sialki-proto.workspace = true
 icu_normalizer.workspace = true
 icu_casemap.workspace = true
+prost.workspace = true
+subtle = "2"
+time = { version = "0.3", features = ["formatting"] }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1", features = ["fs"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Wdk_Foundation", "Wdk_Storage_FileSystem", "Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_IO"] }

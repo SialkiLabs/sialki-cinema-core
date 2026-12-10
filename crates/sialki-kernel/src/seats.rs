@@ -1,22 +1,16 @@
 //! Ed25519 SIALPHAW seat token signing and verification.
 
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
+use prost::Message;
 use sialki_proto::v1::SeatTokenClaims;
 
-/// Canonical signing bytes: every claim field except the signature itself,
-/// in fixed order, newline separated text fields and little endian numbers.
+/// Domain separated Protobuf claims with the signature field omitted.
 pub fn claims_signing_bytes(c: &SeatTokenClaims) -> Vec<u8> {
-    let mut v = Vec::new();
-    for s in [&c.token_id, &c.project_id, &c.seat_id, &c.draft_sha256] {
-        v.extend_from_slice(s.as_bytes());
-        v.push(b'\n');
-    }
-    v.extend_from_slice(&c.seat_role.to_le_bytes());
-    v.extend_from_slice(&c.issued_at_unix.to_le_bytes());
-    v.extend_from_slice(&c.expires_at_unix.to_le_bytes());
-    v.extend_from_slice(&c.privacy_mode.to_le_bytes());
-    v.extend_from_slice(&c.nonce);
-    v
+    let mut body = c.clone();
+    body.signature_ed25519.clear();
+    let mut bytes = b"sialphaw-seat-v1\0".to_vec();
+    body.encode(&mut bytes).expect("Vec writes cannot fail");
+    bytes
 }
 
 pub fn sign_claims(key: &SigningKey, c: &mut SeatTokenClaims) {
@@ -48,6 +42,9 @@ mod tests {
             draft_sha256: "ab".into(),
             privacy_mode: 1,
             signature_ed25519: vec![],
+            session_id: "session".into(),
+            packet_id: "packet".into(),
+            packet_sha256: "hash".into(),
         }
     }
 

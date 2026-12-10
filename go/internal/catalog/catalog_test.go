@@ -3,8 +3,14 @@ package catalog
 import "testing"
 
 func TestExactlyTwelveUniqueTools(t *testing.T) {
-	if len(Tools) != 12 {
-		t.Fatalf("expected 12 tools, got %d", len(Tools))
+	names := []string{
+		"cinema_project_init", "cinema_mode_list", "cinema_canon_query",
+		"cinema_packet_mint", "cinema_packet_read", "cinema_draft_submit",
+		"cinema_gate_validate", "cinema_ledger_check", "cinema_blind_review_submit",
+		"cinema_export_interchange", "cinema_provenance_export", "cinema_session_close",
+	}
+	if len(Tools) != len(names) {
+		t.Fatalf("expected %d tools, got %d", len(names), len(Tools))
 	}
 	seen := make(map[string]bool, len(Tools))
 	for _, tool := range Tools {
@@ -15,5 +21,10 @@ func TestExactlyTwelveUniqueTools(t *testing.T) {
 			t.Fatalf("duplicate tool name %q", tool.Name)
 		}
 		seen[tool.Name] = true
+	}
+	for _, name := range names {
+		if !seen[name] {
+			t.Errorf("required MCP tool %q is missing", name)
+		}
 	}
 }

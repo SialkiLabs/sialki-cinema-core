@@ -68,7 +68,15 @@ fn unc_and_drive_relative_rejected() {
 
 #[test]
 fn unsafe_characters_rejected() {
-    for path in ["", "C:\\a<b", "C:\\a|b", "C:\\a\"b", "C:\\a?b", "C:\\a*b", "C:\\a\u{1}b"] {
+    for path in [
+        "",
+        "C:\\a<b",
+        "C:\\a|b",
+        "C:\\a\"b",
+        "C:\\a?b",
+        "C:\\a*b",
+        "C:\\a\u{1}b",
+    ] {
         let err = check_windows_reserved_and_ads(path).unwrap_err();
         assert_eq!(err.reason, "INVALID_PATH", "path: {path:?}");
     }
@@ -131,7 +139,10 @@ fn read_contained_bytes_enforces_byte_limit() {
     std::fs::write(&file, b"0123456789").unwrap();
     let err = read_contained_bytes(&file, &root, 9).unwrap_err();
     assert_eq!(err.reason, "INPUT_TOO_LARGE");
-    assert_eq!(read_contained_bytes(&file, &root, 10).unwrap(), b"0123456789");
+    assert_eq!(
+        read_contained_bytes(&file, &root, 10).unwrap(),
+        b"0123456789"
+    );
 }
 
 #[test]
@@ -199,11 +210,7 @@ fn allowlist_loads_closed_shape_and_rejects_invalid() {
         "ALLOWLIST_INVALID"
     );
 
-    std::fs::write(
-        &roots_file,
-        b"{\"schema_version\":\"9.9.9\",\"roots\":[]}",
-    )
-    .unwrap();
+    std::fs::write(&roots_file, b"{\"schema_version\":\"9.9.9\",\"roots\":[]}").unwrap();
     assert_eq!(
         load_allowlist(&roots_file).unwrap_err().reason,
         "ALLOWLIST_INVALID"
@@ -241,6 +248,106 @@ fn symlink_escape_is_rejected() {
     }
     let err = read_contained_bytes(&link, &root, 1024).unwrap_err();
     assert!(err.reason == "PATH_ESCAPE" || err.reason == "REPARSE_REJECTED");
+}
+
+#[test]
+fn internal_symlink_is_rejected_before_reading() {
+    let dir = TempDir::new();
+    let root = root("PRJ-TEST", &dir);
+    let original = dir.path().join("original");
+    std::fs::create_dir(&original).unwrap();
+    std::fs::write(original.join("data.bin"), b"contained data").unwrap();
+    let link = dir.path().join("alias");
+    #[cfg(unix)]
+    let created = std::os::unix::fs::symlink(&original, &link);
+    #[cfg(windows)]
+    let created = std::os::windows::fs::symlink_dir(&original, &link);
+    if created.is_err() {
+        eprintln!("symlink creation unavailable on this host");
+        return;
+    }
+    let error = read_contained_bytes(Path::new("alias/data.bin"), &root, 1024).unwrap_err();
+    assert_eq!(error.reason, "REPARSE_REJECTED");
+    let error = root
+        .child_create("PRJ-CHILD", Path::new("alias/child"))
+        .unwrap_err();
+    assert_eq!(error.reason, "REPARSE_REJECTED");
+    assert!(!original.join("child").exists());
+}
+
+#[test]
+fn multiply_linked_file_is_rejected_on_all_platforms() {
+    let inside = TempDir::new();
+    let outside = TempDir::new();
+    let root = root("PRJ-TEST", &inside);
+    let outside_file = outside.path().join("original.bin");
+    let linked_file = inside.path().join("linked.bin");
+    std::fs::write(&outside_file, b"out of scope").unwrap();
+    std::fs::hard_link(outside_file, &linked_file).unwrap();
+    let error = read_contained_bytes(&linked_file, &root, 1024).unwrap_err();
+    assert_eq!(error.reason, "INVALID_FILE_KIND");
+}
+
+#[test]
+fn anchored_root_rejects_a_replacement_directory() {
+    let dir = TempDir::new();
+    let current = dir.path().join("current");
+    let moved = dir.path().join("moved");
+    std::fs::create_dir(&current).unwrap();
+    let root = ProjectRoot::new("PRJ-TEST", &current).unwrap();
+    std::fs::rename(&current, &moved).unwrap();
+    std::fs::create_dir(&current).unwrap();
+    std::fs::write(current.join("data.bin"), b"replacement").unwrap();
+    let error = read_contained_bytes(Path::new("data.bin"), &root, 1024).unwrap_err();
+    assert_eq!(error.reason, "PATH_ESCAPE");
+}
+
+#[cfg(windows)]
+#[test]
+fn verbatim_disk_root_is_admitted_and_network_roots_fail_closed() {
+    let dir = TempDir::new();
+    std::fs::write(dir.path().join("data.bin"), b"contained").unwrap();
+
+    let verbatim = std::fs::canonicalize(dir.path()).unwrap();
+    assert!(verbatim.to_string_lossy().starts_with(r"\\?\"));
+    let root = ProjectRoot::new("PRJ-TEST", &verbatim).unwrap();
+    let real = root.real_path().to_string_lossy().into_owned();
+    assert!(!real.starts_with(r"\\"));
+    assert_eq!(
+        read_contained_bytes(Path::new("data.bin"), &root, 1024).unwrap(),
+        b"contained"
+    );
+    assert_eq!(
+        read_contained_bytes(&root.real_path().join("data.bin"), &root, 1024).unwrap(),
+        b"contained"
+    );
+    let error = read_contained_bytes(&verbatim.join("data.bin"), &root, 1024).unwrap_err();
+    assert_eq!(error.reason, "UNC_REJECTED");
+
+    // The loopback share names the same directory, so admission would be a bypass.
+    let (drive, rest) = real.split_once(':').unwrap();
+    for network in [
+        format!(r"\\localhost\{drive}${rest}"),
+        format!(r"\\?\UNC\localhost\{drive}${rest}"),
+    ] {
+        let error = ProjectRoot::new("PRJ-TEST", Path::new(&network)).unwrap_err();
+        assert_eq!(error.reason, "SAFE_IO_FAILED", "path: {network}");
+    }
+}
+
+#[test]
+fn child_project_is_opened_and_anchored_under_parent() {
+    let dir = TempDir::new();
+    let root = root("PRJ-TEST", &dir);
+    let relative = Path::new("projects/child");
+    let child = root.child_create("PRJ-CHILD", relative).unwrap();
+    std::fs::write(child.root_path().join("data.bin"), b"child data").unwrap();
+    let reopened = root.child_open("PRJ-CHILD", relative).unwrap();
+    assert_eq!(reopened.project_id(), "PRJ-CHILD");
+    assert_eq!(
+        read_contained_bytes(Path::new("data.bin"), &reopened, 1024).unwrap(),
+        b"child data"
+    );
 }
 
 #[test]

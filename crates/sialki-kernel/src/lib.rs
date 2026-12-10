@@ -6,3 +6,4 @@ pub mod gates;
 pub mod journal;
 pub mod ledger;
 pub mod seats;
+pub mod service;
