@@ -11,11 +11,13 @@ gate pipeline) is COMPLETE and pushed. Phase 1 Step 2b (the admission
 validator subsystem) is COMPLETE and pushed. The founder approved Phase 1
 Step 3, including a separate external attestation contract and a controller
 proof generated at launch. Step 3 is pushed. Its implementation and
-verification are recorded below. Windows and Linux passed CI on the Step 3
-commit. macOS failed on one ledger unit test, corrected by a later commit
-that changes test code only (see "Step 3 macOS Ledger Test Failure" and
-"CI Results"). The founder security diff audit of Step 3 is pending and
-gates Step 4. Read the open audit finding under "Step 3 NOT Done" first.
+verification are recorded below. The Step 3 CI evidence spans two runs
+(see "CI Results"). Windows and Linux passed on the Step 3 commit, and
+macOS failed there on one ledger unit test. A later commit corrects that
+test (test code only, see "Step 3 macOS Ledger Test Failure") and passed
+every step on all three platforms. The founder security diff audit of
+Step 3 is pending and gates Step 4. Step 4 is not started. Read the two
+open audit findings under "Step 3 NOT Done" first.
 
 - Repository: `SialkiLabs/sialki-cinema-core`, visibility PRIVATE,
   default branch `main`.
@@ -23,6 +25,8 @@ gates Step 4. Read the open audit finding under "Step 3 NOT Done" first.
 - Step 2a commit: `762ac45a06754d616ff1d04eb9c939fec3062b6e`.
 - Step 2b commit: `49517c20cfa1001ca16e90f8d8547daed6f69074`.
 - Step 3 commit: `d9dace62550db5e671ff12f2aff285eef2594910`.
+- Step 3 ledger test fix commit:
+  `18031fb4ce628521694a7b085b5c3dfc165dba61`.
 - Local path: `C:\Users\Getko\SIALKI-LABS\sialki-cinema-core`. The parent
   workspace excludes this directory via its local `.git/info/exclude`;
   it is not a submodule and does not dirty the parent repo.
@@ -215,9 +219,9 @@ to 20, `journal_chain` 22 to 24. `sialki-kerneld` and `sialki-proto` have
 no unit tests. The two Windows only tests do not compile on Linux or
 macOS, and the one Unix only ledger test does not compile on Windows. The
 unit binary therefore holds 18 tests on every platform, `containment`
-holds 19 on Linux and macOS, and the expected total there is 306. The
-Step 3 commit `d9dace6` ran 305 on Linux, before the Unix only test
-existed.
+holds 19 on Linux and macOS, and the total there is 306, as CI run
+48666446976 confirmed on both. The Step 3 commit `d9dace6` ran 305 on
+Linux, before the Unix only test existed.
 
 ### Step 3 Go Test Inventory (14)
 
@@ -246,11 +250,24 @@ existed.
   the installation root is followed on Windows (probed). Unix refuses it
   (source reading: the path check above plus `O_NOFOLLOW` on the open).
   By source reading alone, the Windows VFS also follows a link planted as
-  the `-wal` or `-shm` sibling. No code was changed, because the remedy is a security
-  design decision for the audit. One option: before SQLite opens the
-  ledger, confirm through the pinned root handle that each name is absent
-  or a regular file with one link, on every platform. A check followed by
-  an open by path leaves a race window that the design must close.
+  the `-wal` or `-shm` sibling. No code was changed, because the remedy is
+  a security design decision for the audit. One option: before SQLite
+  opens the ledger, confirm through the pinned root handle that each name
+  is absent or a regular file with one link, on every platform. A check
+  followed by an open by path leaves a race window that the design must
+  close.
+- OPEN AUDIT FINDING, not fixed: the two CI Go test steps run
+  `go test ./...` without `-count=1`. Go then replays a cached result
+  whenever the Go test binary and the environment variables it consults
+  are unchanged. The daemon under test lives outside the Go module and is
+  executed, not opened, so a rebuilt `sialki-kerneld` does not invalidate
+  that cache. Run 48666446976 shows it: the daemon was recompiled on all
+  three platforms, yet windows-latest and ubuntu-latest printed `(cached)`
+  for all four packages in both Go test steps. A commit that changes only
+  Rust code can therefore pass both steps without one process test
+  executing. Remedy for the founder to approve: add `-count=1` to both
+  `go test` commands in `.github/workflows/ci.yml`. The workflow was not
+  edited.
 - `sialki connect` host configuration writers and smoke tests across
   hosts (Step 4).
 - Provisioning of a live external attester. Until then finding submission
@@ -471,8 +488,11 @@ freeze outranks the dash law for fixtures.
   every step there, including the race detector.
 - Step 3 run 48656520092 (commit `d9dace6`): windows-latest SUCCESS
   (4m48s, 307 Rust tests) and ubuntu-latest SUCCESS (2m48s, 305 Rust
-  tests). Both passed all 19 steps, including the Go process integration
-  tests in pure Go and under the race detector, with zero skipped tests.
+  tests). Both passed all 19 steps. The Go process integration tests
+  executed there in pure Go and under the race detector: the log shows
+  real durations, and the step environment named both test binaries. The
+  Go output is not verbose, so it cannot list skips. The only skip in the
+  Go tests triggers on an empty `SIALKI_TEST_KERNEL`, which was set.
   macos-latest FAILURE. Attempts 1 and 2 were cancelled before any step
   ran (the hosted runner capacity outage seen in Step 2b). Attempt 3 ran
   and failed at "Rust tests" in `ledger::tests::file_database_uses_wal`,
@@ -480,13 +500,27 @@ freeze outranks the dash law for fixtures.
   Failure"). `cargo test` stops at the first failing test binary, so the
   kernel integration tests and all five Go steps did not run on macOS for
   that commit.
+- Step 3 fix run 48666446976 (commit `18031fb`): windows-latest SUCCESS
+  (3m44s, 307 Rust tests), ubuntu-latest SUCCESS (1m42s, 306 Rust tests)
+  and macos-latest SUCCESS (3m43s, 306 Rust tests), all on the first
+  attempt, 57 of 57 steps. `database_path_through_a_symlink_is_refused`
+  passed on Linux and macOS, and `file_database_uses_wal` passed on all
+  three. macOS executed the Go tests in pure Go and under the race
+  detector (real durations, no Go cache found). Windows and Linux did NOT
+  execute them in this run: all four packages printed `(cached)` in both
+  Go test steps (see the open audit finding on CI caching). Real
+  execution of the Go process and race tests against Step 3 production
+  code therefore comes from run 48656520092 for Windows and Linux and
+  from this run for macOS. The two commits differ only in the ledger test
+  module and this file.
 
 ## Next Concrete Step
 
-Confirm a three platform CI run that is green on every step for the commit
-holding the ledger test fix, and record it under "CI Results". Then the
-founder review of Step 3, starting with the open audit finding. Step 4
-covers `sialki connect` host configuration writers and multi host smoke tests.
+Founder security diff audit of Step 3. Start with the two open audit
+findings under "Step 3 NOT Done": the ledger symlink flag that refuses
+nothing on Windows, and the Go test caching in CI. Step 4 waits for that
+audit. It covers `sialki connect` host configuration writers and multi
+host smoke tests.
 Live blind host confinement requires approval and provisioning of an
 external attester. Until that evidence is available, finding submission
 fails closed. The deferred dispatch, production plan, closure, standalone
