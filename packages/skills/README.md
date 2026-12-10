@@ -7,4 +7,4 @@ tools correctly.
 
 Phase 1 Step 1 ships this placeholder only. Skill pack authoring is a
 Phase 4 deliverable and must follow the six repository laws in
-[AGENTS.md](../../AGENTS.md), especially the clean-room oracle policy.
+[AGENTS.md](../../AGENTS.md), especially the oracle immutability policy.

@@ -218,7 +218,7 @@ pub struct QueryLedgerResponse {
     pub hits: ::prost::alloc::vec::Vec<LedgerHit>,
 }
 /// Seat roles of the cinema council. Mirrors the golden oracle seat model
-/// (Seat 0 chair through Seat 4 pre-production) without copying oracle code.
+/// (Seat 0 chair through Seat 4 preproduction) without copying oracle code.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
 pub enum SeatRole {
@@ -260,7 +260,7 @@ impl SeatRole {
 /// Data sovereignty modes.
 /// SOVEREIGN: everything local, no network egress.
 /// HYBRID: local kernel, cloud inference only with explicit consent.
-/// LITE: cloud-first with a minimal local cache.
+/// LITE: cloud first with a minimal local cache.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
 pub enum PrivacyMode {
@@ -295,11 +295,11 @@ impl PrivacyMode {
 }
 /// Deterministic gate classification. The golden oracle at commit 083c784
 /// uses process exit codes 0 PASS, 2 VALIDATION_FAIL (at least one definitive
-/// FAIL, zero BLOCKED), 3 BLOCKED (fail-closed: any check that could not be
+/// FAIL, zero BLOCKED), 3 BLOCKED (fails closed: any check that could not be
 /// evaluated, runtime or IO error, timeout, path escape). Stronger
 /// uncertainty dominates: any BLOCKED check forces exit 3.
 /// This enum is a typed classification, not the process exit number:
-/// UNSPECIFIED must never be treated as PASS (fail-closed). The exact
+/// UNSPECIFIED must never be treated as PASS (fails closed). The exact
 /// oracle process number travels in GateReport.process_exit_code.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]

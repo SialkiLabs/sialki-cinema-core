@@ -61,7 +61,7 @@ jobs:
           CGO_ENABLED: "0"
         run: go build ./...
 
-      # Test-only exception: the Go race runtime requires cgo. Production
+      # Exception for tests only: the Go race runtime requires cgo. Production
       # artifacts never link C; this step only exercises the race detector.
       - name: Go race tests
         working-directory: go

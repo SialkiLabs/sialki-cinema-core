@@ -16,6 +16,10 @@ prost = "0.14"
 rusqlite = { version = "0.44", features = ["bundled"] }
 sha2 = "0.11"
 ed25519-dalek = "3"
+serde = "1"
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+quick-xml = "0.38"
+regex = "1"
 sialki-proto = { path = "crates/sialki-proto" }
 sialki-kernel = { path = "crates/sialki-kernel" }
 

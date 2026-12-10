@@ -1,4 +1,4 @@
-// sialki-mcp is the official Tier-1 MCP gateway for the SIALKI cinema
+// sialki-mcp is the official Tier 1 MCP gateway for the SIALKI cinema
 // kernel. Transport: stdio by default, or Streamable HTTP bound to
 // loopback with Origin 403 validation. Tool handlers return an explicit
 // unimplemented error until the kernel IPC wiring lands in Phase 1 Step 2;

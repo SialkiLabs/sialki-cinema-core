@@ -1,5 +1,5 @@
 // Package hostconfig lists the hosts that `sialki connect` must be able
-// to auto-configure. Configuration writers land in a later Phase 1 step.
+// to configure automatically. Configuration writers land in a later Phase 1 step.
 package hostconfig
 
 var SupportedHosts = []string{

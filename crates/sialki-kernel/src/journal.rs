@@ -1,4 +1,4 @@
-//! Hash-chained work journal primitives.
+//! Work journal primitives secured by a hash chain.
 
 use sha2::{Digest, Sha256};
 

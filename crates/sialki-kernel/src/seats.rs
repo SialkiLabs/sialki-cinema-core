@@ -4,7 +4,7 @@ use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use sialki_proto::v1::SeatTokenClaims;
 
 /// Canonical signing bytes: every claim field except the signature itself,
-/// in fixed order, newline separated text fields and little-endian numbers.
+/// in fixed order, newline separated text fields and little endian numbers.
 pub fn claims_signing_bytes(c: &SeatTokenClaims) -> Vec<u8> {
     let mut v = Vec::new();
     for s in [&c.token_id, &c.project_id, &c.seat_id, &c.draft_sha256] {

@@ -15,7 +15,7 @@ tasks:
       - cargo test --workspace
 
   test-go:
-    desc: Pure-Go vet and tests (CGO disabled)
+    desc: Pure Go vet and tests (CGO disabled)
     dir: go
     env:
       CGO_ENABLED: "0"
@@ -24,7 +24,7 @@ tasks:
       - go test ./...
 
   test-go-race:
-    desc: Race detector tests (test-only exception, requires cgo toolchain)
+    desc: Race detector tests (exception for tests only, requires cgo toolchain)
     dir: go
     env:
       CGO_ENABLED: "1"
@@ -32,7 +32,7 @@ tasks:
       - go test -race ./...
 
   check:
-    desc: Full local gate, contract-first
+    desc: Full local gate, contracts first
     cmds:
       - task: proto
       - task: test-rust
