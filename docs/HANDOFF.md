@@ -11,6 +11,9 @@ PAUSED for founder review before porting gate logic (Phase 1 Step 2).
 - Repository: `SialkiLabs/sialki-cinema-core`, visibility PRIVATE
   (`gh repo view` reported `visibility=PRIVATE`, `isPrivate=true`),
   default branch `main`.
+- Bootstrap commit: `e931584f5cf86cdedd7187fe368e486b336c3354`
+  (55 files, Phase 1 Step 1 scaffold). This handoff hash record follows
+  in the next commit on `main`.
 - Local path: `C:\Users\Getko\SIALKI-LABS\sialki-cinema-core`. The parent
   workspace excludes this directory via its local `.git/info/exclude`;
   it is not a submodule and does not dirty the parent repo.
