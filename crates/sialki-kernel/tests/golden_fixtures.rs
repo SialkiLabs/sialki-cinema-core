@@ -55,8 +55,8 @@ fn report(checks: Vec<Finding>, candidate: CandidatePin) -> serde_json::Value {
 }
 
 #[test]
-fn manifest_lists_eighteen_frozen_fixtures() {
-    assert_eq!(manifest_entries().len(), 18);
+fn manifest_lists_nineteen_frozen_fixtures() {
+    assert_eq!(manifest_entries().len(), 19);
 }
 
 #[test]

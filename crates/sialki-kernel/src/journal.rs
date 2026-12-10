@@ -1,8 +1,67 @@
-//! Work journal primitives secured by a hash chain.
+//! Contained immutable-slot CAS journal (cinema-cas-v1).
+//!
+//! Exclusive create on the next sequence is the cross-process
+//! linearization point. The event is flushed and fsynced before its
+//! exclusive immutable receipt. A racing reader can see an incomplete
+//! tail: it blocks, never skips that tail. There is no automatic
+//! overwrite, deletion, retry, clock substitution or effect execution.
+//! Hashes detect byte changes; they are not authentication.
+//!
+//! Governance events (any kind other than LOCAL) require loader-admitted
+//! decision contexts and the Layer 4 evaluators. Until that wiring lands
+//! they fail closed at the admission boundary, never PASS.
 
-use sha2::{Digest, Sha256};
+use crate::canonical::{canonicalize, parse_ijson, sha256_bytes, sha256_canonical};
+use crate::gates::containment::{
+    read_contained_bytes, verify_path_containment, ContainmentError, ProjectRoot,
+};
+use crate::gates::report::{Finding, Status};
+use serde_json::{json, Map, Value};
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 
-pub const GENESIS_PREV: &str = "0000000000000000000000000000000000000000000000000000000000000000";
+pub const JOURNAL_FORMAT: &str = "cinema-cas-v1";
+pub const MAX_RECORD_BYTES: usize = 4 * 1024 * 1024;
+pub const MAX_EVENTS: usize = 100_000;
+const SAFE_INT_MAX: i64 = 9_007_199_254_740_991;
+
+const KINDS: [&str; 7] = [
+    "LOCAL",
+    "LEASE_GRANT",
+    "LEASE_RELEASE",
+    "TRANSITION",
+    "EFFECT_INTENT",
+    "EFFECT_RESULT",
+    "RECONCILIATION",
+];
+
+const LOCAL_FORBIDDEN_PAYLOAD_KEYS: [&str; 9] = [
+    "state",
+    "work_item",
+    "work_item_id",
+    "lease",
+    "external_outcome",
+    "provider_request_id",
+    "to_state",
+    "effect",
+    "dispatch",
+];
+
+const EVENT_KEYS: [&str; 13] = [
+    "record_type",
+    "journal_format",
+    "project_id",
+    "journal_id",
+    "sequence",
+    "previous_event_sha256",
+    "fencing_epoch",
+    "kind",
+    "decision_at",
+    "context",
+    "payload",
+    "evidence_binding",
+    "event_sha256",
+];
 
 pub fn hex(bytes: &[u8]) -> String {
     let mut s = String::with_capacity(bytes.len() * 2);
@@ -12,34 +71,745 @@ pub fn hex(bytes: &[u8]) -> String {
     s
 }
 
-pub fn entry_hash(
-    prev: &str,
-    project_id: &str,
-    actor: &str,
-    action: &str,
-    payload_sha256: &str,
-    created_at_unix: i64,
-) -> String {
-    let mut h = Sha256::new();
-    for field in [prev, project_id, actor, action, payload_sha256] {
-        h.update(field.as_bytes());
-        h.update(b"\n");
-    }
-    h.update(created_at_unix.to_le_bytes());
-    hex(&h.finalize())
+#[derive(Debug, Clone)]
+pub struct JournalIntegrityError {
+    pub message: String,
+    pub exit_code: i64,
+    pub reason: String,
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+impl JournalIntegrityError {
+    fn reject(reason: &str) -> Self {
+        JournalIntegrityError {
+            message: reason.to_string(),
+            exit_code: 2,
+            reason: reason.to_string(),
+        }
+    }
 
-    #[test]
-    fn entry_hash_is_deterministic_and_field_sensitive() {
-        let a = entry_hash(GENESIS_PREV, "p1", "seat-0", "draft.submit", "ab", 100);
-        let b = entry_hash(GENESIS_PREV, "p1", "seat-0", "draft.submit", "ab", 100);
-        let c = entry_hash(GENESIS_PREV, "p1", "seat-0", "draft.submit", "ac", 100);
-        assert_eq!(a, b);
-        assert_ne!(a, c);
-        assert_eq!(a.len(), 64);
+    fn block(reason: &str) -> Self {
+        JournalIntegrityError {
+            message: reason.to_string(),
+            exit_code: 3,
+            reason: reason.to_string(),
+        }
+    }
+}
+
+impl std::fmt::Display for JournalIntegrityError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for JournalIntegrityError {}
+
+impl From<ContainmentError> for JournalIntegrityError {
+    fn from(error: ContainmentError) -> Self {
+        JournalIntegrityError {
+            message: error.message,
+            exit_code: error.exit_code,
+            reason: error.reason,
+        }
+    }
+}
+
+fn pattern(source: &str) -> regex::Regex {
+    regex::Regex::new(source).expect("static journal pattern")
+}
+
+fn id_pattern() -> &'static regex::Regex {
+    static PATTERN: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    PATTERN.get_or_init(|| pattern(r"^[A-Z][A-Z0-9]*-[A-Za-z0-9][A-Za-z0-9_-]{0,95}$"))
+}
+
+fn sha_pattern() -> &'static regex::Regex {
+    static PATTERN: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    PATTERN.get_or_init(|| pattern(r"^[a-f0-9]{64}$"))
+}
+
+fn entry_pattern() -> &'static regex::Regex {
+    static PATTERN: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    PATTERN.get_or_init(|| pattern(r"^(\d{12})\.(event|receipt|recovery)\.json$"))
+}
+
+fn instant_pattern() -> &'static regex::Regex {
+    static PATTERN: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    PATTERN.get_or_init(|| {
+        pattern(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?Z$")
+    })
+}
+
+fn object<'a>(
+    value: &'a Value,
+    reason: &str,
+) -> Result<&'a Map<String, Value>, JournalIntegrityError> {
+    value
+        .as_object()
+        .ok_or_else(|| JournalIntegrityError::reject(reason))
+}
+
+fn closed<'a>(
+    value: &'a Value,
+    keys: &[&str],
+    reason: &str,
+) -> Result<&'a Map<String, Value>, JournalIntegrityError> {
+    let data = object(value, reason)?;
+    if data.len() != keys.len() || !keys.iter().all(|key| data.contains_key(*key)) {
+        return Err(JournalIntegrityError::reject(reason));
+    }
+    Ok(data)
+}
+
+fn id(value: &Value, reason: &str) -> Result<String, JournalIntegrityError> {
+    match value.as_str() {
+        Some(text) if id_pattern().is_match(text) => Ok(text.to_string()),
+        _ => Err(JournalIntegrityError::reject(reason)),
+    }
+}
+
+fn sha(value: &Value, reason: &str) -> Result<String, JournalIntegrityError> {
+    match value.as_str() {
+        Some(text) if sha_pattern().is_match(text) => Ok(text.to_string()),
+        _ => Err(JournalIntegrityError::reject(reason)),
+    }
+}
+
+fn int(value: &Value, reason: &str, minimum: i64) -> Result<i64, JournalIntegrityError> {
+    match value.as_i64() {
+        Some(number) if (minimum..=SAFE_INT_MAX).contains(&number) => Ok(number),
+        _ => Err(JournalIntegrityError::reject(reason)),
+    }
+}
+
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = if year >= 0 { year } else { year - 399 } / 400;
+    let year_of_era = year - era * 400;
+    let month_index = if month > 2 { month - 3 } else { month + 9 };
+    let day_of_year = (153 * month_index + 2) / 5 + day - 1;
+    let day_of_era =
+        year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era * 146097 + day_of_era - 719468
+}
+
+/// UTC-Z nanoseconds, preserving fractional ordering without truncation.
+fn instant(value: &Value) -> Result<i128, JournalIntegrityError> {
+    let invalid = || JournalIntegrityError::reject("INVALID_TIMESTAMP");
+    let text = value.as_str().ok_or_else(invalid)?;
+    if text.len() > 40 {
+        return Err(invalid());
+    }
+    let captures = instant_pattern().captures(text).ok_or_else(invalid)?;
+    let stamp = captures.get(1).unwrap().as_str();
+    let parts: Vec<i64> = stamp
+        .split(['-', 'T', ':'])
+        .map(|part| part.parse::<i64>().map_err(|_| invalid()))
+        .collect::<Result<_, _>>()?;
+    let [year, month, day, hour, minute, second] = parts[..] else {
+        return Err(invalid());
+    };
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let month_days = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => 0,
+    };
+    if !(1..=9999).contains(&year)
+        || day < 1
+        || day > month_days
+        || hour > 23
+        || minute > 59
+        || second > 59
+    {
+        return Err(invalid());
+    }
+    let fraction = captures.get(2).map(|m| m.as_str()).unwrap_or("");
+    let nanos = format!("{fraction:0<9}")
+        .parse::<i128>()
+        .map_err(|_| invalid())?;
+    let seconds = days_from_civil(year, month, day) * 86400
+        + hour * 3600
+        + minute * 60
+        + second;
+    Ok(seconds as i128 * 1_000_000_000 + nanos)
+}
+
+fn absolute(path: &Path) -> PathBuf {
+    let base = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .unwrap_or_default()
+            .join(path)
+    };
+    let mut out = PathBuf::new();
+    for component in base.components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+#[derive(Debug, Clone)]
+pub struct JournalRecord {
+    pub sequence: i64,
+    pub fencing_epoch: i64,
+    pub previous_event_sha256: Option<String>,
+    pub event_sha256: String,
+    pub canonical_bytes: Vec<u8>,
+    pub kind: String,
+    pub receipt_sha256: Option<String>,
+}
+
+impl JournalRecord {
+    pub fn payload(&self) -> Value {
+        let event = parse_ijson(std::str::from_utf8(&self.canonical_bytes).unwrap())
+            .expect("journal record bytes are canonical I-JSON");
+        event["payload"].clone()
+    }
+}
+
+#[derive(Debug)]
+pub struct ReplayState {
+    pub records: Vec<JournalRecord>,
+    pub max_epoch: i64,
+    pub unresolved: Vec<(String, i64)>,
+}
+
+#[derive(Default)]
+struct State {
+    records: Vec<JournalRecord>,
+    max_epoch: i64,
+    last_at: Option<i128>,
+}
+
+#[derive(Debug)]
+pub struct WorkJournal {
+    root: ProjectRoot,
+    path: PathBuf,
+    journal_id: String,
+}
+
+impl WorkJournal {
+    pub fn new(
+        journal_path: &Path,
+        root: &ProjectRoot,
+        journal_id: &str,
+    ) -> Result<WorkJournal, JournalIntegrityError> {
+        let journal_id = id(&json!(journal_id), "INVALID_ID")?;
+        id(&json!(root.project_id()), "INVALID_ID")?;
+        let raw = journal_path.to_string_lossy();
+        if raw.split(['\\', '/']).any(|part| part == "..") {
+            return Err(
+                ContainmentError::new("Lexical traversal rejected", "AMBIGUOUS_PATH").into(),
+            );
+        }
+        verify_path_containment(journal_path, root)?;
+        let path = absolute(&root.root_path().join(journal_path));
+        if path == absolute(root.root_path()) {
+            return Err(ContainmentError::new(
+                "Root cannot be the journal store",
+                "INVALID_FILE_KIND",
+            )
+            .into());
+        }
+        Ok(WorkJournal {
+            root: root.clone(),
+            path,
+            journal_id,
+        })
+    }
+
+    pub fn event_path(&self, sequence: i64) -> Result<PathBuf, JournalIntegrityError> {
+        int(&json!(sequence), "INVALID_SEQUENCE", 1)?;
+        Ok(self.path.join(format!("{sequence:012}.event.json")))
+    }
+
+    pub fn receipt_path(&self, sequence: i64) -> Result<PathBuf, JournalIntegrityError> {
+        int(&json!(sequence), "INVALID_SEQUENCE", 1)?;
+        Ok(self.path.join(format!("{sequence:012}.receipt.json")))
+    }
+
+    pub fn recovery_path(&self, sequence: i64) -> Result<PathBuf, JournalIntegrityError> {
+        int(&json!(sequence), "INVALID_SEQUENCE", 1)?;
+        Ok(self.path.join(format!("{sequence:012}.recovery.json")))
+    }
+
+    fn entries(&self) -> Result<(BTreeSet<i64>, BTreeSet<i64>), JournalIntegrityError> {
+        verify_path_containment(&self.path, &self.root)?;
+        if !self.path.exists() {
+            return Ok((BTreeSet::new(), BTreeSet::new()));
+        }
+        let metadata = std::fs::symlink_metadata(&self.path)
+            .map_err(|_| JournalIntegrityError::block("JOURNAL_UNREADABLE"))?;
+        if !metadata.is_dir() || metadata.file_type().is_symlink() {
+            return Err(JournalIntegrityError::block("JOURNAL_NOT_DIRECTORY"));
+        }
+        let listing = std::fs::read_dir(&self.path)
+            .map_err(|_| JournalIntegrityError::block("JOURNAL_UNREADABLE"))?;
+        let mut events = BTreeSet::new();
+        let mut receipts = BTreeSet::new();
+        let mut recoveries = BTreeSet::new();
+        for (count, entry) in listing.enumerate() {
+            if count >= 3 * MAX_EVENTS {
+                return Err(JournalIntegrityError::block("JOURNAL_LIMIT"));
+            }
+            let entry =
+                entry.map_err(|_| JournalIntegrityError::block("JOURNAL_UNREADABLE"))?;
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            let captures = entry_pattern()
+                .captures(&name)
+                .ok_or_else(|| JournalIntegrityError::reject("UNEXPECTED_ENTRY"))?;
+            let sequence: i64 = captures[1]
+                .parse()
+                .map_err(|_| JournalIntegrityError::reject("UNEXPECTED_ENTRY"))?;
+            if sequence < 1 {
+                return Err(JournalIntegrityError::reject("UNEXPECTED_ENTRY"));
+            }
+            match &captures[2] {
+                "event" => events.insert(sequence),
+                "receipt" => receipts.insert(sequence),
+                _ => recoveries.insert(sequence),
+            };
+        }
+        for (index, sequence) in events.iter().enumerate() {
+            if *sequence != index as i64 + 1 {
+                return Err(JournalIntegrityError::reject("SEQUENCE_GAP"));
+            }
+        }
+        if receipts.union(&recoveries).any(|seq| !events.contains(seq)) {
+            return Err(JournalIntegrityError::block("ORPHAN_OR_INFLIGHT_RECEIPT"));
+        }
+        Ok((events, receipts))
+    }
+
+    fn read_record(
+        &self,
+        path: &Path,
+        tail: bool,
+        receipt: bool,
+    ) -> Result<(Vec<u8>, Value), JournalIntegrityError> {
+        let label = if receipt { "RECEIPT" } else { "EVENT" };
+        let raw = read_contained_bytes(path, &self.root, MAX_RECORD_BYTES).map_err(|_| {
+            JournalIntegrityError::block(&format!("{label}_UNREADABLE"))
+        })?;
+        let parsed = std::str::from_utf8(&raw)
+            .map_err(|_| ())
+            .and_then(|text| parse_ijson(text).map_err(|_| ()));
+        let value = match parsed {
+            Ok(value) if value.is_object() => value,
+            _ => {
+                return Err(if tail {
+                    JournalIntegrityError::block(&format!("TORN_OR_INFLIGHT_{label}"))
+                } else {
+                    JournalIntegrityError::reject(&format!("MALFORMED_{label}"))
+                });
+            }
+        };
+        if canonicalize(&value)
+            .map_err(|_| JournalIntegrityError::reject("NONCANONICAL_RECORD"))?
+            .as_bytes()
+            != raw
+        {
+            return Err(JournalIntegrityError::reject("NONCANONICAL_RECORD"));
+        }
+        Ok((raw, value))
+    }
+
+    fn time(&self, state: &State, decision_at: &Value) -> Result<i128, JournalIntegrityError> {
+        if decision_at.is_null() {
+            return Err(JournalIntegrityError::block("DECISION_TIME_MISSING"));
+        }
+        let at = instant(decision_at)?;
+        if state.last_at.is_some_and(|last| at < last) {
+            return Err(JournalIntegrityError::reject("CLOCK_REGRESSION"));
+        }
+        Ok(at)
+    }
+
+    fn apply(&self, state: &mut State, event: &Value) -> Result<(), JournalIntegrityError> {
+        let kind = event["kind"].as_str().unwrap_or("");
+        let payload = object(&event["payload"], "INVALID_PAYLOAD")?;
+        let epoch = int(&event["fencing_epoch"], "INVALID_FENCING_EPOCH", 0)?;
+        int(&event["sequence"], "INVALID_SEQUENCE", 1)?;
+        if kind == "LOCAL" {
+            if epoch != state.max_epoch {
+                return Err(JournalIntegrityError::reject(if epoch < state.max_epoch {
+                    "STALE_FENCING_EPOCH"
+                } else {
+                    "FORGED_FENCING_EPOCH"
+                }));
+            }
+            if !event["context"].is_null() || !event["decision_at"].is_null() {
+                return Err(JournalIntegrityError::reject("INVALID_LOCAL_EVENT"));
+            }
+            if LOCAL_FORBIDDEN_PAYLOAD_KEYS
+                .iter()
+                .any(|key| payload.contains_key(*key))
+            {
+                return Err(JournalIntegrityError::block("TRANSITION_REQUIRES_LEASE_CONTEXT"));
+            }
+            return Ok(());
+        }
+        self.time(state, &event["decision_at"])?;
+        if event.get("admission").is_none_or(Value::is_null) {
+            return Err(JournalIntegrityError::block("ADMITTED_CONTEXT_MISSING"));
+        }
+        // Trusted historical context admission and the governance state
+        // machine wire in with the Layer 4 evaluators. Until then no
+        // governance event may replay or publish.
+        Err(JournalIntegrityError::block("HISTORICAL_CONTEXT_MISSING"))
+    }
+
+    fn receipt_body(&self, event: &Value, raw: &[u8], mode: &str) -> Value {
+        let mut body = json!({
+            "record_type": "cas_receipt",
+            "journal_format": JOURNAL_FORMAT,
+            "project_id": self.root.project_id(),
+            "journal_id": self.journal_id,
+            "sequence": event["sequence"],
+            "previous_event_sha256": event["previous_event_sha256"],
+            "event_sha256": event["event_sha256"],
+            "event_bytes_sha256": sha256_bytes(raw),
+            "payload_sha256": sha256_canonical(&event["payload"])
+                .expect("admitted payload is canonical I-JSON"),
+            "fencing_epoch": event["fencing_epoch"],
+            "kind": event["kind"],
+            "decision_at": event["decision_at"],
+            "decision_context_sha256": null,
+            "lease_binding": null,
+            "evidence_binding": null,
+            "provider_request_id": null,
+            "mode": mode,
+            "recovery_evidence": null,
+            "recovery_decision_at": null,
+            "recovery_binding": null,
+            "recovery_snapshot_sha256": if mode == "RECOVERED" {
+                json!(sha256_bytes(raw))
+            } else {
+                json!(null)
+            },
+        });
+        if !event["context"].is_null() {
+            body["decision_context_sha256"] = event["context"]["decision_context_sha256"].clone();
+        }
+        if event.get("admission").is_some_and(|admission| !admission.is_null()) {
+            body["admission"] = event["admission"].clone();
+            body["decision_context_sha256"] = event["admission"]["canonical_sha256"].clone();
+        }
+        body
+    }
+
+    fn scan(&self) -> Result<State, JournalIntegrityError> {
+        let (events, receipts) = self.entries()?;
+        let mut state = State::default();
+        let last_sequence = events.iter().next_back().copied();
+        for sequence in &events {
+            let tail = Some(*sequence) == last_sequence;
+            let (raw, event) = self.read_record(&self.event_path(*sequence)?, tail, false)?;
+            let mut keys: Vec<&str> = EVENT_KEYS.to_vec();
+            if event.get("admission").is_some() {
+                keys.push("admission");
+            }
+            closed(&event, &keys, "INVALID_EVENT")?;
+            if event["kind"] == json!("LOCAL")
+                && event.get("admission").is_some_and(|admission| !admission.is_null())
+            {
+                return Err(JournalIntegrityError::reject("INVALID_LOCAL_EVENT"));
+            }
+            if event["record_type"] != json!("journal_event")
+                || event["journal_format"] != json!(JOURNAL_FORMAT)
+                || event["project_id"] != json!(self.root.project_id())
+                || event["journal_id"] != json!(self.journal_id)
+            {
+                return Err(JournalIntegrityError::reject("JOURNAL_IDENTITY_MISMATCH"));
+            }
+            if int(&event["sequence"], "INVALID_SEQUENCE", 1)? != *sequence {
+                return Err(JournalIntegrityError::reject("SEQUENCE_GAP"));
+            }
+            let expected_prev = state.records.last().map(|record| record.event_sha256.clone());
+            if event["previous_event_sha256"] != json!(expected_prev) {
+                return Err(JournalIntegrityError::reject("CHAIN_BROKEN"));
+            }
+            let digest = sha(&event["event_sha256"], "INVALID_DIGEST")?;
+            let mut body = event.as_object().unwrap().clone();
+            body.remove("event_sha256");
+            if sha256_canonical(&Value::Object(body))
+                .map_err(|_| JournalIntegrityError::reject("DIGEST_MISMATCH"))?
+                != digest
+            {
+                return Err(JournalIntegrityError::reject("DIGEST_MISMATCH"));
+            }
+            let kind = event["kind"]
+                .as_str()
+                .filter(|kind| KINDS.contains(kind))
+                .ok_or_else(|| JournalIntegrityError::reject("INVALID_EVENT_KIND"))?;
+            self.apply(&mut state, &event)?;
+            if !event["evidence_binding"].is_null() {
+                return Err(JournalIntegrityError::reject("EVIDENCE_BINDING_MISMATCH"));
+            }
+            let mut body = self.receipt_body(&event, &raw, "COMMITTED");
+            let receipt_digest = if !receipts.contains(sequence) {
+                if !tail {
+                    return Err(JournalIntegrityError::reject("RECEIPT_MISSING"));
+                }
+                return Err(JournalIntegrityError::block("RECEIPT_PENDING"));
+            } else {
+                let (_, receipt) =
+                    self.read_record(&self.receipt_path(*sequence)?, tail, true)?;
+                let receipt_digest = sha(
+                    receipt.get("receipt_sha256").unwrap_or(&Value::Null),
+                    "INVALID_DIGEST",
+                )?;
+                let mut receipt_body = receipt.as_object().unwrap().clone();
+                receipt_body.remove("receipt_sha256");
+                if sha256_canonical(&Value::Object(receipt_body))
+                    .map_err(|_| JournalIntegrityError::reject("RECEIPT_DIGEST_MISMATCH"))?
+                    != receipt_digest
+                {
+                    return Err(JournalIntegrityError::reject("RECEIPT_DIGEST_MISMATCH"));
+                }
+                if receipt["mode"] == json!("RECOVERED") {
+                    let (snapshot_raw, _) =
+                        self.read_record(&self.recovery_path(*sequence)?, tail, false)?;
+                    if snapshot_raw != raw {
+                        return Err(JournalIntegrityError::reject("RECOVERY_SNAPSHOT_MISMATCH"));
+                    }
+                    let recovery = receipt.get("recovery_evidence").unwrap_or(&Value::Null);
+                    let recovered_at =
+                        receipt.get("recovery_decision_at").unwrap_or(&Value::Null);
+                    if !recovery.is_null() {
+                        // Authenticated recovery reconciliation wires in
+                        // with the Layer 4 evidence evaluators.
+                        return Err(JournalIntegrityError::reject("INVALID_RECOVERY"));
+                    }
+                    if !recovered_at.is_null() {
+                        return Err(JournalIntegrityError::block(
+                            "RECOVERY_REQUIRES_RECONCILIATION",
+                        ));
+                    }
+                    body = self.receipt_body(&event, &raw, "RECOVERED");
+                } else if self.recovery_path(*sequence)?.exists() {
+                    return Err(JournalIntegrityError::reject("UNEXPECTED_RECOVERY_SNAPSHOT"));
+                }
+                let mut receipt_body = receipt.as_object().unwrap().clone();
+                receipt_body.remove("receipt_sha256");
+                if Value::Object(receipt_body) != body {
+                    return Err(JournalIntegrityError::reject("RECEIPT_MISMATCH"));
+                }
+                Some(receipt_digest)
+            };
+            state.records.push(JournalRecord {
+                sequence: *sequence,
+                fencing_epoch: event["fencing_epoch"].as_i64().unwrap_or(0),
+                previous_event_sha256: expected_prev,
+                event_sha256: digest,
+                canonical_bytes: raw,
+                kind: kind.to_string(),
+                receipt_sha256: receipt_digest,
+            });
+        }
+        Ok(state)
+    }
+
+    pub fn replay(&self) -> Result<ReplayState, JournalIntegrityError> {
+        let state = self.scan()?;
+        Ok(ReplayState {
+            records: state.records,
+            max_epoch: state.max_epoch,
+            unresolved: Vec::new(),
+        })
+    }
+
+    fn write(
+        &self,
+        path: &Path,
+        raw: &[u8],
+        failure: &str,
+        exclusive_event: bool,
+    ) -> Result<(), JournalIntegrityError> {
+        if raw.len() > MAX_RECORD_BYTES {
+            return Err(JournalIntegrityError::block("RECORD_LIMIT"));
+        }
+        let conflict_or = |error: JournalIntegrityError| {
+            if exclusive_event && path.exists() {
+                JournalIntegrityError::reject("CAS_SEQUENCE_CONFLICT")
+            } else {
+                error
+            }
+        };
+        verify_path_containment(path, &self.root).map_err(|error| {
+            conflict_or(JournalIntegrityError::from(error))
+        })?;
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|_| {
+                conflict_or(JournalIntegrityError::block(failure))
+            })?;
+        }
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+            .map_err(|_| conflict_or(JournalIntegrityError::block(failure)))?;
+        use std::io::Write;
+        file.write_all(raw).map_err(|_| {
+            if exclusive_event {
+                JournalIntegrityError::block("PARTIAL_APPEND")
+            } else {
+                JournalIntegrityError::block(failure)
+            }
+        })?;
+        file.sync_all().map_err(|_| {
+            if exclusive_event {
+                JournalIntegrityError::block("PARTIAL_APPEND")
+            } else {
+                JournalIntegrityError::block(failure)
+            }
+        })?;
+        Ok(())
+    }
+
+    pub fn commit_cas(
+        &self,
+        expected_sequence: i64,
+        expected_prev_sha: Option<&str>,
+        fencing_epoch: i64,
+        payload: &Value,
+        kind: &str,
+        decision_at: Option<&str>,
+    ) -> Result<JournalRecord, JournalIntegrityError> {
+        int(&json!(expected_sequence), "INVALID_SEQUENCE", 1)?;
+        int(&json!(fencing_epoch), "INVALID_FENCING_EPOCH", 0)?;
+        if let Some(previous) = expected_prev_sha {
+            sha(&json!(previous), "INVALID_DIGEST")?;
+        }
+        let mut state = self.scan()?;
+        if expected_sequence != state.records.len() as i64 + 1 {
+            return Err(JournalIntegrityError::reject("CAS_SEQUENCE_CONFLICT"));
+        }
+        let previous = state.records.last().map(|record| record.event_sha256.clone());
+        if expected_prev_sha != previous.as_deref() {
+            return Err(JournalIntegrityError::reject("CAS_DIGEST_CONFLICT"));
+        }
+        if !KINDS.contains(&kind) {
+            return Err(JournalIntegrityError::reject("INVALID_EVENT_KIND"));
+        }
+        let snapshot = canonicalize(payload)
+            .map_err(|_| JournalIntegrityError::reject("INVALID_PAYLOAD"))?;
+        let snapshot = parse_ijson(&snapshot)
+            .map_err(|_| JournalIntegrityError::reject("INVALID_PAYLOAD"))?;
+        object(&snapshot, "INVALID_PAYLOAD")?;
+        let mut event = json!({
+            "record_type": "journal_event",
+            "journal_format": JOURNAL_FORMAT,
+            "project_id": self.root.project_id(),
+            "journal_id": self.journal_id,
+            "sequence": expected_sequence,
+            "previous_event_sha256": previous,
+            "fencing_epoch": fencing_epoch,
+            "kind": kind,
+            "decision_at": decision_at,
+            "context": null,
+            "payload": snapshot,
+            "evidence_binding": null,
+        });
+        if kind != "LOCAL" {
+            // Governance publication requires a loader-admitted decision
+            // context; the trusted admission adapter wires in at Layer 4.
+            return Err(JournalIntegrityError::block("ADMITTED_CONTEXT_MISSING"));
+        }
+        self.apply(&mut state, &event)?;
+        event["event_sha256"] = json!(sha256_canonical(&event)
+            .map_err(|_| JournalIntegrityError::reject("INVALID_PAYLOAD"))?);
+        let raw = canonicalize(&event)
+            .map_err(|_| JournalIntegrityError::reject("INVALID_PAYLOAD"))?;
+        let mut body = self.receipt_body(&event, raw.as_bytes(), "COMMITTED");
+        body["receipt_sha256"] = json!(sha256_canonical(&body)
+            .map_err(|_| JournalIntegrityError::reject("INVALID_PAYLOAD"))?);
+        let receipt_raw = canonicalize(&body)
+            .map_err(|_| JournalIntegrityError::reject("INVALID_PAYLOAD"))?;
+        self.write(
+            &self.event_path(expected_sequence)?,
+            raw.as_bytes(),
+            "EVENT_WRITE_FAILED",
+            true,
+        )?;
+        self.write(
+            &self.receipt_path(expected_sequence)?,
+            receipt_raw.as_bytes(),
+            "RECEIPT_WRITE_FAILED",
+            false,
+        )?;
+        Ok(JournalRecord {
+            sequence: expected_sequence,
+            fencing_epoch,
+            previous_event_sha256: previous,
+            event_sha256: event["event_sha256"].as_str().unwrap().to_string(),
+            canonical_bytes: raw.into_bytes(),
+            kind: kind.to_string(),
+            receipt_sha256: body["receipt_sha256"].as_str().map(str::to_string),
+        })
+    }
+
+    pub fn check_integrity(&self) -> Vec<Finding> {
+        let finding = |status: Status, evidence: Vec<String>, message: &str| Finding {
+            rule: "I-07".to_string(),
+            status,
+            evidence,
+            message: message.to_string(),
+        };
+        let state = match self.replay() {
+            Ok(state) => state,
+            Err(error) => {
+                return vec![finding(
+                    if error.exit_code == 3 {
+                        Status::Blocked
+                    } else {
+                        Status::Fail
+                    },
+                    vec![error.reason],
+                    &error.message,
+                )];
+            }
+        };
+        if state.records.is_empty() {
+            return vec![finding(
+                Status::Blocked,
+                vec!["journal_empty_or_absent".to_string()],
+                "Journal empty or absent",
+            )];
+        }
+        if !state.unresolved.is_empty() {
+            return vec![Finding {
+                rule: "I-09".to_string(),
+                status: Status::Blocked,
+                evidence: state
+                    .unresolved
+                    .iter()
+                    .map(|(request, sequence)| {
+                        format!("sequence={sequence};provider_request_id={request}")
+                    })
+                    .collect(),
+                message: "Recorded provider requests require authenticated reconciliation"
+                    .to_string(),
+            }];
+        }
+        vec![finding(
+            Status::Pass,
+            vec![
+                format!("total_events={}", state.records.len()),
+                format!("last_sha={}", state.records.last().unwrap().event_sha256),
+            ],
+            "Entire immutable event/receipt chain verified; hashes are not authentication",
+        )]
     }
 }

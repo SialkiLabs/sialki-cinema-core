@@ -4,7 +4,29 @@ use std::path::Path;
 
 use rusqlite::{params, Connection, OptionalExtension};
 
-use crate::journal;
+use crate::journal::hex;
+
+// The SQLite runtime row chain predates the cinema-cas-v1 governance
+// journal. Its prev column is NOT NULL, so genesis stays 64 zeros here.
+const GENESIS_PREV: &str = "0000000000000000000000000000000000000000000000000000000000000000";
+
+fn entry_hash(
+    prev: &str,
+    project_id: &str,
+    actor: &str,
+    action: &str,
+    payload_sha256: &str,
+    created_at_unix: i64,
+) -> String {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    for field in [prev, project_id, actor, action, payload_sha256] {
+        h.update(field.as_bytes());
+        h.update(b"\n");
+    }
+    h.update(created_at_unix.to_le_bytes());
+    hex(&h.finalize())
+}
 
 pub struct NewArtifact<'a> {
     pub artifact_id: &'a str,
@@ -105,8 +127,8 @@ impl Ledger {
                 |row| row.get(0),
             )
             .optional()?
-            .unwrap_or_else(|| journal::GENESIS_PREV.to_string());
-        let hash = journal::entry_hash(
+            .unwrap_or_else(|| GENESIS_PREV.to_string());
+        let hash = entry_hash(
             &prev,
             project_id,
             actor,
@@ -129,7 +151,7 @@ impl Ledger {
              FROM work_journal WHERE project_id = ?1 ORDER BY sequence ASC",
         )?;
         let mut rows = stmt.query(params![project_id])?;
-        let mut expected_prev = journal::GENESIS_PREV.to_string();
+        let mut expected_prev = GENESIS_PREV.to_string();
         while let Some(row) = rows.next()? {
             let actor: String = row.get(0)?;
             let action: String = row.get(1)?;
@@ -141,7 +163,7 @@ impl Ledger {
                 return Ok(false);
             }
             let recomputed =
-                journal::entry_hash(&prev, project_id, &actor, &action, &payload, created);
+                entry_hash(&prev, project_id, &actor, &action, &payload, created);
             if recomputed != hash {
                 return Ok(false);
             }
@@ -228,6 +250,16 @@ mod tests {
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].0, "a1");
         assert!(hits[0].2.contains("[lantern]"));
+    }
+
+    #[test]
+    fn entry_hash_is_deterministic_and_field_sensitive() {
+        let a = entry_hash(GENESIS_PREV, "p1", "seat-0", "draft.submit", "ab", 100);
+        let b = entry_hash(GENESIS_PREV, "p1", "seat-0", "draft.submit", "ab", 100);
+        let c = entry_hash(GENESIS_PREV, "p1", "seat-0", "draft.submit", "ac", 100);
+        assert_eq!(a, b);
+        assert_ne!(a, c);
+        assert_eq!(a.len(), 64);
     }
 
     #[test]

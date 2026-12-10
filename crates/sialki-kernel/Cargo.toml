@@ -12,4 +12,7 @@ serde.workspace = true
 serde_json.workspace = true
 quick-xml.workspace = true
 regex.workspace = true
+jsonschema.workspace = true
 sialki-proto.workspace = true
+icu_normalizer.workspace = true
+icu_casemap.workspace = true

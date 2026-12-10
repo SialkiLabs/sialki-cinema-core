@@ -1,0 +1,527 @@
+//! Indexed offline evidence admission across candidate and installation
+//! boundaries.
+//!
+//! The installation trust index is operator controlled, never supplied by
+//! a candidate. Hash pins establish exact admitted bytes, not signatures
+//! or consent. No trust entries are auto created. A missing context is
+//! unevaluable (None); an invalid supplied context fails closed as
+//! CONTEXT_INVALID with exit 3, while containment errors propagate
+//! unchanged.
+
+use crate::canonical::{canonicalize, parse_ijson, sha256_bytes, sha256_canonical};
+use crate::gates::containment::{
+    read_contained_bytes, ContainmentError, ProjectRoot, MAX_CONTAINED_BYTES,
+};
+use crate::gates::digests::check_digests;
+use crate::gates::report::Status;
+use crate::gates::schemas::KernelSchemas;
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, HashSet};
+use std::path::Path;
+
+const ID_KEYS: [&str; 13] = [
+    "approval_id",
+    "rights_record_id",
+    "tombstone_id",
+    "evidence_id",
+    "journal_id",
+    "bible_id",
+    "safety_review_id",
+    "manifest_id",
+    "certification_id",
+    "request_id",
+    "packet_id",
+    "review_id",
+    "claim_id",
+];
+
+const REVISION_KEYS: [&str; 5] = [
+    "project_id",
+    "artifact_id",
+    "revision_id",
+    "content_sha256",
+    "dependency_manifest_sha256",
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct DecisionTime {
+    year: u32,
+    month: u32,
+    day: u32,
+    hour: u32,
+    minute: u32,
+    second: u32,
+    micro: u32,
+}
+
+fn decision_time_pattern() -> &'static regex::Regex {
+    static PATTERN: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    PATTERN.get_or_init(|| {
+        regex::Regex::new(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z$")
+            .expect("static decision time pattern")
+    })
+}
+
+pub fn decision_time(value: &str) -> Result<DecisionTime, String> {
+    let invalid = || {
+        "Decision timestamps require UTC-Z and at most six fractional digits".to_string()
+    };
+    if !decision_time_pattern().is_match(value) {
+        return Err(invalid());
+    }
+    let core = &value[..value.len() - 1];
+    let (stamp, fraction) = match core.split_once('.') {
+        Some((stamp, fraction)) => (stamp, fraction),
+        None => (core, ""),
+    };
+    let parts: Vec<u32> = stamp
+        .split(['-', 'T', ':'])
+        .map(|part| part.parse::<u32>().map_err(|_| invalid()))
+        .collect::<Result<_, _>>()?;
+    let [year, month, day, hour, minute, second] = parts[..] else {
+        return Err(invalid());
+    };
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let month_days = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => 0,
+    };
+    if year < 1
+        || day < 1
+        || day > month_days
+        || hour > 23
+        || minute > 59
+        || second > 59
+    {
+        return Err(invalid());
+    }
+    let micro = format!("{fraction:0<6}")
+        .parse::<u32>()
+        .map_err(|_| invalid())?;
+    Ok(DecisionTime {
+        year,
+        month,
+        day,
+        hour,
+        minute,
+        second,
+        micro,
+    })
+}
+
+fn json_object(raw: &[u8]) -> Result<Value, String> {
+    let text = std::str::from_utf8(raw)
+        .map_err(|_| "Indexed records must be UTF-8 JSON".to_string())?;
+    let value = parse_ijson(text)?;
+    if !value.is_object() {
+        return Err("Indexed records must be JSON objects".to_string());
+    }
+    Ok(value)
+}
+
+#[derive(Debug, Clone)]
+pub struct TrustedEvidence {
+    pub canonical_bytes: Vec<u8>,
+    pub raw_sha256: String,
+}
+
+impl TrustedEvidence {
+    pub fn record(&self) -> Value {
+        json_object(&self.canonical_bytes)
+            .expect("admitted evidence bytes are canonical I-JSON")
+    }
+}
+
+#[derive(Debug)]
+pub struct DecisionContext {
+    canonical_bytes: Vec<u8>,
+    raw_sha256: String,
+    indexed_records: Vec<(String, Vec<u8>)>,
+    trusted_evidence: Vec<(String, TrustedEvidence)>,
+    index_authenticated: bool,
+    contained_content: Vec<(String, Vec<u8>)>,
+}
+
+impl DecisionContext {
+    pub fn data(&self) -> Value {
+        json_object(&self.canonical_bytes)
+            .expect("admitted context bytes are canonical I-JSON")
+    }
+
+    pub fn raw_sha256(&self) -> &str {
+        &self.raw_sha256
+    }
+
+    pub fn records(&self) -> Vec<(String, Value)> {
+        self.indexed_records
+            .iter()
+            .map(|(path, raw)| {
+                (
+                    path.clone(),
+                    json_object(raw).expect("indexed bytes are canonical I-JSON"),
+                )
+            })
+            .collect()
+    }
+
+    pub fn graph_complete(&self) -> bool {
+        self.index_authenticated && self.data()["graph_complete"] == json!(true)
+    }
+
+    pub fn evidence(&self, evidence_id: &str) -> Option<&TrustedEvidence> {
+        self.trusted_evidence
+            .iter()
+            .find(|(key, _)| key == evidence_id)
+            .map(|(_, item)| item)
+    }
+
+    pub fn trusted_evidence(&self) -> Vec<(String, Value)> {
+        self.trusted_evidence
+            .iter()
+            .map(|(key, item)| (key.clone(), item.record()))
+            .collect()
+    }
+
+    pub fn record(&self, record_id: &str) -> Option<Value> {
+        let mut matches = Vec::new();
+        for (_, record) in self.records() {
+            let mut keys = vec!["artifact_id"];
+            keys.extend(ID_KEYS);
+            if keys
+                .iter()
+                .any(|key| record.get(*key).and_then(Value::as_str) == Some(record_id))
+            {
+                matches.push(record.clone());
+            }
+            if let Some(items) = record.get("work_items").and_then(Value::as_array) {
+                for item in items {
+                    if item.get("work_item_id").and_then(Value::as_str) == Some(record_id)
+                    {
+                        matches.push(item.clone());
+                    }
+                }
+            }
+        }
+        if matches.len() == 1 {
+            matches.pop()
+        } else {
+            None
+        }
+    }
+
+    pub fn resolve_revision(&self, pointer: &Value) -> Option<Value> {
+        let matches: Vec<Value> = self
+            .records()
+            .into_iter()
+            .map(|(_, record)| record)
+            .filter(|record| {
+                REVISION_KEYS.iter().all(|key| {
+                    pointer.get(*key).is_some() && record.get(*key) == pointer.get(*key)
+                })
+            })
+            .collect();
+        if matches.len() == 1 {
+            Some(matches[0].clone())
+        } else {
+            None
+        }
+    }
+
+    pub fn content_bytes(&self, pointer: &Value) -> Option<&[u8]> {
+        let envelope = self.resolve_revision(pointer)?;
+        let content_path = envelope["content_path"].as_str()?;
+        self.contained_content
+            .iter()
+            .find(|(path, _)| path == content_path)
+            .map(|(_, raw)| raw.as_slice())
+    }
+
+    pub fn content_record(&self, pointer: &Value) -> Option<Value> {
+        json_object(self.content_bytes(pointer)?).ok()
+    }
+}
+
+fn tag_schema(tag: &str) -> Option<(&'static str, Option<&'static str>)> {
+    match tag {
+        "approval" => Some(("approval-and-rights", Some("approval"))),
+        "right" => Some(("approval-and-rights", Some("right"))),
+        "tombstone" => Some(("approval-and-rights", Some("tombstone"))),
+        "runtime_evidence" => Some(("work-journal", Some("runtime_evidence"))),
+        "fact_check_disposition" => {
+            Some(("approval-and-rights", Some("fact_check_disposition")))
+        }
+        "participant_safety_review" => {
+            Some(("approval-and-rights", Some("participant_safety_review")))
+        }
+        "drift_audit" => Some(("production-bible", Some("drift_audit_manifest"))),
+        "audio_certification" => {
+            Some(("production-bible", Some("audio_certification_record")))
+        }
+        "generation_request" => {
+            Some(("production-bible", Some("three_layer_generation_request")))
+        }
+        "blind_packet" => Some(("blind-critic-packet", Some("packet"))),
+        "blind_review" => Some(("blind-critic-packet", Some("review"))),
+        _ => None,
+    }
+}
+
+fn trust_schema() -> Value {
+    let id = json!({
+        "type": "string",
+        "pattern": "^[A-Z][A-Z0-9]*-[A-Za-z0-9][A-Za-z0-9_-]{0,95}$",
+        "maxLength": 110,
+    });
+    let hash = json!({"type": "string", "pattern": "^[a-f0-9]{64}$"});
+    json!({
+        "type": "object", "additionalProperties": false,
+        "required": ["schema_version", "evidence", "contexts"],
+        "properties": {
+            "schema_version": {"const": "1.1.0"},
+            "evidence": {"type": "array", "maxItems": 10000, "uniqueItems": true, "items": {
+                "type": "object", "additionalProperties": false,
+                "required": ["project_id", "evidence_id", "issuer_id", "content_sha256"],
+                "properties": {"project_id": id, "evidence_id": id,
+                               "issuer_id": id, "content_sha256": hash}}},
+            "contexts": {"type": "array", "maxItems": 10000, "uniqueItems": true, "items": {
+                "type": "object", "additionalProperties": false,
+                "required": ["project_id", "content_sha256"],
+                "properties": {"project_id": id, "content_sha256": hash}}},
+        },
+    })
+}
+
+enum AdmitError {
+    Containment(ContainmentError),
+    Invalid,
+}
+
+impl From<ContainmentError> for AdmitError {
+    fn from(error: ContainmentError) -> Self {
+        AdmitError::Containment(error)
+    }
+}
+
+pub fn load_decision_context(
+    root: &ProjectRoot,
+    installation_root: &ProjectRoot,
+    context_path: Option<&Path>,
+) -> Result<Option<DecisionContext>, ContainmentError> {
+    let default_path = root.root_path().join(".cinema-council").join("context.json");
+    let path = context_path.unwrap_or(&default_path);
+    if !path.exists() {
+        return Ok(None);
+    }
+    match admit(root, installation_root, path) {
+        Ok(context) => Ok(Some(context)),
+        Err(AdmitError::Containment(error)) => Err(error),
+        Err(AdmitError::Invalid) => Err(ContainmentError::new(
+            "Runtime context or evidence admission failed",
+            "CONTEXT_INVALID",
+        )),
+    }
+}
+
+fn admit(
+    root: &ProjectRoot,
+    installation_root: &ProjectRoot,
+    path: &Path,
+) -> Result<DecisionContext, AdmitError> {
+    let empty_trust = json!({"schema_version": "1.1.0", "evidence": [], "contexts": []});
+    let trust = if installation_root.real_path() == root.real_path() {
+        // A library check needs no governance authority. Never accept a
+        // project's own trust index as proof for its candidate data.
+        empty_trust
+    } else {
+        let trust_path = installation_root
+            .root_path()
+            .join(".cinema-council")
+            .join("trusted-evidence.json");
+        if trust_path.exists() {
+            let raw = read_contained_bytes(&trust_path, installation_root, MAX_CONTAINED_BYTES)?;
+            json_object(&raw).map_err(|_| AdmitError::Invalid)?
+        } else {
+            empty_trust
+        }
+    };
+    let schemas = KernelSchemas::load().map_err(|_| AdmitError::Invalid)?;
+    if !schemas.validate_value(&trust, &trust_schema()).is_empty() {
+        return Err(AdmitError::Invalid);
+    }
+    let raw_context = read_contained_bytes(path, root, MAX_CONTAINED_BYTES)?;
+    let data = json_object(&raw_context).map_err(|_| AdmitError::Invalid)?;
+    if !schemas
+        .validate(&data, "work-journal", Some("decision_context"))
+        .is_empty()
+        || data["project_id"].as_str() != Some(root.project_id())
+    {
+        return Err(AdmitError::Invalid);
+    }
+    let at = decision_time(data["decision_at"].as_str().ok_or(AdmitError::Invalid)?)
+        .map_err(|_| AdmitError::Invalid)?;
+
+    let mut paths: HashSet<String> = HashSet::new();
+    let mut identities: HashSet<(String, String)> = HashSet::new();
+    let mut records: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut contents: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    let mut total_bytes = raw_context.len();
+    let mut admitted: Vec<(String, TrustedEvidence)> = Vec::new();
+
+    for entry in data["records"].as_array().ok_or(AdmitError::Invalid)? {
+        let relative = entry["path"].as_str().ok_or(AdmitError::Invalid)?;
+        if !paths.insert(relative.to_lowercase()) {
+            return Err(AdmitError::Invalid);
+        }
+        let raw = read_contained_bytes(Path::new(relative), root, MAX_CONTAINED_BYTES)?;
+        if sha256_bytes(&raw) != entry["content_sha256"].as_str().unwrap_or("") {
+            return Err(AdmitError::Invalid);
+        }
+        let record = json_object(&raw).map_err(|_| AdmitError::Invalid)?;
+        if record["project_id"].as_str() != Some(root.project_id()) {
+            return Err(AdmitError::Invalid);
+        }
+        let tag = record.get("record_type").and_then(Value::as_str);
+        let (schema_name, definition) = if let Some(mapped) = tag.and_then(tag_schema) {
+            mapped
+        } else if record.get("kind").is_some() && record.get("artifact_id").is_some() {
+            ("artifact-envelope", None)
+        } else if record.get("bible_id").is_some() {
+            ("production-bible", None)
+        } else if record.get("journal_id").is_some() {
+            ("work-journal", None)
+        } else {
+            return Err(AdmitError::Invalid);
+        };
+        if !schemas.validate(&record, schema_name, definition).is_empty() {
+            return Err(AdmitError::Invalid);
+        }
+        total_bytes += raw.len();
+        if schema_name == "artifact-envelope" {
+            let content_path = record["content_path"].as_str().ok_or(AdmitError::Invalid)?;
+            if !contents.contains_key(content_path) {
+                let bytes =
+                    read_contained_bytes(Path::new(content_path), root, MAX_CONTAINED_BYTES)?;
+                total_bytes += bytes.len();
+                contents.insert(content_path.to_string(), bytes);
+            }
+            let content = &contents[content_path];
+            if check_digests(&record, None, Some(content))
+                .iter()
+                .any(|finding| finding.status != Status::Pass)
+            {
+                return Err(AdmitError::Invalid);
+            }
+            if record["media_type"] == json!("application/json") {
+                let payload = json_object(content).map_err(|_| AdmitError::Invalid)?;
+                if let Some((payload_schema, payload_definition)) = payload
+                    .get("record_type")
+                    .and_then(Value::as_str)
+                    .and_then(tag_schema)
+                {
+                    if payload["project_id"].as_str() != Some(root.project_id())
+                        || !schemas
+                            .validate(&payload, payload_schema, payload_definition)
+                            .is_empty()
+                    {
+                        return Err(AdmitError::Invalid);
+                    }
+                }
+            }
+        }
+        if total_bytes > MAX_CONTAINED_BYTES {
+            return Err(AdmitError::Invalid);
+        }
+        let label = tag.unwrap_or(schema_name).to_string();
+        let identity = if record.get("artifact_id").is_some() {
+            Some((
+                label,
+                format!(
+                    "{}@{}",
+                    record["artifact_id"].as_str().unwrap_or(""),
+                    record["revision_id"].as_str().unwrap_or("")
+                ),
+            ))
+        } else {
+            ID_KEYS
+                .iter()
+                .find(|key| record.get(**key).is_some())
+                .map(|key| {
+                    (
+                        label.clone(),
+                        record[*key].as_str().unwrap_or("").to_string(),
+                    )
+                })
+        };
+        let identity = identity.ok_or(AdmitError::Invalid)?;
+        if !identities.insert(identity) {
+            return Err(AdmitError::Invalid);
+        }
+        records.push((
+            relative.to_string(),
+            canonicalize(&record)
+                .map_err(|_| AdmitError::Invalid)?
+                .into_bytes(),
+        ));
+        if tag == Some("runtime_evidence") {
+            let mut body = record.as_object().ok_or(AdmitError::Invalid)?.clone();
+            body.remove("content_sha256");
+            if sha256_canonical(&Value::Object(body)).map_err(|_| AdmitError::Invalid)?
+                != record["content_sha256"].as_str().unwrap_or("")
+            {
+                return Err(AdmitError::Invalid);
+            }
+            let checked =
+                decision_time(record["checked_at"].as_str().ok_or(AdmitError::Invalid)?)
+                    .map_err(|_| AdmitError::Invalid)?;
+            if checked > at {
+                return Err(AdmitError::Invalid);
+            }
+            if let Some(expiry) = record["expires_at"].as_str() {
+                if decision_time(expiry).map_err(|_| AdmitError::Invalid)? <= at {
+                    return Err(AdmitError::Invalid);
+                }
+            }
+            let pin = json!({
+                "project_id": root.project_id(),
+                "evidence_id": record["evidence_id"],
+                "issuer_id": record["issuer_id"],
+                "content_sha256": sha256_bytes(&raw),
+            });
+            if trust["evidence"]
+                .as_array()
+                .ok_or(AdmitError::Invalid)?
+                .contains(&pin)
+            {
+                admitted.push((
+                    record["evidence_id"].as_str().ok_or(AdmitError::Invalid)?.to_string(),
+                    TrustedEvidence {
+                        canonical_bytes: canonicalize(&record)
+                            .map_err(|_| AdmitError::Invalid)?
+                            .into_bytes(),
+                        raw_sha256: sha256_bytes(&raw),
+                    },
+                ));
+            }
+        }
+    }
+
+    let raw_sha256 = sha256_bytes(&raw_context);
+    let context_pin = json!({"project_id": root.project_id(), "content_sha256": raw_sha256});
+    let index_authenticated = trust["contexts"]
+        .as_array()
+        .ok_or(AdmitError::Invalid)?
+        .contains(&context_pin);
+    Ok(DecisionContext {
+        canonical_bytes: canonicalize(&data)
+            .map_err(|_| AdmitError::Invalid)?
+            .into_bytes(),
+        raw_sha256,
+        indexed_records: records,
+        trusted_evidence: admitted,
+        index_authenticated,
+        contained_content: contents.into_iter().collect(),
+    })
+}

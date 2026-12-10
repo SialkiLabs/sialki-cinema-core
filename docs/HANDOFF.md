@@ -7,17 +7,17 @@ Cold resume entry point. Read [AGENTS.md](../AGENTS.md) (six laws) and
 
 Phase 1 Step 1 (repository bootstrap) is COMPLETE and pushed. Phase 1
 Step 2a (the deterministic script, interchange, containment and report
-gate pipeline) is COMPLETE, clean room ported and fully verified. Work is
-PAUSED for founder review. Phase 1 Step 2b (the admission validator
-subsystem) is STAGED and not started; it needs its own dependency ordered
-blueprint before porting (see below).
+gate pipeline) is COMPLETE and pushed. Phase 1 Step 2b (the admission
+validator subsystem) is COMPLETE, clean room ported and locally verified
+against the frozen oracle. Work is PAUSED for founder review before
+Phase 1 Step 3 (authenticated IPC and `sialki-mcp` wiring).
 
 - Repository: `SialkiLabs/sialki-cinema-core`, visibility PRIVATE,
   default branch `main`.
 - Bootstrap commit: `e931584f5cf86cdedd7187fe368e486b336c3354`.
-- Step 2a commit: `762ac45a06754d616ff1d04eb9c939fec3062b6e`
-  (37 files, deterministic gate pipeline plus Law 5 sweep and proto
-  regeneration).
+- Step 2a commit: `762ac45a06754d616ff1d04eb9c939fec3062b6e`.
+- Step 2b commit: recorded in the follow up docs commit (hash and CI
+  status are filled there after the push, mirroring the Step 2a pattern).
 - Local path: `C:\Users\Getko\SIALKI-LABS\sialki-cinema-core`. The parent
   workspace excludes this directory via its local `.git/info/exclude`;
   it is not a submodule and does not dirty the parent repo.
@@ -30,7 +30,7 @@ blueprint before porting (see below).
 | Tool | Version | Notes |
 |---|---|---|
 | git | 2.55.0.windows.3 | |
-| rustc / cargo | 1.98.0 | pinned by `rust-toolchain.toml` |
+| rustc / cargo | 1.98.0 | pinned by `rust-toolchain.toml`, edition 2021 |
 | go | go1.27.0 windows/amd64 | `CGO_ENABLED=0` default |
 | buf | v1.76.0 | installed via `go install` |
 | task | v3.55.0 | installed via `go install` |
@@ -39,29 +39,42 @@ blueprint before porting (see below).
 buf and task live in `%USERPROFILE%\go\bin`; add that directory to PATH
 or invoke with the full path.
 
-## What Step 2a Delivered (clean room, oracle exact)
+## What Step 2b Delivered (clean room, oracle exact)
 
-All modules live in `crates/sialki-kernel/src/`. Each was ported test
-first (watched fail, minimal code, watched pass) from observed oracle
-behavior, never copied source.
+All modules live in `crates/sialki-kernel/src/gates/` unless noted. Each
+was ported test first (watched fail, minimal code, watched pass) from
+observed oracle behavior, never copied source. Only schemas and
+deterministic fixtures are copied byte frozen.
 
 | Module | Responsibility |
 |---|---|
-| `canonical.rs` | RFC 8785 JCS canonicalizer, I-JSON parse limits, exact ECMAScript number serialization |
-| `gates/report.rs` | 14 key report contract, exit precedence 0/2/3, strict WARN to FAIL, decision hash |
-| `gates/fountain.rs` | Fountain parser with source spans, dual dialogue, page labels, lint (CAMERA-001/002, EMDASH-001), separate hyphen hygiene advisory |
-| `gates/fdx.rs` | Hardened FDX ingest: security before well formedness, byte/element/depth bounds, closed subset map |
-| `gates/roundtrip.rs` | SequenceMatcher port, PRESERVED / TRANSFORMED_WITH_MAP / LOST classification under the documented map |
-| `gates/paginator.rs` | Declared versioned pagination profile, explicit ESTIMATE discipline |
-| `gates/containment.rs` | I-01 path security: lexical hazards, UNC / drive relative / ADS / reserved names, realpath escape, closed allowlist, bounded reads, cross project exit 2 |
-| `gates/runner.rs` | Script preflight and interchange runners: byte exact candidate pins, dependency manifests, order preserving evidence dedup |
+| `schemas.rs` | Nine byte frozen kernel schemas, Draft 2020-12 validation, offline only, 1.0.0 alias registry, remote retrieval denied |
+| `context.rs` | `.cinema-council/context.json` admission: installation trust index, contained pinned reads, closed per record admission, digest and typed payload checks, identity dedup, evidence self commitment and expiry, 64 MiB cap, fail closed CONTEXT_INVALID |
+| `identity.rs` | Revision pointer/key/reference checks and ID prefix families shared by every later layer |
+| `digests.rs` | I-02 content and dependency manifest digest gates |
+| `journal.rs` (src) | `cinema-cas-v1` canonical JSON chain: zero padded sequences, genesis None, event hash over canonical JSON minus event_sha256, gapless from 1, exclusive create CAS commit, I-07/I-09 integrity |
+| `routing.rs` | I-18 manifest DAG, phase order, budget and measurement machinery; tokenizer absent reports BLOCKED |
+| `blind.rs` | I-10 blind packet construction/validation: contained pointers, leakage and forbidden channel scans, three self hash commitments, synthetic rejection exit 2, incomplete context exit 3 |
+| `rational.rs` | Exact i128 rational frame arithmetic (gcd normalized, checked_add/checked_mul), never floating point |
+| `ranges.rs` | I-11 span/source binding and exact revision checks plus shared finding/finish/closed_bible helpers |
+| `approvals.rs` | I-04 human approval and authenticated human gates |
+| `revocation.rs` | I-06 revision revocation gate |
+| `rights.rs` | I-05 rights and consent clearance gate |
+| `causality.rs` | I-12 causality and source evidence gate |
+| `continuity.rs` | I-13 continuity and anchor gate |
+| `formats.rs` | I-15 format truth: documentary, stage play, commercial hybrid |
+| `timing.rs` | I-16 storyboard/animatic field closure, contiguous v1.1 sequence, rational duration totals, drift audit, WAV audio shape, LUFS, generation request |
+| `bible.rs` | I-14 lifecycle readiness orchestrator: locked locks, department reviews, AI completeness, exit 0/2/3 |
+| `continuity_export.rs` | I-17 change note preservation across two closed revisions; genuine I-17/I-11/I-13/I-04 FAIL rows |
+| `sidecar.rs` | Sidecar contract: revision admission, locked Bible resolution, parsed source span map, distinct sidecar Finding shape |
+| `narrative.rs` | Narrative ledger gate: StoryGraph barriers/transitive reduction/reachability budget, state history, beat dispositions (NAR-01/02/03, BEAT-01); VOICE-01 UNTESTED |
 
 ## Verification Results (exact commands, observed outcomes)
 
 | Command | Result |
 |---|---|
 | `cargo clippy --workspace --all-targets -- -D warnings` | PASS, zero warnings |
-| `cargo test --workspace` | PASS: 100 kernel tests, 0 failed, 0 ignored |
+| `cargo test --workspace` | PASS: 294 kernel tests, 0 failed, 0 ignored |
 | `CGO_ENABLED=0 go vet ./...` (in `go/`) | PASS |
 | `CGO_ENABLED=0 go test ./...` (in `go/`) | PASS: sialki-mcp, catalog, hostconfig |
 | `CGO_ENABLED=0 go test -race` | IMPOSSIBLE: `-race requires cgo` |
@@ -69,25 +82,52 @@ behavior, never copied source.
 | Oracle `git status --porcelain` at finish | EMPTY (clean) |
 | Em/en dash scan of authored prose | ZERO U+2014/U+2013 outside byte frozen fixtures |
 
-### Kernel Test Inventory (100 total)
+### Kernel Test Inventory (294 total)
 
 | Test binary | Count |
 |---|---|
-| unit (`src/lib.rs`) | 8 |
+| unit (`src/lib.rs`) | 12 |
+| `bible_causality` | 7 |
+| `bible_continuity` | 7 |
+| `bible_continuity_export` | 6 |
+| `bible_formats` | 5 |
+| `bible_ranges` | 9 |
+| `bible_readiness` | 4 |
+| `bible_timing` | 6 |
+| `blind_packet` | 13 |
 | `canonical_boundaries` | 6 |
 | `canonical_vectors` (golden RFC 8785) | 5 |
 | `containment` | 15 |
+| `context_admission` | 25 |
+| `digest_helpers` | 4 |
+| `digests_gate` | 10 |
 | `fdx_ingest` | 11 |
 | `fountain_parser` | 12 |
 | `golden_fixtures` | 5 |
+| `governance_gates` | 18 |
+| `identity_helpers` | 12 |
 | `interchange` | 8 |
+| `journal_chain` | 22 |
+| `narrative_ledger` | 15 |
 | `report_contract` | 16 |
+| `routing_gate` | 16 |
+| `schema_foundation` | 11 |
 | `script_runner` | 11 |
 | `sqlite_runtime` | 3 |
 
+Real FAIL/BLOCKED rows are proven for I-01 through I-18 (context
+admission, digests, approvals, rights, revocation, journal integrity,
+blind packet, ranges, causality, continuity, bible readiness, format
+truth, timing, continuity export, routing) and for the narrative
+NAR-01/02/03 and BEAT-01 rules. Positive tests include populated valid
+contexts with `graph_complete: true` and an authenticated installation
+pin (exit 0), alongside fail closed canaries (exit 2 VALIDATION_FAIL,
+exit 3 BLOCKED). VOICE-01 and the narrative motivation rules report
+UNTESTED, never PASS.
+
 `sqlite_runtime` proves the bundled SQLite meets the 3.54.1 floor and
 that WAL journal mode and FTS5 full text search are available at runtime.
-`golden_fixtures` verifies all 18 fixtures byte for byte against
+`golden_fixtures` verifies all 19 fixtures byte for byte against
 `MANIFEST.sha256`, parses every JSON fixture as I-JSON, and exercises the
 two frozen Fountain fixtures through the runner (clean PASS, em dash
 FAIL).
@@ -98,8 +138,9 @@ CI workflow: `.github/workflows/ci.yml`.
 
 ## Golden Fixtures
 
-`testdata/golden-083c784/` holds 18 byte frozen files copied read only
-from the oracle: 9 kernel schemas, 4 benchmark schemas, 2 hook templates,
+`testdata/golden-083c784/` holds 19 byte frozen files copied read only
+from the oracle: 9 kernel schemas, 1 routing manifest contract
+(`SKILL_ROUTING_MANIFEST.json`), 4 benchmark schemas, 2 hook templates,
 2 Fountain preflight fixtures, 1 RFC 8785 vectors file. Every copy is
 SHA-256 compared against its origin; `MANIFEST.sha256` records origin
 path and digest per file. `.gitattributes` marks the tree `-text` so line
@@ -108,38 +149,6 @@ endings never change.
 Exception to the dash law: `preflight_emdash.fountain` intentionally
 contains an em dash (the negative fixture for LINT-EMDASH-001). Byte
 freeze outranks the dash law for fixtures.
-
-## Step 2b Scope (STAGED, not started)
-
-The admission validators are not isolated gates. In the oracle they form
-one interconnected subsystem that loads a cross artifact decision context
-(`.cinema-council/context.json`) through a context admission layer:
-
-- `bible.py` (I-14) depends on `context`, `ranges`, `approvals`,
-  `causality`, `continuity`, `formats`, `timing`, `rights`.
-- `narrative.py` (I-17, 744 lines) fails closed with CONTEXT_INVALID when
-  the decision context is empty or incomplete.
-- `routing.py` (I-18), `blind.py` (blind packet), `storyboard_cli.py`,
-  and the `journal.py` hash chain gate (I-07 / I-09, 946 lines) share the
-  same context, graph and identity foundations.
-
-Observed fail closed behavior: when the decision context carries an empty
-records list and `graph_complete=false`, admission raises
-`ContainmentError CONTEXT_INVALID` and every context dependent gate
-reports I-01 BLOCKED exit 3 even if its fixture passes schema validation.
-Format only gates (script, interchange) do not load decision context and
-yield genuine PASS or VALIDATION_FAIL. This is correct fail closed
-behavior, not a fixture defect.
-
-Known deviation to resolve in Step 2b: the current kernel
-`journal.rs` primitive uses a simplified newline delimited hash, NOT the
-oracle canonical JSON chain (`cinema-cas-v1`, genesis
-`previous_event_sha256=None`, event hash over canonical JSON minus
-`event_sha256`, gapless sequences from 1). Step 2b must port the oracle
-chain semantics and the context admission layer together.
-
-Step 2b requires a dependency ordered blueprint and founder sign off on
-scope and sequence before porting, per the constitution.
 
 ## Decisions Made (founder approved)
 
@@ -164,12 +173,37 @@ scope and sequence before porting, per the constitution.
    linked files and canonicalizes both sides of the escape check. Full
    ancestor handle pinning (Windows no share handles, POSIX O_NOFOLLOW
    dirfd walks) lands with the authenticated kerneld IPC step.
+8. Step 2b narrative Unicode: faithful NFKC normalization and full
+   Unicode casefold for speaker name matching use `icu_normalizer` and
+   `icu_casemap` (pure Rust, no C FFI), added as workspace dependencies.
+   Rust std provides neither; the oracle uses Python
+   `unicodedata.normalize("NFKC", ...)` plus `str.casefold()`.
+9. Step 2b rational arithmetic methods are named `checked_add` and
+   `checked_mul` (they return Result on overflow), matching the std
+   checked arithmetic convention rather than the std::ops traits.
 
 ## NOT Done (honest scope list)
 
-- Admission validator subsystem (Phase 1 Step 2b): bible, narrative,
-  storyboard, blind packet, routing, journal canonical chain, context
-  admission layer.
+- Journal governance semantic admission: the oracle structural branch
+  depends on the lease, state, effects and dispatch gate subsystems,
+  which are outside the Step 2b layer list. Governance events fail closed
+  (ADMITTED_CONTEXT_MISSING / HISTORICAL_CONTEXT_MISSING, BLOCKED) and
+  full semantic admission is deferred to the step that ports those
+  subsystems.
+- `dispatch_gate.py` (dispatch store gate), production plan gate and
+  closure gate: unported; anything needing them fails closed.
+- Full declaration aware I-01 identity gate and I-03 whole graph gate:
+  the shared identity resolution helpers are ported; the standalone gates
+  remain unported.
+- Routing library pins (286 files, 69 skills, 217 references) are engine
+  installation owned; Core ships the measurement machinery with
+  installation owned approved baselines. Skill packs arrive in Phase 4.
+  With no tokenizer the handoff budget check reports I-18 BLOCKED.
+- Blind read receipt Ed25519 host confinement verification lands with
+  Step 3 IPC.
+- VOICE-01 narrative voice sampling: UNTESTED (Python MT19937 PRNG not
+  ported). Narrative beat disposition exception path is ported but has no
+  dedicated negative test yet.
 - Authenticated local IPC (Named Pipe / UDS); kerneld only opens the ledger.
 - Seat token brokering over IPC; `sialki connect` host config writers.
 - Cloud relay (Phase 2), Typst PDF crate (Phase 2), Loro CRDT crate and
@@ -187,13 +221,11 @@ scope and sequence before porting, per the constitution.
   (2m32s), ubuntu-latest SUCCESS (1m9s), macos-latest SUCCESS (1m6s),
   including Buf lint, drift check, clippy deny warnings, Rust tests, Go
   vet, pure Go build purity and the race detector on all three platforms.
-  Only annotation is a Node.js 20 deprecation notice on the actions
-  runners (not a code defect).
+- Step 2b: recorded in the follow up docs commit after the push.
 
 ## Next Concrete Step
 
-Founder review of the verified Step 2a pipeline. Then approve a Step 2b
-blueprint for the admission validator subsystem (context admission layer
-first, then journal canonical chain, then bible / narrative / routing /
-blind / storyboard). After Step 2b, Phase 1 Step 3 wires authenticated
-IPC and `sialki-mcp` to the kernel gates.
+Founder review of the verified Step 2b admission validator subsystem.
+Then approve Phase 1 Step 3: authenticated local IPC (Named Pipe / UDS)
+and wiring `sialki-mcp` to the kernel gates, including blind read receipt
+host confinement verification and seat token brokering.

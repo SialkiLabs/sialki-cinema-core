@@ -404,3 +404,16 @@ impl PartialOrd for BigUint {
         Some(self.cmp(other))
     }
 }
+pub fn sha256_bytes(raw: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(raw);
+    let mut out = String::with_capacity(64);
+    for byte in digest {
+        out.push_str(&format!("{byte:02x}"));
+    }
+    out
+}
+
+pub fn sha256_canonical(value: &Value) -> Result<String, CanonError> {
+    Ok(sha256_bytes(canonicalize(value)?.as_bytes()))
+}
