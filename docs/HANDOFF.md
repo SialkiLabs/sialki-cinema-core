@@ -64,6 +64,33 @@ Markdown review, build monitoring and commit messages.
 | `GOOS=linux GOARCH=386 CGO_ENABLED=0 go test -c -o ../target/clearance-ipc-linux-386.test ./internal/ipc` in `go/` | PASS. The Linux 386 IPC test binary compiled |
 | `git diff --check` and scan of authored prose and comments | PASS. Zero em dashes, en dashes or unnecessary prose hyphens |
 
+### Clearance CI results
+
+The initial clearance commit was
+`454cedf57ec8de2d94a7517fff9052877c2526f1).
+[CI run 48861234694](https://github.com/SialkiLabs/sialki-cinema-core/actions/runs/48861234694)
+passed on all three platforms. The final code commit
+`5184d04036b0e4d086e8b4f1cf7a0da214e02c7d` preserves the full Linux
+filesystem type width.
+[CI run 48861771678](https://github.com/SialkiLabs/sialki-cinema-core/actions/runs/48861771678)
+passed on all three platforms.
+
+| Platform | CI job | Rust tests | Pure Go tests and subtests | Go race tests and subtests |
+|---|---:|---:|---:|---:|
+| `windows-latest` | `150254298761` | 322 | 19 + 3 | 19 + 3 |
+| `ubuntu-latest` | `150254298889` | 322 | 20 + 3 | 20 + 3 |
+| `macos-latest` | `150254298942` | 322 | 19 + 3 | 19 + 3 |
+
+The job logs show zero ignored Rust tests, zero Go skips and zero cached
+Go result lines. Ubuntu ran both Linux filesystem tests. The process
+suites in both Go modes exercised daemon restart recovery and the
+unchanged approval pin across expiry.
+
+The oracle was clean at
+`083c7841a0a905b2de27683a9f0d8d4b87904f88` before the work and after
+verification. The final read only clearance signoff remains the gate
+for Step 4.
+
 ## Prior Remediation (2026-12-11)
 
 Phase 1 Step 3 security remediation is verified on Windows, Ubuntu and

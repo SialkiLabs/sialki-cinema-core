@@ -99,6 +99,15 @@ tests on Windows, 317 on Ubuntu and 318 on macOS. On each platform, the
 pure Go suite and the race suite each passed 18 tests and 3 subtests,
 with no cached results or skips.
 
+The clearance fixes landed in `454cedf57ec8de2d94a7517fff9052877c2526f1`.
+The full width filesystem comparison landed in
+`5184d04036b0e4d086e8b4f1cf7a0da214e02c7d).
+[CI run 48861771678](https://github.com/SialkiLabs/sialki-cinema-core/actions/runs/48861771678)
+verified the resulting code. Windows, Ubuntu and macOS each passed 322
+Rust tests. The pure Go and race suites each passed 19 tests and 3
+subtests on Windows and macOS, and 20 tests and 3 subtests on Ubuntu.
+The logs show zero cached Go results and zero test skips.
+
 ### ADR-05: Locked Desktop and Reserved Crates
 Phase 3 desktop is stable Tauri v2.13.x only (never Tauri v3 alpha) with
 shared React 19 + TypeScript in `packages/ui`. `crates/sialki-pdf`
