@@ -1,6 +1,7 @@
 use super::*;
 use crate::gates::blind::{build_blind_packet, mint_findings, redacted_text_safe};
-use crate::gates::context::DecisionTime;
+use crate::gates::containment::open_contained_directory;
+use crate::gates::context::{load_private_context, DecisionContext, DecisionTime};
 use crate::gates::runner::run_script_bytes;
 use crate::gates::schemas::KernelSchemas;
 use ed25519_dalek::{Signature, VerifyingKey};
@@ -169,158 +170,321 @@ fn contains_workspace_path(value: &Value, workspace: &str) -> bool {
     }
 }
 
+pub(super) struct PacketWork {
+    root: ProjectRoot,
+    private: Arc<PrivateState>,
+    session: String,
+    token: Option<SeatTokenClaims>,
+    input: PacketInput,
+}
+
+enum PacketInput {
+    Mint {
+        req: PacketMintRequest,
+        draft: (String, String, Vec<u8>),
+        workspace: String,
+        report_id: String,
+        packet_id: String,
+    },
+    Read {
+        packet_id: String,
+        sha: String,
+        bytes: Vec<u8>,
+    },
+}
+
+pub(super) struct CheckedPacket {
+    root: ProjectRoot,
+    session: String,
+    token: Option<SeatTokenClaims>,
+    packet_id: String,
+    sha: String,
+    bytes: Vec<u8>,
+    expiry: Option<DecisionTime>,
+    read: bool,
+}
+
+fn check_packet(
+    packet: &Value,
+    context: Option<&DecisionContext>,
+) -> Outcome<Option<DecisionTime>> {
+    let (findings, expiry) = mint_findings(packet, context);
+    if !findings.is_empty() {
+        return Err(packet_blocked());
+    }
+    Ok(expiry)
+}
+
+fn packet_blocked() -> KernelError {
+    problem("I10_BLOCKED", "The blind packet failed admission")
+}
+
+impl PacketWork {
+    pub(super) fn validate(self) -> Outcome<CheckedPacket> {
+        let context = load_private_context(&self.root, &self.private).map_err(|_| {
+            problem(
+                "CONTEXT_INVALID",
+                "Runtime context or evidence admission failed",
+            )
+        })?;
+        let read = matches!(self.input, PacketInput::Read { .. });
+        let (packet_id, sha, bytes, expiry) = match self.input {
+            PacketInput::Mint {
+                req,
+                draft,
+                workspace,
+                report_id,
+                packet_id,
+            } => {
+                let (bytes, expiry) = validate_mint(
+                    req,
+                    draft,
+                    &workspace,
+                    report_id,
+                    &packet_id,
+                    context.as_ref(),
+                )?;
+                let sha = sha256_bytes(&bytes);
+                (packet_id, sha, bytes, expiry)
+            }
+            PacketInput::Read {
+                packet_id,
+                sha,
+                bytes,
+            } => {
+                if sha != sha256_bytes(&bytes) {
+                    return Err(envelope());
+                }
+                let packet = decode_json(&bytes).map_err(|_| envelope())?;
+                let expiry = check_packet(&packet["packet"], context.as_ref())?;
+                (packet_id, sha, bytes, expiry)
+            }
+        };
+        Ok(CheckedPacket {
+            root: self.root,
+            session: self.session,
+            token: self.token,
+            packet_id,
+            sha,
+            bytes,
+            expiry,
+            read,
+        })
+    }
+}
+
+fn validate_mint(
+    req: PacketMintRequest,
+    (kind, sha, bytes): (String, String, Vec<u8>),
+    workspace: &str,
+    report_id: String,
+    packet_id: &str,
+    context: Option<&DecisionContext>,
+) -> Outcome<(Vec<u8>, Option<DecisionTime>)> {
+    if !context.is_some_and(DecisionContext::graph_complete) {
+        return Err(problem(
+            "I10_BLOCKED",
+            "Independent complete context is required to mint a blind packet",
+        ));
+    }
+    if sha256_bytes(&bytes) != sha {
+        return Err(storage());
+    }
+    let projection = decode_json(&req.projection_json)?;
+    let fields = [
+        "format",
+        "locked_parent_contract",
+        "rubric",
+        "redacted_source",
+        "evidence",
+    ];
+    if projection
+        .as_object()
+        .is_none_or(|map| map.keys().any(|name| !fields.contains(&name.as_str())))
+    {
+        return Err(invalid("Blind projection contains unknown fields"));
+    }
+    let format = string_field(&projection, "format")?;
+    let redacted = string_field(&projection, "redacted_source")?;
+    if !redacted_text_safe(redacted) || contains_workspace_path(&projection, workspace) {
+        return Err(envelope());
+    }
+    let checked = run_script_bytes(&bytes, &kind).map_err(|_| storage())?;
+    if checked.checks.iter().any(|row| {
+        matches!(
+            row.status,
+            Status::Fail | Status::Blocked | Status::Untested
+        )
+    }) {
+        return Err(problem(
+            "PREFLIGHT_BLOCKED",
+            "The exact candidate needs a passing preflight",
+        ));
+    }
+    let candidate = json!({
+        "project_id": req.project_id, "artifact_id": req.draft_id,
+        "revision_id": format!("REV-{sha}"), "content_sha256": sha,
+        "dependency_manifest_sha256": checked.candidate.dependency_manifest_sha256,
+    });
+    let mut rubric = projection["rubric"].clone();
+    seal(&mut rubric, "content_sha256")?;
+    let mut findings = Vec::new();
+    for finding in checked
+        .checks
+        .into_iter()
+        .filter(|row| row.status == Status::Pass)
+    {
+        findings.push(json!({
+            "rule_id": finding.rule, "status": "PASS",
+            "evidence_sha256": sha256_canonical(&json!(finding.evidence)).map_err(|_| storage())?,
+        }));
+    }
+    let mut preflight = json!({
+        "report_id": report_id, "runner_version": ENGINE_VERSION,
+        "candidate": candidate, "checked_at": timestamp()?, "status": "PASS", "checks": findings,
+    });
+    seal(&mut preflight, "report_sha256")?;
+    let packet = build_blind_packet(
+        &req.project_id,
+        format,
+        packet_id,
+        &candidate,
+        &projection["locked_parent_contract"],
+        &rubric,
+        &preflight,
+        projection.get("evidence"),
+    )
+    .map_err(|_| envelope())?;
+    let expiry = check_packet(&packet, context)?;
+    let raw = canonicalize(&json!({"packet": packet, "redacted_source": redacted}))
+        .map_err(|_| storage())?
+        .into_bytes();
+    if raw.len() > MAX_PACKET_BYTES {
+        return Err(invalid("Serialized blind packet exceeds 512 KiB"));
+    }
+    Ok((raw, expiry))
+}
+
 impl Service {
-    pub(super) fn mint_packet(
+    pub(super) fn prepare_mint(
         &mut self,
         req: PacketMintRequest,
         token: Option<&SeatTokenClaims>,
-    ) -> Outcome<Reply> {
-        if !self.sessions.contains_key(&req.project_id) {
-            return Err(denied());
-        }
-        self.reconcile_audit(&req.project_id)?;
-        let context = self.admitted_context(&req.project_id)?;
-        if !context.as_ref().is_some_and(|value| value.graph_complete()) {
-            return Err(problem("I10_BLOCKED", "Independent complete context is required to mint a blind packet"));
-        }
+    ) -> Outcome<Box<PacketWork>> {
+        let session = self
+            .sessions
+            .get(&req.project_id)
+            .ok_or_else(denied)?
+            .clone();
         if req.projection_json.len() > MAX_PACKET_BYTES {
             return Err(invalid("Blind projection exceeds 512 KiB"));
         }
-        let projection = decode_json(&req.projection_json)?;
-        let fields = [
-            "format",
-            "locked_parent_contract",
-            "rubric",
-            "redacted_source",
-            "evidence",
-        ];
-        if projection
-            .as_object()
-            .is_none_or(|map| map.keys().any(|name| !fields.contains(&name.as_str())))
-        {
-            return Err(invalid("Blind projection contains unknown fields"));
-        }
-        let format = string_field(&projection, "format")?;
-        let redacted = string_field(&projection, "redacted_source")?;
-        let workspace = self.installation.real_path().to_string_lossy()
-            .replace('\\', "/").to_ascii_lowercase();
-        if !redacted_text_safe(redacted) || contains_workspace_path(&projection, &workspace) {
-            return Err(envelope());
-        }
-        let (kind, sha, bytes) = self.draft(&req.project_id, &req.draft_id, token)?;
-        let checked = run_script_bytes(&bytes, &kind).map_err(|_| storage())?;
-        if checked.checks.iter().any(|row| {
-            matches!(
-                row.status,
-                Status::Fail | Status::Blocked | Status::Untested
-            )
-        })
-        {
-            return Err(problem(
-                "PREFLIGHT_BLOCKED",
-                "The exact candidate needs a passing preflight",
-            ));
-        }
-        let candidate = json!({
-            "project_id": req.project_id, "artifact_id": req.draft_id,
-            "revision_id": format!("REV-{sha}"), "content_sha256": sha,
-            "dependency_manifest_sha256": checked.candidate.dependency_manifest_sha256,
-        });
-        let mut rubric = projection["rubric"].clone();
-        seal(&mut rubric, "content_sha256")?;
-        let mut findings = Vec::new();
-        for finding in checked
-            .checks
-            .into_iter()
-            .filter(|row| row.status == Status::Pass)
-        {
-            findings.push(json!({
-                "rule_id": finding.rule, "status": "PASS",
-                "evidence_sha256": sha256_canonical(&json!(finding.evidence)).map_err(|_| storage())?,
-            }));
-        }
-        let mut preflight = json!({
-            "report_id": self.new_id("RPT")?, "runner_version": ENGINE_VERSION,
-            "candidate": candidate, "checked_at": timestamp()?, "status": "PASS", "checks": findings,
-        });
-        seal(&mut preflight, "report_sha256")?;
-        let id = self.new_id("PKT")?;
-        let packet = build_blind_packet(
-            &req.project_id,
-            format,
-            &id,
-            &candidate,
-            &projection["locked_parent_contract"],
-            &rubric,
-            &preflight,
-            projection.get("evidence"),
-        )
-        .map_err(|_| envelope())?;
-        if !mint_findings(&packet, context.as_ref(), Some(DecisionTime::now_utc())).is_empty() {
-            return Err(problem("I10_BLOCKED", "The blind packet failed admission"));
-        }
-        let raw = canonicalize(&json!({"packet": packet, "redacted_source": redacted}))
-            .map_err(|_| storage())?
-            .into_bytes();
-        if raw.len() > MAX_PACKET_BYTES {
-            return Err(invalid("Serialized blind packet exceeds 512 KiB"));
-        }
-        let hash = sha256_bytes(&raw);
-        self.ledger
-            .insert_artifact(&NewArtifact {
-                artifact_id: &id,
-                project_id: &req.project_id,
-                kind: "blind_packet",
-                sha256: &hash,
-                content: &raw,
-                text: "",
-                created_at_unix: now(),
-            })
-            .map_err(|_| storage())?;
-        Ok(Reply::PacketMint(PacketMintResult {
-            packet_id: id,
-            packet_sha256: hash,
+        self.reconcile_audit(&req.project_id)?;
+        let root = self.project_root(&req.project_id)?;
+        let draft = self.draft_row(&req.project_id, &req.draft_id, token)?;
+        let workspace = self
+            .installation
+            .real_path()
+            .to_string_lossy()
+            .replace('\\', "/")
+            .to_ascii_lowercase();
+        Ok(Box::new(PacketWork {
+            root,
+            private: self.private.clone(),
+            session,
+            token: token.cloned(),
+            input: PacketInput::Mint {
+                req,
+                draft,
+                workspace,
+                report_id: self.new_id("RPT")?,
+                packet_id: self.new_id("PKT")?,
+            },
         }))
     }
 
     pub(super) fn packet(&self, project: &str, id: &str) -> Outcome<(String, Vec<u8>)> {
+        let (sha, bytes) = self.packet_row(project, id)?;
+        if sha != sha256_bytes(&bytes) {
+            return Err(envelope());
+        }
+        Ok((sha, bytes))
+    }
+
+    fn packet_row(&self, project: &str, id: &str) -> Outcome<(String, Vec<u8>)> {
         let (_, sha, bytes) = self
             .ledger
             .artifact(project, id)
             .map_err(|_| envelope())?
             .filter(|row| row.0 == "blind_packet")
             .ok_or_else(envelope)?;
-        if sha != sha256_bytes(&bytes) {
-            return Err(envelope());
-        }
         Ok((sha, bytes))
     }
 }
 
 impl Service {
-    pub(super) fn read_packet(
-        &mut self,
+    pub(super) fn prepare_read(
+        &self,
         req: PacketReadRequest,
         token: &SeatTokenClaims,
-    ) -> Outcome<Reply> {
+    ) -> Outcome<Box<PacketWork>> {
         if req.project_id != token.project_id || req.packet_id != token.packet_id {
             return Err(envelope());
         }
-        let (sha, bytes) = self.packet(&req.project_id, &req.packet_id)?;
+        let (sha, bytes) = self.packet_row(&req.project_id, &req.packet_id)?;
         if sha != token.packet_sha256 {
             return Err(envelope());
         }
-        let packet = decode_json(&bytes).map_err(|_| envelope())?;
-        let context = self.admitted_context(&req.project_id)?;
-        if !mint_findings(
-            &packet["packet"],
-            context.as_ref(),
-            Some(DecisionTime::now_utc()),
-        )
-        .is_empty()
-        {
-            return Err(problem("I10_BLOCKED", "The blind packet failed admission"));
+        Ok(Box::new(PacketWork {
+            root: self.project_root(&req.project_id)?,
+            private: self.private.clone(),
+            session: token.session_id.clone(),
+            token: Some(token.clone()),
+            input: PacketInput::Read {
+                packet_id: req.packet_id,
+                sha,
+                bytes,
+            },
+        }))
+    }
+
+    pub(super) fn finish_packet(&mut self, packet: CheckedPacket) -> Outcome<Reply> {
+        let project = packet.root.project_id();
+        self.private.verify().map_err(|_| storage())?;
+        open_contained_directory(Path::new("."), &packet.root, false)
+            .map_err(|_| storage())?
+            .ok_or_else(storage)?;
+        self.check_session(project, &packet.session)?;
+        if let Some(token) = &packet.token {
+            self.active_claims(token)?;
         }
+        if !packet.read {
+            self.reconcile_audit(project)?;
+        }
+        if packet
+            .expiry
+            .is_some_and(|until| DecisionTime::now_utc() >= until)
+        {
+            return Err(packet_blocked());
+        }
+        if !packet.read {
+            self.ledger
+                .insert_artifact(&NewArtifact {
+                    artifact_id: &packet.packet_id,
+                    project_id: project,
+                    kind: "blind_packet",
+                    sha256: &packet.sha,
+                    content: &packet.bytes,
+                    text: "",
+                    created_at_unix: now(),
+                })
+                .map_err(|_| storage())?;
+            return Ok(Reply::PacketMint(PacketMintResult {
+                packet_id: packet.packet_id,
+                packet_sha256: packet.sha,
+            }));
+        }
+        let token = packet.token.as_ref().ok_or_else(denied)?;
         let delivery = if let Some(previous) = self.deliveries.get(&token.token_id) {
             previous.clone()
         } else {
@@ -329,17 +493,17 @@ impl Service {
                 project_id: token.project_id.clone(),
                 draft_sha256: token.draft_sha256.clone(),
                 packet_id: token.packet_id.clone(),
-                packet_sha256: sha,
+                packet_sha256: packet.sha,
                 delivery_id: self.new_id("READ")?,
                 delivered_at_unix: now(),
-                byte_count: bytes.len() as u64,
+                byte_count: packet.bytes.len() as u64,
             };
             self.deliveries
                 .insert(token.token_id.clone(), record.clone());
             record
         };
         Ok(Reply::PacketRead(PacketReadResult {
-            projection_json: bytes,
+            projection_json: packet.bytes,
             delivery: Some(delivery),
         }))
     }

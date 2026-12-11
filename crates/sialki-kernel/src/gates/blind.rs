@@ -251,7 +251,7 @@ pub fn check_blind_packet(
             "Blind packet unavailable",
         )];
     };
-    let mut findings = mint_findings(packet, context, None);
+    let (mut findings, _) = mint_findings(packet, context);
     if !findings.is_empty() {
         return findings;
     }
@@ -266,15 +266,14 @@ pub fn check_blind_packet(
 pub(crate) fn mint_findings(
     packet: &Value,
     context: Option<&DecisionContext>,
-    live_at: Option<DecisionTime>,
-) -> Vec<Finding> {
+) -> (Vec<Finding>, Option<DecisionTime>) {
     let (mut findings, shape_valid) = projection_findings(packet);
     let Some(context) = context.filter(|value| value.graph_complete()) else {
         findings.push(finding(Status::Blocked, Vec::new(), "Independent complete context and host confinement are required"));
-        return findings;
+        return (findings, None);
     };
     if !shape_valid {
-        return findings;
+        return (findings, None);
     }
     let parent = &packet["locked_parent_contract"];
     let approval = parent["lock_approval_id"]
@@ -283,7 +282,7 @@ pub(crate) fn mint_findings(
         .filter(|approval| approval["approval_type"] == parent["lock_type"]);
     if context.data()["project_id"] != packet["project_id"]
         || context
-            .resolve_revision(&parent["revision"])
+            .revision(&parent["revision"])
             .is_none_or(|record| record["format"] != packet["format"])
         || approval.is_none()
     {
@@ -292,7 +291,7 @@ pub(crate) fn mint_findings(
             Vec::new(),
             "Blind authority inputs cannot be evaluated",
         ));
-        return findings;
+        return (findings, None);
     }
     let checks = check_human_approval(
         approval.as_ref(),
@@ -301,13 +300,11 @@ pub(crate) fn mint_findings(
         Some(context),
         Some("lock"),
     );
-    let live_expiry = approval
+    let expiry = approval
         .as_ref()
-        .and_then(|record| record["expires_at"].as_str());
-    let expired = live_at
-        .zip(live_expiry)
-        .is_some_and(|(at, expiry)| decision_time(expiry).map_or(true, |until| at >= until));
-    if expired || checks.is_empty() || checks.iter().any(|check| check.status != Status::Pass) {
+        .and_then(|record| record["expires_at"].as_str())
+        .and_then(|expiry| decision_time(expiry).ok());
+    if checks.is_empty() || checks.iter().any(|check| check.status != Status::Pass) {
         findings.push(finding(
             Status::Blocked,
             Vec::new(),
@@ -317,9 +314,9 @@ pub(crate) fn mint_findings(
     if let Some(evidence) = packet["evidence"].as_array() {
         for item in evidence {
             let revision = &item["revision"];
-            if context
-                .resolve_revision(revision)
-                .is_none_or(|record| record.get("content_path") != item["span"].get("path"))
+            if !item["span"]["path"]
+                .as_str()
+                .is_some_and(|path| context.matches_content_path(revision, path))
             {
                 findings.push(finding(
                     Status::Blocked,
@@ -329,5 +326,5 @@ pub(crate) fn mint_findings(
             }
         }
     }
-    findings
+    (findings, expiry)
 }

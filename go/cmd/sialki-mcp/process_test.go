@@ -171,7 +171,7 @@ func TestMCPProcesses(t *testing.T) {
 	writeMintContext(t, contextDir, state, parentContent, true, false)
 	owner.reject("cinema_packet_mint", mint, "I10_BLOCKED")
 	writeMintContext(t, contextDir, state, parentContent, true, true)
-	checkPacketEvidence(t, owner, mint)
+	mint = checkPacketEvidence(t, owner, mint)
 	at := time.Now().UTC().Truncate(time.Second)
 	approvalExpiry := at.Add(12 * time.Second)
 	writeMintContextAt(t, contextDir, state, parentContent, true, true, at, approvalExpiry)
@@ -513,7 +513,7 @@ func blindTestProjection(t *testing.T, source []byte, contentDigest, manifestDig
 	}`, processProject, contentDigest, manifestDigest, redacted)
 }
 
-func checkPacketEvidence(t *testing.T, owner processTools, mint *pb.PacketMintRequest) {
+func checkPacketEvidence(t *testing.T, owner processTools, mint *pb.PacketMintRequest) *pb.PacketMintRequest {
 	t.Helper()
 	var projection struct {
 		Parent struct {
@@ -527,12 +527,18 @@ func checkPacketEvidence(t *testing.T, owner processTools, mint *pb.PacketMintRe
 	if err := json.Unmarshal(mint.GetProjectionJson(), &body); err != nil {
 		t.Fatal(err)
 	}
-	withEvidence := func(path string) *pb.PacketMintRequest {
+	withEvidence := func(secondRevision map[string]string, secondPath string) *pb.PacketMintRequest {
 		t.Helper()
-		evidence, err := json.Marshal([]map[string]any{{
-			"evidence_id": "EVD-SPAN", "revision": projection.Parent.Revision, "reason_for_inclusion": "Relevant contract excerpt",
-			"span": map[string]any{"path": path, "scene_id": nil, "start_line": 1, "end_line": 1, "start_page": nil, "end_page": nil},
-		}})
+		span := func(id string, revision map[string]string, path string, line int) map[string]any {
+			return map[string]any{
+				"evidence_id": id, "revision": revision, "reason_for_inclusion": "Relevant contract excerpt",
+				"span": map[string]any{"path": path, "scene_id": nil, "start_line": line, "end_line": line, "start_page": nil, "end_page": nil},
+			}
+		}
+		evidence, err := json.Marshal([]map[string]any{
+			span("EVD-FIRST", projection.Parent.Revision, "parent.json", 1),
+			span("EVD-SECOND", secondRevision, secondPath, 1),
+		})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -545,10 +551,16 @@ func checkPacketEvidence(t *testing.T, owner processTools, mint *pb.PacketMintRe
 		request.ProjectionJson = raw
 		return request
 	}
-	owner.call("cinema_packet_mint", withEvidence("parent.json"), &pb.PacketMintResult{})
-	owner.reject("cinema_packet_mint", withEvidence("wrong.json"), "I10_BLOCKED")
-	projection.Parent.Revision["dependency_manifest_sha256"] = strings.Repeat("a", 64)
-	owner.reject("cinema_packet_mint", withEvidence("parent.json"), "I10_BLOCKED")
+	valid := withEvidence(projection.Parent.Revision, "parent.json")
+	owner.call("cinema_packet_mint", valid, &pb.PacketMintResult{})
+	owner.reject("cinema_packet_mint", withEvidence(projection.Parent.Revision, "wrong.json"), "I10_BLOCKED")
+	wrongRevision := make(map[string]string, len(projection.Parent.Revision))
+	for key, value := range projection.Parent.Revision {
+		wrongRevision[key] = value
+	}
+	wrongRevision["dependency_manifest_sha256"] = strings.Repeat("a", 64)
+	owner.reject("cinema_packet_mint", withEvidence(wrongRevision, "parent.json"), "I10_BLOCKED")
+	return valid
 }
 
 func blindTestFinding(t *testing.T, projection []byte) json.RawMessage {

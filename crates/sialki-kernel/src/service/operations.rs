@@ -67,6 +67,7 @@ impl Service {
                     .finish_session(&req.project_id, &prior)
                     .map_err(|_| storage())?;
             }
+            self.check_journal_capacity(&replay, "session_open")?;
             let id = self.new_id("SES")?;
             self.ledger
                 .begin_session(&req.project_id, &id)
@@ -237,12 +238,6 @@ impl Service {
                     _ => {}
                 }
             }
-            for id in &outstanding {
-                self.audit_revocation(
-                    project,
-                    &json!({"action": "seat_revoked", "token_id": id, "session_id": session}),
-                )?;
-            }
             self.audit_revocation(
                 project,
                 &json!({"action": "session_close", "session_id": session, "revoked_tokens": outstanding}),
@@ -341,6 +336,19 @@ impl Service {
         id: &str,
         token: Option<&SeatTokenClaims>,
     ) -> Outcome<(String, String, Vec<u8>)> {
+        let row = self.draft_row(project, id, token)?;
+        if sha256_bytes(&row.2) != row.1 {
+            return Err(storage());
+        }
+        Ok(row)
+    }
+
+    pub(super) fn draft_row(
+        &self,
+        project: &str,
+        id: &str,
+        token: Option<&SeatTokenClaims>,
+    ) -> Outcome<(String, String, Vec<u8>)> {
         let row = self
             .ledger
             .artifact(project, id)
@@ -349,9 +357,6 @@ impl Service {
             .ok_or_else(|| problem("DRAFT_NOT_FOUND", "Draft does not exist"))?;
         if token.is_some_and(|seat| seat.draft_sha256 != row.1) {
             return Err(denied());
-        }
-        if sha256_bytes(&row.2) != row.1 {
-            return Err(storage());
         }
         Ok(row)
     }

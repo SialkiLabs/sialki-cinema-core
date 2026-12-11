@@ -10,7 +10,7 @@ mod tests;
 use crate::canonical::{canonicalize, parse_ijson, sha256_bytes, sha256_canonical};
 use crate::gates::containment::ProjectRoot;
 use crate::gates::report::{Finding, Status, ENGINE_VERSION, SCHEMA_VERSION};
-use crate::journal::{ReplayState, WorkJournal};
+use crate::journal::{ReplayState, WorkJournal, MAX_ENTRIES};
 use crate::ledger::{Ledger, NewArtifact};
 use crate::seats::{sign_claims, verify_claims};
 use crate::state::PrivateState;
@@ -20,16 +20,23 @@ use sialki_proto::v1::kernel_request::Operation;
 use sialki_proto::v1::kernel_response::Result as Reply;
 use sialki_proto::v1::*;
 use std::collections::HashMap;
+use std::io;
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 use subtle::ConstantTimeEq;
 
 type Outcome<T> = Result<T, KernelError>;
 
+enum Dispatch {
+    Complete(Box<Reply>),
+    Packet(Box<blind::PacketWork>),
+}
+
 pub struct Service {
     installation: ProjectRoot,
     ledger: Ledger,
-    private: PrivateState,
+    private: Arc<PrivateState>,
     key: SigningKey,
     controller_secret: [u8; 32],
     counter: u64,
@@ -38,6 +45,7 @@ pub struct Service {
     deliveries: HashMap<String, PacketDeliveryReceipt>,
     consumed: std::collections::HashSet<String>,
     unwritten_audit: HashMap<String, Vec<String>>,
+    journal_event_limit: usize,
     trust: blind::HostTrust,
 }
 
@@ -201,7 +209,7 @@ impl Service {
         Ok(Self {
             installation,
             ledger,
-            private,
+            private: Arc::new(private),
             key: SigningKey::from_bytes(&seed),
             controller_secret,
             counter: 0,
@@ -210,6 +218,7 @@ impl Service {
             deliveries: HashMap::new(),
             consumed: Default::default(),
             unwritten_audit: HashMap::new(),
+            journal_event_limit: MAX_ENTRIES / 2,
             trust,
         })
     }
@@ -233,11 +242,14 @@ impl Service {
     }
 
     fn journal(&self, project: &str) -> Outcome<WorkJournal> {
+        // Service journals contain one event and one receipt per append.
+        // Reserve room for a session to open and close at the normal limit.
         WorkJournal::new(
             Path::new("journal"),
             &self.project_root(project)?,
             "JRN-CORE",
         )
+        .map(|journal| journal.with_session_capacity(self.journal_event_limit))
         .map_err(|_| storage())
     }
 
@@ -262,7 +274,44 @@ impl Service {
     }
 
     pub fn handle(&mut self, request: KernelRequest) -> KernelResponse {
-        match self.dispatch(request) {
+        let reply = self.dispatch(request).and_then(|work| match work {
+            Dispatch::Complete(reply) => Ok(*reply),
+            Dispatch::Packet(work) => self.finish_packet(work.validate()?),
+        });
+        Self::response(reply)
+    }
+
+    pub fn handle_shared(service: &Mutex<Self>, request: KernelRequest) -> io::Result<KernelResponse> {
+        Self::handle_shared_with(service, request, |work| work.validate())
+    }
+
+    fn handle_shared_with(
+        service: &Mutex<Self>,
+        request: KernelRequest,
+        validate: impl FnOnce(blind::PacketWork) -> Outcome<blind::CheckedPacket>,
+    ) -> io::Result<KernelResponse> {
+        let lock = || {
+            service
+                .lock()
+                .map_err(|_| io::Error::other("Kernel service lock failed"))
+        };
+        let work = {
+            let mut service = lock()?;
+            service.dispatch(request)
+        };
+        let reply = match work {
+            Ok(Dispatch::Packet(work)) => match validate(*work) {
+                Ok(packet) => lock()?.finish_packet(packet),
+                Err(error) => Err(error),
+            },
+            Ok(Dispatch::Complete(reply)) => Ok(*reply),
+            Err(error) => Err(error),
+        };
+        Ok(Self::response(reply))
+    }
+
+    fn response(reply: Outcome<Reply>) -> KernelResponse {
+        match reply {
             Ok(reply) => KernelResponse {
                 result: Some(reply),
                 error: None,
@@ -274,7 +323,7 @@ impl Service {
         }
     }
 
-    fn dispatch(&mut self, request: KernelRequest) -> Outcome<Reply> {
+    fn dispatch(&mut self, request: KernelRequest) -> Outcome<Dispatch> {
         use Operation::*;
         let operation = request
             .operation
@@ -292,21 +341,24 @@ impl Service {
             self.active_claims(token)?;
             if token.seat_role == SeatRole::Critic as i32 {
                 return match operation {
-                    PacketRead(req) => self.read_packet(req, token),
-                    BlindReviewSubmit(req) => self.submit_finding(req, token),
+                    PacketRead(req) => self.prepare_read(req, token).map(Dispatch::Packet),
+                    BlindReviewSubmit(req) => self
+                        .submit_finding(req, token)
+                        .map(Box::new)
+                        .map(Dispatch::Complete),
                     _ => Err(envelope()),
                 };
             }
         }
         match operation {
-            Ping(_) => Ok(Reply::Ping(PingResult {})),
-            ModeList(_) => Ok(Reply::ModeList(ModeListResult {
+            Ping(_) => Ok(Dispatch::Complete(Box::new(Reply::Ping(PingResult {})))),
+            ModeList(_) => Ok(Dispatch::Complete(Box::new(Reply::ModeList(ModeListResult {
                 modes: vec![
                     PrivacyMode::Sovereign as i32,
                     PrivacyMode::Hybrid as i32,
                     PrivacyMode::Lite as i32,
                 ],
-            })),
+            })))),
             operation if controller || token.is_some() => self.project_operation(operation, token),
             _ => Err(denied()),
         }
@@ -316,7 +368,7 @@ impl Service {
         &mut self,
         operation: Operation,
         token: Option<&SeatTokenClaims>,
-    ) -> Outcome<Reply> {
+    ) -> Outcome<Dispatch> {
         use Operation::*;
         let allowed = |project: &str, roles: &[SeatRole]| {
             if token.is_none_or(|seat| {
@@ -332,7 +384,7 @@ impl Service {
         let architect = SeatRole::StoryArchitect;
         let writer = SeatRole::Writer;
         let preprod = SeatRole::Preprod;
-        match operation {
+        let reply = match operation {
             ProjectInit(req) if token.is_none() => self.init_project(req),
             SeatIssue(req) if token.is_none() => self.issue(req),
             SeatRevoke(req) if token.is_none() => self.revoke(req),
@@ -354,7 +406,7 @@ impl Service {
             }
             PacketMint(req) => {
                 allowed(&req.project_id, &[chair])?;
-                self.mint_packet(req, token)
+                return self.prepare_mint(req, token).map(Dispatch::Packet);
             }
             LedgerCheck(req) => {
                 allowed(&req.project_id, &[chair, architect, preprod])?;
@@ -370,6 +422,7 @@ impl Service {
                 self.export(req, token)
             }
             _ => Err(denied()),
-        }
+        }?;
+        Ok(Dispatch::Complete(Box::new(reply)))
     }
 }

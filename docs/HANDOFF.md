@@ -5,8 +5,19 @@ Cold resume entry point. Read [AGENTS.md](../AGENTS.md) (six laws) and
 
 ## Current State (2026-12-12)
 
-Phase 1 Step 3 clearance closeout covers all six approved fixes. The
-final read only signoff gates Step 4.
+Phase 1 Step 3 clearance closeout includes the final two Medium
+findings. The final read only signoff gates Step 4.
+
+- Controller recovery accounts for outstanding token issuances in one
+  `session_close` event, including expired tokens. A boundary test
+  leaves one ordinary event available and verifies recovery, project
+  reopen and replay at the journal limit.
+- Mint and read reuse one exact revision lookup built during context
+  admission. The daemon releases its shared mutex during context I/O
+  and packet validation. Publication checks session identity, the live
+  delegated capability and approval expiry after reacquiring the lock.
+  The regression tests cover repeated evidence references, revision
+  and path mismatches, and revocation while a read is in progress.
 
 - Rust and Go check an explicit Linux filesystem allowlist on open
   descriptors. The regression tests include AFS and unknown types,
@@ -33,15 +44,42 @@ final read only signoff gates Step 4.
 
 If `cinema_project_init` returns `SESSION_UNSETTLED`, the controller
 uses the prior session ID from that response in `cinema_session_close`.
-On recovery the daemon checks the protected journal, records any
-outstanding revocations and closure through the private audit queue,
-then clears the obligation. Retry project initialization after closure
-succeeds. A persisted closure that the daemon can already verify is
-settled during initialization.
+On recovery the daemon checks the protected journal and writes one
+`session_close` event with the outstanding token IDs through the
+private audit queue, then clears the obligation. Retry project
+initialization after closure succeeds. The service makes room for a
+session to open and close even when the recovered closure fills the
+ordinary journal budget. A persisted closure that the daemon can
+already verify is settled during initialization.
 
 This build creates the obligation table when it opens an existing private
 database. The table tracks sessions opened by this build. Journal
 baseline requirements for earlier installations still apply.
+
+### Final Medium verification
+
+Base commit `c48e31219bc27023dcfd12e8a2a824b3c9f4242b`. Private skills
+catalogue revision `00241a5bbe243db963237df9718e6304b353197b`. The work
+used its Rust and Go service, Rust concurrency, error handling, code
+review, security requirements and audit, regression testing, Markdown,
+build monitoring and commit guidance.
+
+| Local command | Result on Windows |
+|---|---|
+| `buf lint` and `buf generate` in `proto/` | PASS. Zero tracked or untracked drift in the contract and generated paths |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` | PASS |
+| `CI=true cargo test --workspace --locked` | PASS. 325 tests, zero failures or ignores |
+| `cargo audit --deny warnings` | PASS. 171 locked dependencies checked |
+| `cargo build --locked -p sialki-kerneld` | PASS |
+| `CGO_ENABLED=0 go vet ./...` and `CGO_ENABLED=0 go build ./...` in `go/` | PASS |
+| `CGO_ENABLED=0 go build -o ../target/debug/sialki-mcp.exe ./cmd/sialki-mcp` in `go/` | PASS |
+| `CGO_ENABLED=0 go test -count=1 -v ./...` in `go/` with fresh `SIALKI_TEST_KERNEL` and `SIALKI_TEST_GATEWAY` binaries | PASS. 19 tests and 3 subtests, zero skips or cached results |
+
+The pure Go dependency listing for the gateway and cloud binaries showed
+zero packages with cgo files. Go communicates with Rust through local
+IPC. The boundary fixture lowers the journal capacity and fills it to one
+event below the ordinary limit. A separate regression verifies replay of
+a closure larger than the ordinary byte limit.
 
 ### Clearance verification
 
@@ -67,7 +105,7 @@ Markdown review, build monitoring and commit messages.
 ### Clearance CI results
 
 The initial clearance commit was
-`454cedf57ec8de2d94a7517fff9052877c2526f1).
+`454cedf57ec8de2d94a7517fff9052877c2526f1`.
 [CI run 48861234694](https://github.com/SialkiLabs/sialki-cinema-core/actions/runs/48861234694)
 passed on all three platforms. The final code commit
 `5184d04036b0e4d086e8b4f1cf7a0da214e02c7d` preserves the full Linux

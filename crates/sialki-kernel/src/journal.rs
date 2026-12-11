@@ -26,6 +26,7 @@ use std::path::{Path, PathBuf};
 pub const JOURNAL_FORMAT: &str = "cinema-cas-v1";
 pub const MAX_RECORD_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_EVENTS: usize = 100_000;
+pub(crate) const MAX_ENTRIES: usize = 3 * MAX_EVENTS;
 const SAFE_INT_MAX: i64 = 9_007_199_254_740_991;
 
 const KINDS: [&str; 7] = [
@@ -323,6 +324,8 @@ pub struct WorkJournal {
     root: ProjectRoot,
     path: PathBuf,
     journal_id: String,
+    entry_limit: usize,
+    close_record_limit: usize,
 }
 
 impl WorkJournal {
@@ -345,7 +348,25 @@ impl WorkJournal {
             root: root.clone(),
             path,
             journal_id,
+            entry_limit: MAX_ENTRIES,
+            close_record_limit: MAX_RECORD_BYTES,
         })
+    }
+
+    pub(crate) fn with_session_capacity(mut self, ordinary_events: usize) -> Self {
+        self.entry_limit = 2 * (ordinary_events + 2);
+        // A token ID takes 39 bytes with JSON quotes and a comma.
+        // Allow room for every issued token and the event header.
+        self.close_record_limit = MAX_RECORD_BYTES.max(39 * ordinary_events + 1024);
+        self
+    }
+
+    fn record_limit(&self, value: &Value) -> usize {
+        if value["kind"] == "LOCAL" && value["payload"]["action"] == "session_close" {
+            self.close_record_limit
+        } else {
+            MAX_RECORD_BYTES
+        }
     }
 
     pub fn event_path(&self, sequence: i64) -> Result<PathBuf, JournalIntegrityError> {
@@ -373,14 +394,18 @@ impl WorkJournal {
         })
     }
 
-    fn entries(directory: &ContainedDirectory, interrupted: Option<i64>) -> Result<(BTreeSet<i64>, BTreeSet<i64>), JournalIntegrityError> {
+    fn entries(
+        &self,
+        directory: &ContainedDirectory,
+        interrupted: Option<i64>,
+    ) -> Result<(BTreeSet<i64>, BTreeSet<i64>), JournalIntegrityError> {
         let listing = directory.names()
             .map_err(|_| JournalIntegrityError::block("JOURNAL_UNREADABLE"))?;
         let mut events = BTreeSet::new();
         let mut receipts = BTreeSet::new();
         let mut recoveries = BTreeSet::new();
         for (count, entry) in listing.enumerate() {
-            if count >= 3 * MAX_EVENTS {
+            if count >= self.entry_limit {
                 return Err(JournalIntegrityError::block("JOURNAL_LIMIT"));
             }
             let name =
@@ -421,6 +446,7 @@ impl WorkJournal {
     }
 
     fn read_record(
+        &self,
         directory: &ContainedDirectory,
         path: &Path,
         tail: bool,
@@ -428,7 +454,8 @@ impl WorkJournal {
     ) -> Result<(Vec<u8>, Value), JournalIntegrityError> {
         let label = if receipt { "RECEIPT" } else { "EVENT" };
         let name = path.file_name().expect("journal entry path includes a filename");
-        let raw = directory.read_file(name, MAX_RECORD_BYTES)
+        let limit = if receipt { MAX_RECORD_BYTES } else { self.close_record_limit };
+        let raw = directory.read_file(name, limit)
             .map_err(|_| JournalIntegrityError::block(&format!("{label}_UNREADABLE")))?;
         let parsed = std::str::from_utf8(&raw)
             .map_err(|_| ())
@@ -443,6 +470,9 @@ impl WorkJournal {
                 });
             }
         };
+        if raw.len() > self.record_limit(&value) {
+            return Err(JournalIntegrityError::block("RECORD_LIMIT"));
+        }
         if canonicalize(&value)
             .map_err(|_| JournalIntegrityError::reject("NONCANONICAL_RECORD"))?
             .as_bytes()
@@ -542,12 +572,12 @@ impl WorkJournal {
     }
 
     fn scan_prefix(&self, directory: &ContainedDirectory, interrupted: Option<i64>) -> Result<State, JournalIntegrityError> {
-        let (events, receipts) = Self::entries(directory, interrupted)?;
+        let (events, receipts) = self.entries(directory, interrupted)?;
         let mut state = State::default();
         let last_sequence = events.iter().next_back().copied();
         for sequence in &events {
             let tail = Some(*sequence) == last_sequence;
-            let (raw, event) = Self::read_record(directory, &self.event_path(*sequence)?, tail, false)?;
+            let (raw, event) = self.read_record(directory, &self.event_path(*sequence)?, tail, false)?;
             let mut keys: Vec<&str> = EVENT_KEYS.to_vec();
             if event.get("admission").is_some() {
                 keys.push("admission");
@@ -597,7 +627,7 @@ impl WorkJournal {
                 return Err(JournalIntegrityError::block("RECEIPT_PENDING"));
             } else {
                 let (receipt_bytes, receipt) =
-                    Self::read_record(directory, &self.receipt_path(*sequence)?, tail, true)?;
+                    self.read_record(directory, &self.receipt_path(*sequence)?, tail, true)?;
                 let receipt_digest = sha(
                     receipt.get("receipt_sha256").unwrap_or(&Value::Null),
                     "INVALID_DIGEST",
@@ -611,7 +641,7 @@ impl WorkJournal {
                     return Err(JournalIntegrityError::reject("RECEIPT_DIGEST_MISMATCH"));
                 }
                 if receipt["mode"] == json!("RECOVERED") {
-                    let (snapshot_raw, _) = Self::read_record(
+                    let (snapshot_raw, _) = self.read_record(
                         directory, &self.recovery_path(*sequence)?, tail, false,
                     )?;
                     if snapshot_raw != raw {
@@ -676,9 +706,6 @@ impl WorkJournal {
         failure: &str,
         exclusive_event: bool,
     ) -> Result<(), JournalIntegrityError> {
-        if raw.len() > MAX_RECORD_BYTES {
-            return Err(JournalIntegrityError::block("RECORD_LIMIT"));
-        }
         let name = path.file_name().expect("journal entry path includes a filename");
         let mut file = directory.create_file(name).map_err(|error| {
             if exclusive_event && error.kind() == std::io::ErrorKind::AlreadyExists {
@@ -780,6 +807,9 @@ impl WorkJournal {
             .map_err(|_| JournalIntegrityError::reject("INVALID_PAYLOAD"))?);
         let receipt_raw = canonicalize(&body)
             .map_err(|_| JournalIntegrityError::reject("INVALID_PAYLOAD"))?;
+        if raw.len() > self.record_limit(&event) || receipt_raw.len() > MAX_RECORD_BYTES {
+            return Err(JournalIntegrityError::block("RECORD_LIMIT"));
+        }
         let directory = match directory {
             Some(directory) => directory,
             None => {
@@ -832,7 +862,7 @@ impl WorkJournal {
         let event_path = self.event_path(sequence)?;
         let event_name = event_path.file_name().expect("journal entry filename");
         if directory.entry_exists(event_name)? {
-            match Self::read_record(&directory, &event_path, true, false) {
+            match self.read_record(&directory, &event_path, true, false) {
                 Ok((_, event)) if event["event_sha256"].as_str() == Some(expected) => {}
                 Err(error) if error.reason == "TORN_OR_INFLIGHT_EVENT" => {}
                 _ => return Err(JournalIntegrityError::reject("PROTECTED_HEAD_MISMATCH")),

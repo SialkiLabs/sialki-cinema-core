@@ -56,6 +56,12 @@ empty. The daemon clears it after it commits the queued closure and any
 revocations to the protected journal. If closure is still missing after
 queue recovery, the controller must close the prior session. The daemon
 uses the verified journal to account for any remaining token issuances.
+Recovered closure lists outstanding token IDs in a single
+`session_close` record, including expired tokens. The service reserves
+space above the ordinary journal limit for a session to open and close.
+It checks available space before creating a new closure obligation. A
+closure record can hold the token IDs from a full journal within its
+own byte limit.
 
 The daemon keeps private state separate from the project workspace.
 Provision it with `sialki-kerneld --provision-state <absolute-path>`
@@ -82,9 +88,14 @@ The delivery record identifies the exact projection bytes served by the
 kernel. Mint and read require a complete operator pinned decision context
 and an effective human approval for the exact parent story revision
 under I-10. The live UTC clock enforces approval expiry at both operations.
-Optional evidence must resolve to the exact admitted revision and name
-its contained content path. Finding submission needs a host confinement signature
-from an operator approved external key, bound to the delivery record.
+Context admission prepares one revision lookup from the decoded indexed
+records. Optional evidence must resolve to the exact admitted revision
+and name its contained content path. The daemon releases the service
+mutex while it reads and validates the context and packet. Before
+publishing a packet or delivery it rechecks the project root, session,
+delegated capability and approval expiry. Finding submission needs a
+host confinement signature from an operator approved external key,
+bound to the delivery record.
 An accepted finding consumes its delivery. The Go gateway validates the
 original JSON arguments against the published MCP tool schema before
 decoding them as Protobuf JSON. Integer arguments are evaluated exactly
@@ -101,7 +112,7 @@ with no cached results or skips.
 
 The clearance fixes landed in `454cedf57ec8de2d94a7517fff9052877c2526f1`.
 The full width filesystem comparison landed in
-`5184d04036b0e4d086e8b4f1cf7a0da214e02c7d).
+`5184d04036b0e4d086e8b4f1cf7a0da214e02c7d`.
 [CI run 48861771678](https://github.com/SialkiLabs/sialki-cinema-core/actions/runs/48861771678)
 verified the resulting code. Windows, Ubuntu and macOS each passed 322
 Rust tests. The pure Go and race suites each passed 19 tests and 3

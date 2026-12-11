@@ -10,7 +10,11 @@ fn call(
     operation: Operation,
     seat: Option<SeatTokenClaims>,
 ) -> Outcome<Reply> {
-    service.dispatch(KernelRequest {
+    result(service.handle(request(operation, seat)))
+}
+
+fn request(operation: Operation, seat: Option<SeatTokenClaims>) -> KernelRequest {
+    KernelRequest {
         controller_proof: if seat.is_none() {
             PROOF.to_vec()
         } else {
@@ -19,7 +23,15 @@ fn call(
         seat_token: seat,
         operation: Some(operation),
         ..Default::default()
-    })
+    }
+}
+
+fn result(response: KernelResponse) -> Outcome<Reply> {
+    match (response.result, response.error) {
+        (Some(reply), None) => Ok(reply),
+        (None, Some(error)) => Err(error),
+        _ => panic!("invalid kernel response"),
+    }
 }
 
 fn init(service: &mut Service) -> Outcome<String> {
@@ -388,18 +400,304 @@ fn lost_queue_insert_keeps_prior_session_blocked_across_launches() {
         assert_eq!(
             payloads[2],
             json!({
-                "action": "seat_revoked", "session_id": session, "token_id": token.token_id
-            })
-        );
-        assert_eq!(
-            payloads[3],
-            json!({
                 "action": "session_close", "session_id": session, "revoked_tokens": [token.token_id]
             })
         );
+        assert_eq!(payloads.len(), 3);
         assert_ne!(init(&mut restarted).unwrap(), session);
         assert!(restarted.active_claims(&token).is_err());
     }
+}
+
+#[test]
+fn recovery_closes_with_one_event_left_at_the_normal_limit() {
+    let (fixture, mut service, session) = setup();
+    let revoked = issued(&mut service, &session);
+    call(&mut service, revoke(&session, &revoked), None).unwrap();
+    let mut expired = Vec::new();
+    for _ in 0..2 {
+        let Reply::SeatIssue(result) = call(
+            &mut service,
+            Operation::SeatIssue(issue(&session, 1, SeatRole::Writer)),
+            None,
+        )
+        .unwrap() else {
+            panic!("expected seat result");
+        };
+        expired.push(result.claims.unwrap());
+    }
+    let live = issued(&mut service, &session);
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    assert!(expired.iter().all(|token| token.expires_at_unix <= now()));
+    let journal = service.journal(PROJECT).unwrap();
+    let normal_limit = service.replay(PROJECT, &journal).unwrap().records.len() + 1;
+    let mut expected: Vec<_> = expired
+        .iter()
+        .chain([&live])
+        .map(|token| &token.token_id)
+        .collect();
+    expected.sort_unstable();
+    drop(service);
+
+    let mut restarted =
+        Service::open(&fixture.workspace, &fixture.private, [38; 32], PROOF).unwrap();
+    restarted.journal_event_limit = normal_limit;
+    assert_eq!(init(&mut restarted).unwrap_err().code, "SESSION_UNSETTLED");
+    call(&mut restarted, close_request(&session), None).unwrap();
+    assert_eq!(restarted.ledger.unsettled_session(PROJECT).unwrap(), None);
+    assert!(restarted.ledger.pending_audit(PROJECT).unwrap().is_empty());
+    let journal = restarted.journal(PROJECT).unwrap();
+    let closed = restarted.replay(PROJECT, &journal).unwrap();
+    assert_eq!(closed.records.len(), normal_limit);
+    assert_eq!(
+        closed.records.last().unwrap().payload(),
+        json!({"action": "session_close", "session_id": session, "revoked_tokens": expected})
+    );
+
+    let reopened = init(&mut restarted).unwrap();
+    assert_ne!(reopened, session);
+    assert!(provenance(&mut restarted).is_ok());
+    call(&mut restarted, close_request(&reopened), None).unwrap();
+    assert_eq!(init(&mut restarted).unwrap_err().code, "JOURNAL_LIMIT");
+    assert_eq!(restarted.ledger.unsettled_session(PROJECT).unwrap(), None);
+    assert!(provenance(&mut restarted).is_ok());
+}
+
+fn write_packet_context(fixture: &StateFixture) -> Value {
+    let project = fixture.workspace.join("projects").join(PROJECT);
+    let parent = br#"{"intent":"A closed parent contract"}"#;
+    let revision = json!({
+        "project_id": PROJECT, "artifact_id": "ART-PARENT", "revision_id": "REV-PARENT",
+        "content_sha256": sha256_bytes(parent), "dependency_manifest_sha256": sha256_bytes(b"[]"),
+    });
+    let at = "2026-11-22T00:00:00Z";
+    let mut envelope = json!({
+        "schema_version": "1.1.0", "format": "feature", "kind": "story_contract",
+        "content_path": "parent.json", "media_type": "application/json", "lifecycle_state": "DRAFT",
+        "dependencies": [], "created_at": at,
+        "creator": {"seat": 0, "model": "Kimi-K3.1-Pro", "provider": "qoder_hosted",
+            "correlation_group": "moonshot-kimi", "run_id": "RUN-01", "host": "qoder_desktop", "skills": []},
+        "provenance": [], "rights_refs": [], "approval_refs": ["APR-01"],
+        "data_classification": "INTERNAL", "permitted_providers": ["local_only"],
+        "retention": {"policy_id": "POL-01", "delete_after": null}, "validation_report_ref": null,
+    });
+    envelope
+        .as_object_mut()
+        .unwrap()
+        .extend(revision.as_object().unwrap().clone());
+    let approval = json!({
+        "record_type": "approval", "schema_version": "1.1.0", "project_id": PROJECT,
+        "approval_id": "APR-01", "approval_type": "story_contract_lock", "subject": revision,
+        "approver": {"approver_type": "human", "human_id": "HUM-01", "authority": "founder"},
+        "status": "ACTIVE", "issued_at": at, "expires_at": null,
+        "scope": {"format": "feature", "operations": ["lock"], "artifact_ids": ["ART-PARENT"]},
+        "policy_version": "1.1.0", "evidence_refs": ["EVD-AUTH"], "decision_reason": "Test parent lock",
+        "revocation": null, "cost_terms": null,
+    });
+    let mut evidence = json!({
+        "record_type": "runtime_evidence", "schema_version": "1.1.0", "project_id": PROJECT,
+        "evidence_id": "EVD-AUTH", "kind": "human_authentication", "subject": revision,
+        "checked_at": at, "expires_at": "2026-11-23T00:00:00Z", "issuer_id": "ISS-01", "verified": true,
+        "details": {"human_id": "HUM-01", "authority": "founder", "authentication_method": "in_person"},
+    });
+    evidence["content_sha256"] = json!(sha256_canonical(&evidence).unwrap());
+    let write = |path: &Path, value: Value| {
+        let raw = canonicalize(&value).unwrap();
+        fs::write(path, raw.as_bytes()).unwrap();
+        sha256_bytes(raw.as_bytes())
+    };
+    fs::write(project.join("parent.json"), parent).unwrap();
+    let evidence_sha = write(&project.join("proof.json"), evidence);
+    fs::create_dir(project.join(".cinema-council")).unwrap();
+    let context_sha = write(
+        &project.join(".cinema-council/context.json"),
+        json!({
+            "schema_version": "1.1.0", "project_id": PROJECT, "decision_at": at, "check_stage": "ADMISSION",
+            "operation": "validate", "holder_run_id": null, "current_fencing_token": null, "graph_complete": true,
+            "records": [
+                {"path": "parent-envelope.json", "content_sha256": write(&project.join("parent-envelope.json"), envelope)},
+                {"path": "approval.json", "content_sha256": write(&project.join("approval.json"), approval)},
+                {"path": "proof.json", "content_sha256": evidence_sha},
+            ],
+            "requested_purpose": "local_authoring", "requested_medium": "text", "requested_provider": "local_only",
+            "requested_territory": "WORLDWIDE", "retention_until": null, "model_id": null, "region": null, "meter": null,
+        }),
+    );
+    let trust_path = fixture.private.join(crate::state::TRUST_INDEX_FILE);
+    fs::create_dir(trust_path.parent().unwrap()).unwrap();
+    write(
+        &trust_path,
+        json!({
+            "schema_version": "1.1.0", "contexts": [{"project_id": PROJECT, "content_sha256": context_sha}],
+            "evidence": [{"project_id": PROJECT, "content_sha256": evidence_sha, "evidence_id": "EVD-AUTH", "issuer_id": "ISS-01"}],
+        }),
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(trust_path.parent().unwrap(), fs::Permissions::from_mode(0o700))
+            .unwrap();
+        fs::set_permissions(trust_path, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    revision
+}
+
+#[test]
+fn packet_read_validation_allows_revocation_and_rechecks_before_delivery() {
+    use std::sync::mpsc::channel;
+    use std::time::Duration;
+
+    let (fixture, mut service, session) = setup();
+    let revision = write_packet_context(&fixture);
+    let context = service.admitted_context(PROJECT).unwrap().unwrap();
+    let record = context.revision(&revision).unwrap();
+    assert!(std::ptr::eq(record, context.revision(&revision).unwrap()));
+    assert_eq!(record["content_path"], "parent.json");
+
+    let source = include_bytes!(
+        "../../../../testdata/golden-083c784/03_DETERMINISTIC_HOOKS/tests/fixtures/fountain/preflight_clean.fountain"
+    );
+    let Reply::DraftSubmit(draft) = call(
+        &mut service,
+        Operation::DraftSubmit(SubmitDraftRequest {
+            project_id: PROJECT.into(),
+            format: DraftFormat::Fountain as i32,
+            source: source.to_vec(),
+            ..Default::default()
+        }),
+        None,
+    )
+    .unwrap() else {
+        panic!("expected draft");
+    };
+    let projection = json!({
+        "format": "feature",
+        "locked_parent_contract": {"revision": revision, "lock_approval_id": "APR-01", "lock_type": "story_contract_lock"},
+        "rubric": {"rubric_id": "CRT-01", "version": "1.1.0", "format": "feature", "criteria": [{
+            "criterion_id": "QCH-01", "test_question": "Does the scene hold its promise?", "failure_threshold": "Any broken promise",
+        }]},
+        "redacted_source": std::str::from_utf8(source).unwrap(),
+    });
+    let Reply::PacketMint(packet) = call(
+        &mut service,
+        Operation::PacketMint(PacketMintRequest {
+            project_id: PROJECT.into(),
+            draft_id: draft.draft_id,
+            projection_json: serde_json::to_vec(&projection).unwrap(),
+        }),
+        None,
+    )
+    .unwrap() else {
+        panic!("expected minted packet");
+    };
+    let Reply::SeatIssue(critic) = call(
+        &mut service,
+        Operation::SeatIssue(SeatIssueRequest {
+            packet_id: packet.packet_id.clone(),
+            draft_sha256: draft.draft_sha256,
+            ..issue(&session, 300, SeatRole::Critic)
+        }),
+        None,
+    )
+    .unwrap() else {
+        panic!("expected critic token");
+    };
+    let critic = critic.claims.unwrap();
+    let read = Operation::PacketRead(PacketReadRequest {
+        project_id: PROJECT.into(),
+        packet_id: packet.packet_id,
+    });
+
+    let other = "PRJ-UNRELATED";
+    let Reply::ProjectInit(other_project) = call(
+        &mut service,
+        Operation::ProjectInit(ProjectInitRequest {
+            project_id: other.into(),
+            privacy_mode: 0,
+        }),
+        None,
+    )
+    .unwrap() else {
+        panic!("expected unrelated project");
+    };
+    let Reply::SeatIssue(other_seat) = call(
+        &mut service,
+        Operation::SeatIssue(SeatIssueRequest {
+            project_id: other.into(),
+            ..issue(&other_project.session_id, 300, SeatRole::Writer)
+        }),
+        None,
+    )
+    .unwrap() else {
+        panic!("expected unrelated token");
+    };
+    let other_revoke = Operation::SeatRevoke(SeatRevokeRequest {
+        project_id: other.into(),
+        session_id: other_project.session_id,
+        token_id: other_seat.claims.unwrap().token_id,
+    });
+
+    let service = Mutex::new(service);
+    std::thread::scope(|scope| {
+        let (stage, reached) = channel();
+        let (resume, paused) = channel();
+        let timeout = Duration::from_secs(20);
+        let locked_service = &service;
+        let read_request = request(read, Some(critic.clone()));
+        let reading = scope.spawn(move || {
+            Service::handle_shared_with(locked_service, read_request, |work| {
+                stage.send(()).unwrap();
+                paused.recv_timeout(timeout).unwrap();
+                let checked = work.validate()?;
+                stage.send(()).unwrap();
+                paused.recv_timeout(timeout).unwrap();
+                Ok(checked)
+            })
+            .unwrap()
+        });
+        reached.recv_timeout(timeout).unwrap();
+        drop(
+            service
+                .try_lock()
+                .expect("context validation owns no service lock"),
+        );
+        assert!(matches!(
+            result(Service::handle_shared(&service, request(other_revoke, None)).unwrap()),
+            Ok(Reply::SeatRevoke(_))
+        ));
+        resume.send(()).unwrap();
+
+        reached.recv_timeout(timeout).unwrap();
+        assert!(matches!(
+            result(
+                Service::handle_shared(&service, request(revoke(&session, &critic), None)).unwrap()
+            ),
+            Ok(Reply::SeatRevoke(_))
+        ));
+        resume.send(()).unwrap();
+        assert_eq!(
+            result(reading.join().unwrap()).unwrap_err().code,
+            "CAPABILITY_DENIED"
+        );
+    });
+    assert!(service.into_inner().unwrap().deliveries.is_empty());
+}
+
+#[test]
+fn recovered_close_can_fit_more_token_ids_than_an_ordinary_record() {
+    let (_fixture, service, session) = setup();
+    let count = crate::journal::MAX_RECORD_BYTES / 39 + 1;
+    let tokens: Vec<_> = (0..count).map(|id| format!("TOK-{id:032x}")).collect();
+    let mut payload = json!({"action": "other", "session_id": session, "revoked_tokens": tokens});
+    assert!(service.record(PROJECT, &payload).is_err());
+    assert!(service.ledger.journal_head(PROJECT).unwrap().pending.is_none());
+
+    payload["action"] = json!("session_close");
+    let closed = service.record(PROJECT, &payload).unwrap();
+    assert!(closed.canonical_bytes.len() > crate::journal::MAX_RECORD_BYTES);
+    let journal = service.journal(PROJECT).unwrap();
+    let replay = service.replay(PROJECT, &journal).unwrap();
+    assert_eq!(replay.records.last().unwrap().payload(), payload);
 }
 
 #[test]

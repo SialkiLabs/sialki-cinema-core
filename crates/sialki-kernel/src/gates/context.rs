@@ -13,10 +13,11 @@ use crate::gates::containment::{
     read_contained_bytes, ContainmentError, ProjectRoot, MAX_CONTAINED_BYTES,
 };
 use crate::gates::digests::check_digests;
+use crate::gates::identity::revision_key;
 use crate::gates::report::Status;
 use crate::gates::schemas::KernelSchemas;
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
 const ID_KEYS: [&str; 13] = [
@@ -33,14 +34,6 @@ const ID_KEYS: [&str; 13] = [
     "packet_id",
     "review_id",
     "claim_id",
-];
-
-const REVISION_KEYS: [&str; 5] = [
-    "project_id",
-    "artifact_id",
-    "revision_id",
-    "content_sha256",
-    "dependency_manifest_sha256",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -154,10 +147,11 @@ impl TrustedEvidence {
 pub struct DecisionContext {
     canonical_bytes: Vec<u8>,
     raw_sha256: String,
-    indexed_records: Vec<(String, Vec<u8>)>,
+    indexed_records: Vec<(String, Value)>,
+    revisions: HashMap<Vec<String>, Option<usize>>,
     trusted_evidence: Vec<(String, TrustedEvidence)>,
     index_authenticated: bool,
-    contained_content: Vec<(String, Vec<u8>)>,
+    contained_content: BTreeMap<String, Vec<u8>>,
 }
 
 impl DecisionContext {
@@ -171,15 +165,7 @@ impl DecisionContext {
     }
 
     pub fn records(&self) -> Vec<(String, Value)> {
-        self.indexed_records
-            .iter()
-            .map(|(path, raw)| {
-                (
-                    path.clone(),
-                    json_object(raw).expect("indexed bytes are canonical I-JSON"),
-                )
-            })
-            .collect()
+        self.indexed_records.clone()
     }
 
     pub fn graph_complete(&self) -> bool {
@@ -202,7 +188,7 @@ impl DecisionContext {
 
     pub fn record(&self, record_id: &str) -> Option<Value> {
         let mut matches = Vec::new();
-        for (_, record) in self.records() {
+        for (_, record) in &self.indexed_records {
             let mut keys = vec!["artifact_id"];
             keys.extend(ID_KEYS);
             if keys
@@ -228,30 +214,22 @@ impl DecisionContext {
     }
 
     pub fn resolve_revision(&self, pointer: &Value) -> Option<Value> {
-        let matches: Vec<Value> = self
-            .records()
-            .into_iter()
-            .map(|(_, record)| record)
-            .filter(|record| {
-                REVISION_KEYS.iter().all(|key| {
-                    pointer.get(*key).is_some() && record.get(*key) == pointer.get(*key)
-                })
-            })
-            .collect();
-        if matches.len() == 1 {
-            Some(matches[0].clone())
-        } else {
-            None
-        }
+        self.revision(pointer).cloned()
+    }
+
+    pub(crate) fn revision(&self, pointer: &Value) -> Option<&Value> {
+        let index = (*self.revisions.get(&revision_key(pointer)?)?)?;
+        Some(&self.indexed_records[index].1)
     }
 
     pub fn content_bytes(&self, pointer: &Value) -> Option<&[u8]> {
-        let envelope = self.resolve_revision(pointer)?;
-        let content_path = envelope["content_path"].as_str()?;
-        self.contained_content
-            .iter()
-            .find(|(path, _)| path == content_path)
-            .map(|(_, raw)| raw.as_slice())
+        let envelope = self.revision(pointer)?;
+        self.contained_content.get(envelope["content_path"].as_str()?).map(Vec::as_slice)
+    }
+
+    pub(crate) fn matches_content_path(&self, pointer: &Value, path: &str) -> bool {
+        self.revision(pointer).and_then(|record| record["content_path"].as_str()) == Some(path)
+            && self.contained_content.contains_key(path)
     }
 
     pub fn content_record(&self, pointer: &Value) -> Option<Value> {
@@ -397,7 +375,8 @@ fn admit(
 
     let mut paths: HashSet<String> = HashSet::new();
     let mut identities: HashSet<(String, String)> = HashSet::new();
-    let mut records: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut records = Vec::new();
+    let mut revisions = HashMap::new();
     let mut contents: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     let mut total_bytes = raw_context.len();
     let mut admitted: Vec<(String, TrustedEvidence)> = Vec::new();
@@ -491,12 +470,7 @@ fn admit(
         if !identities.insert(identity) {
             return Err(AdmitError::Invalid);
         }
-        records.push((
-            relative.to_string(),
-            canonicalize(&record)
-                .map_err(|_| AdmitError::Invalid)?
-                .into_bytes(),
-        ));
+        let canonical = canonicalize(&record).map_err(|_| AdmitError::Invalid)?;
         if tag == Some("runtime_evidence") {
             let mut body = record.as_object().ok_or(AdmitError::Invalid)?.clone();
             body.remove("content_sha256");
@@ -530,14 +504,25 @@ fn admit(
                 admitted.push((
                     record["evidence_id"].as_str().ok_or(AdmitError::Invalid)?.to_string(),
                     TrustedEvidence {
-                        canonical_bytes: canonicalize(&record)
-                            .map_err(|_| AdmitError::Invalid)?
-                            .into_bytes(),
+                        canonical_bytes: canonical.as_bytes().to_vec(),
                         raw_sha256: sha256_bytes(&raw),
                     },
                 ));
             }
         }
+        // Preserve the canonical number representation exposed to gates.
+        let record = if canonical.as_bytes() == raw {
+            record
+        } else {
+            json_object(canonical.as_bytes()).map_err(|_| AdmitError::Invalid)?
+        };
+        if let Some(key) = revision_key(&record) {
+            revisions
+                .entry(key)
+                .and_modify(|index| *index = None)
+                .or_insert(Some(records.len()));
+        }
+        records.push((relative.to_string(), record));
     }
 
     let raw_sha256 = sha256_bytes(&raw_context);
@@ -552,8 +537,9 @@ fn admit(
             .into_bytes(),
         raw_sha256,
         indexed_records: records,
+        revisions,
         trusted_evidence: admitted,
         index_authenticated,
-        contained_content: contents.into_iter().collect(),
+        contained_content: contents,
     })
 }

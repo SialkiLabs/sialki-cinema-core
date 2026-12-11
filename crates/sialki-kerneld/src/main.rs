@@ -156,16 +156,10 @@ impl Daemon {
             ));
         }
         let service = self.service.clone();
-        let mut response = tokio::task::spawn_blocking(move || {
-            Ok::<_, io::Error>(
-                service
-                    .lock()
-                    .map_err(|_| io::Error::other("Kernel service lock failed"))?
-                    .handle(request),
-            )
-        })
-        .await
-        .map_err(io::Error::other)??;
+        let mut response =
+            tokio::task::spawn_blocking(move || Service::handle_shared(&service, request))
+                .await
+                .map_err(io::Error::other)??;
         if response.encoded_len() > FRAME_LIMIT {
             response = KernelResponse {
                 error: Some(KernelError {
