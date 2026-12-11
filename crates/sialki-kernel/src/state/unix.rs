@@ -93,12 +93,17 @@ fn owner_and_mode(file: &File) -> Result<(u32, u32), String> {
 fn local_filesystem(file: &File) -> Result<bool, String> {
     let stat = rustix::fs::fstatfs(file)
         .map_err(|_| "Private state filesystem is unreadable".to_string())?;
-    Ok(local_linux_filesystem(stat.f_type as u32))
+    let magic = if std::mem::size_of_val(&stat.f_type) == 4 {
+        u64::from(stat.f_type as u32)
+    } else {
+        stat.f_type as u64
+    };
+    Ok(local_linux_filesystem(magic))
 }
 
 #[cfg(target_os = "linux")]
-fn local_linux_filesystem(magic: u32) -> bool {
-    const LOCAL: [u32; 7] = [
+fn local_linux_filesystem(magic: u64) -> bool {
+    const LOCAL: [u64; 7] = [
         0x0000_ef53, // ext2, ext3, ext4
         0x5846_5342, // XFS
         0x9123_683e, // Btrfs
@@ -134,6 +139,7 @@ fn linux_private_state_requires_a_known_local_filesystem() {
         0x0102_1997,
         0x794c_7630,
         0xdead_beef,
+        0x1_0000_ef53,
     ] {
         assert!(!local_linux_filesystem(refused), "{refused:#x}");
     }

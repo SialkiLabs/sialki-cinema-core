@@ -9,7 +9,8 @@ Phase 1 Step 3 clearance closeout covers all six approved fixes. The
 final read only signoff gates Step 4.
 
 - Rust and Go check an explicit Linux filesystem allowlist on open
-  descriptors. The regression tests include AFS and unknown types.
+  descriptors. The regression tests include AFS and unknown types,
+  including a value whose low bits match an allowlisted type.
 - `cinema_ledger_check` builds its report from the one replay that
   matched the protected head. The regression changes the workspace
   journal after validation and checks the result from the retained replay.
@@ -60,6 +61,7 @@ Markdown review, build monitoring and commit messages.
 | `CGO_ENABLED=0 go vet ./...` and `CGO_ENABLED=0 go build ./...` in `go/` | PASS |
 | `CGO_ENABLED=0 go build -o ../target/debug/sialki-mcp.exe ./cmd/sialki-mcp` in `go/` | PASS |
 | `CGO_ENABLED=0 go test -count=1 -v ./...` in `go/` with fresh `SIALKI_TEST_KERNEL` and `SIALKI_TEST_GATEWAY` binaries | PASS. 19 tests and 3 subtests, zero skips or cached result lines |
+| `GOOS=linux GOARCH=386 CGO_ENABLED=0 go test -c -o ../target/clearance-ipc-linux-386.test ./internal/ipc` in `go/` | PASS. The Linux 386 IPC test binary compiled |
 | `git diff --check` and scan of authored prose and comments | PASS. Zero em dashes, en dashes or unnecessary prose hyphens |
 
 ## Prior Remediation (2026-12-11)

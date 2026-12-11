@@ -1,6 +1,10 @@
 package ipc
 
-import "golang.org/x/sys/unix"
+import (
+	"unsafe"
+
+	"golang.org/x/sys/unix"
+)
 
 func peerIdentity(fd int) (int, uint32, error) {
 	cred, err := unix.GetsockoptUcred(fd, unix.SOL_SOCKET, unix.SO_PEERCRED)
@@ -15,10 +19,13 @@ func localDirectory(fd int) bool {
 	if unix.Fstatfs(fd, &stat) != nil {
 		return false
 	}
-	return localLinuxFilesystem(uint32(stat.Type))
+	if unsafe.Sizeof(stat.Type) == 4 {
+		return localLinuxFilesystem(uint64(uint32(stat.Type)))
+	}
+	return localLinuxFilesystem(uint64(stat.Type))
 }
 
-func localLinuxFilesystem(magic uint32) bool {
+func localLinuxFilesystem(magic uint64) bool {
 	switch magic {
 	case 0xef53, // ext2, ext3, ext4
 		0x58465342, // XFS

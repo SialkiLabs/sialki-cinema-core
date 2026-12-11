@@ -67,7 +67,8 @@ the database and its sidecars for ownership, permissions and links.
 The state lease permits one active daemon per state directory. On Linux
 the kernel and gateway admit ext2, ext3, ext4, XFS, Btrfs, F2FS, tmpfs,
 ZFS and bcachefs by the filesystem type of the open descriptor. All other
-types are refused.
+types are refused. The comparison preserves the filesystem type's full
+width on each Linux ABI.
 
 Each append starts with a protected intent that identifies the next
 event. During recovery the daemon verifies the committed prefix, then
