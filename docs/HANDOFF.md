@@ -74,12 +74,31 @@ build monitoring and commit guidance.
 | `CGO_ENABLED=0 go vet ./...` and `CGO_ENABLED=0 go build ./...` in `go/` | PASS |
 | `CGO_ENABLED=0 go build -o ../target/debug/sialki-mcp.exe ./cmd/sialki-mcp` in `go/` | PASS |
 | `CGO_ENABLED=0 go test -count=1 -v ./...` in `go/` with fresh `SIALKI_TEST_KERNEL` and `SIALKI_TEST_GATEWAY` binaries | PASS. 19 tests and 3 subtests, zero skips or cached results |
+| `git diff --check` and scan of authored prose and comments | PASS. Zero em dashes, en dashes or unnecessary prose hyphens |
 
 The pure Go dependency listing for the gateway and cloud binaries showed
 zero packages with cgo files. Go communicates with Rust through local
 IPC. The boundary fixture lowers the journal capacity and fills it to one
 event below the ordinary limit. A separate regression verifies replay of
 a closure larger than the ordinary byte limit.
+
+### Final Medium CI results
+
+Code commit `e6d6b3f425ba969cf6d14730526612e43b2f0138` passed every
+step of the three platform workflow.
+[CI run 48872968692](https://github.com/SialkiLabs/sialki-cinema-core/actions/runs/48872968692)
+
+| Platform | CI job | Rust tests | Pure Go tests and subtests | Go race tests and subtests |
+|---|---:|---:|---:|---:|
+| `windows-latest` | `150294090211` | 325 | 19 + 3 | 19 + 3 |
+| `ubuntu-latest` | `150294096871` | 325 | 20 + 3 | 20 + 3 |
+| `macos-latest` | `150294091356` | 325 | 19 + 3 | 19 + 3 |
+
+Each job log shows zero ignored Rust tests, zero Go skips and zero
+cached Go results. Both Go modes exercised the gateway and daemon
+process tests. The oracle was clean at
+`083c7841a0a905b2de27683a9f0d8d4b87904f88` before and after verification.
+The founder read only signoff remains the gate for Step 4.
 
 ### Clearance verification
 

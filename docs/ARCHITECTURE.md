@@ -119,6 +119,13 @@ Rust tests. The pure Go and race suites each passed 19 tests and 3
 subtests on Windows and macOS, and 20 tests and 3 subtests on Ubuntu.
 The logs show zero cached Go results and zero test skips.
 
+The final Medium fixes landed in
+`e6d6b3f425ba969cf6d14730526612e43b2f0138`. Windows, Ubuntu and macOS
+each passed 325 Rust tests. The pure Go and race suites each passed 19
+tests and 3 subtests on Windows and macOS, and 20 tests and 3 subtests
+on Ubuntu. The logs show zero cached Go results and zero test skips.
+[CI run 48872968692](https://github.com/SialkiLabs/sialki-cinema-core/actions/runs/48872968692)
+
 ### ADR-05: Locked Desktop and Reserved Crates
 Phase 3 desktop is stable Tauri v2.13.x only (never Tauri v3 alpha) with
 shared React 19 + TypeScript in `packages/ui`. `crates/sialki-pdf`
