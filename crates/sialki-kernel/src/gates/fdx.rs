@@ -155,6 +155,14 @@ fn attr<'a>(node: &'a Node, key: &str) -> Option<&'a str> {
         .map(|(_, v)| v.as_str())
 }
 
+pub(crate) fn decode_attribute(
+    decoder: quick_xml::encoding::Decoder,
+    attribute: &quick_xml::events::attributes::Attribute<'_>,
+) -> Result<String, quick_xml::Error> {
+    let decoded = decoder.decode(&attribute.value)?;
+    Ok(quick_xml::escape::unescape(&decoded)?.into_owned())
+}
+
 fn node_from_start(
     e: &quick_xml::events::BytesStart<'_>,
     reader: &Reader<&[u8]>,
@@ -165,10 +173,7 @@ fn node_from_start(
     for attr in e.attributes() {
         let attr = attr.map_err(|_| malformed())?;
         let key = String::from_utf8(attr.key.as_ref().to_vec()).map_err(|_| malformed())?;
-        let value = attr
-            .decode_and_unescape_value(reader.decoder())
-            .map_err(|_| malformed())?
-            .into_owned();
+        let value = decode_attribute(reader.decoder(), &attr).map_err(|_| malformed())?;
         attrs.push((key, value));
     }
     Ok(Node {

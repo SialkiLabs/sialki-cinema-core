@@ -24,6 +24,14 @@ historical.
   race build on Windows, Ubuntu and macOS. Each Go run uses `-count=1`.
 - The Sialki Labs private skills catalogue revision was
   `00241a5bbe243db963237df9718e6304b353197b`.
+- The first remediation commit was
+  `9ffea28fe09ad0a5958e1a9520f0c0eaa7aec5fd`, CI run `48758013368`.
+  macOS stopped at Clippy on the access list parser. The follow up uses
+  `as_chunks` for the fixed size access list entries.
+- The follow up updates `quick-xml` from `0.38.4` to `0.41.0` for
+  `RUSTSEC-2026-0194` and `RUSTSEC-2026-0195`. FDX uses the existing
+  decode and entity handling semantics with the patched reader.
+  `cargo audit --deny warnings` passed on the updated lockfile.
 
 ### Prior Step 3 State
 

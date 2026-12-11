@@ -18,7 +18,7 @@ sha2 = "0.11"
 ed25519-dalek = "3"
 serde = "1"
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
-quick-xml = "0.38"
+quick-xml = "0.41"
 regex = "1"
 jsonschema = { version = "0.40", default-features = false }
 icu_normalizer = "2.4"

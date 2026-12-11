@@ -67,7 +67,7 @@ fn verify_acl(file: &File) -> Result<(), String> {
     if count > 128 || data.len() != FILESEC_HEADER + count as usize * ACE_BYTES {
         return Err(rejected());
     }
-    for entry in data[FILESEC_HEADER..].chunks_exact(ACE_BYTES) {
+    for entry in data[FILESEC_HEADER..].as_chunks::<ACE_BYTES>().0 {
         let flags = get(entry, 16);
         if flags & 0x100 == 0 && flags & 0xf != 2 {
             return Err(rejected());

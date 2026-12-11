@@ -139,8 +139,7 @@ fn fdx_metadata(element: &BytesStart<'_>, decoder: quick_xml::encoding::Decoder)
         b"Content" | b"TitlePage" => element.attributes().next().is_some(),
         b"Paragraph" => element.attributes().flatten().any(|attr| {
             attr.key.as_ref() == b"Type"
-                && attr
-                    .decode_and_unescape_value(decoder)
+                && crate::gates::fdx::decode_attribute(decoder, &attr)
                     .is_ok_and(|value| value == "General")
         }),
         _ => false,
