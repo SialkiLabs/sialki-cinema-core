@@ -1,7 +1,7 @@
 # SIALKI Cinema Core Architecture
 
-Status: Phase 1 Step 3 security remediation. See [HANDOFF.md](HANDOFF.md)
-for live state.
+Status: Phase 1 Step 3 security remediation verified, pending the read only
+clearance audit. See [HANDOFF.md](HANDOFF.md) for the verification record.
 
 ## ADR Summary
 
@@ -76,6 +76,13 @@ from an operator approved external key, bound to the delivery record.
 An accepted finding consumes its delivery. The Go gateway validates the
 original JSON arguments against the published MCP tool schema before
 decoding them as Protobuf JSON.
+
+Remediation starts at commit `9ffea28fe09ad0a5958e1a9520f0c0eaa7aec5fd`.
+CI run [48758662441](https://github.com/SialkiLabs/sialki-cinema-core/actions/runs/48758662441)
+verified `ae6cdec27031b304736f156713d18b0d00b1be3a`. Rust passed 318
+tests on Windows, 317 on Ubuntu and 318 on macOS. On each platform, the
+pure Go suite and the race suite each passed 18 tests and 3 subtests,
+with no cached results or skips.
 
 ### ADR-05: Locked Desktop and Reserved Crates
 Phase 3 desktop is stable Tauri v2.13.x only (never Tauri v3 alpha) with

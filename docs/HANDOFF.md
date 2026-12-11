@@ -5,10 +5,10 @@ Cold resume entry point. Read [AGENTS.md](../AGENTS.md) (six laws) and
 
 ## Current State (2026-12-11)
 
-Phase 1 Step 3 security remediation extends base
-`07fd9b197661416dde40b7ba3743c8c027bff0ba`. The read only clearance
-audit gates Step 4. The earlier results and failure diagnoses below are
-historical.
+Phase 1 Step 3 security remediation is verified on Windows, Ubuntu and
+macOS. It extends base `07fd9b197661416dde40b7ba3743c8c027bff0ba`.
+The read only clearance audit gates Step 4. The earlier results and
+failure diagnoses below are historical.
 
 ### Remediation Verification
 
@@ -26,12 +26,25 @@ historical.
   `00241a5bbe243db963237df9718e6304b353197b`.
 - The first remediation commit was
   `9ffea28fe09ad0a5958e1a9520f0c0eaa7aec5fd`, CI run `48758013368`.
-  macOS stopped at Clippy on the access list parser. The follow up uses
-  `as_chunks` for the fixed size access list entries.
+  Windows and Ubuntu passed. macOS stopped at Clippy on the access list
+  parser. The follow up uses `as_chunks` for the fixed size entries.
 - The follow up updates `quick-xml` from `0.38.4` to `0.41.0` for
   `RUSTSEC-2026-0194` and `RUSTSEC-2026-0195`. FDX uses the existing
   decode and entity handling semantics with the patched reader.
   `cargo audit --deny warnings` passed on the updated lockfile.
+- The tested code commit was
+  `ae6cdec27031b304736f156713d18b0d00b1be3a`. All jobs in
+  [CI run 48758662441](https://github.com/SialkiLabs/sialki-cinema-core/actions/runs/48758662441)
+  passed. The logs show zero cached Go result lines and zero Go skips.
+- The oracle was clean at the beginning and end of verification at
+  `083c7841a0a905b2de27683a9f0d8d4b87904f88`. The authored prose and
+  comments passed the dash scan.
+
+| Platform | CI job | Rust tests | Pure Go tests and subtests | Go race tests and subtests |
+|---|---:|---:|---:|---:|
+| `windows-latest` | `149892582597` | 318 | 18 + 3 | 18 + 3 |
+| `ubuntu-latest` | `149892582791` | 317 | 18 + 3 | 18 + 3 |
+| `macos-latest` | `149892582246` | 318 | 18 + 3 | 18 + 3 |
 
 ### Prior Step 3 State
 
@@ -553,10 +566,9 @@ freeze outranks the dash law for fixtures.
 
 ## Next Concrete Step
 
-Verify the remediation on the three CI operating systems and record the
-tested commit and run IDs. The founder read only clearance audit follows
-verification. Step 4 waits for that audit. It covers `sialki connect`
-host configuration writers and smoke tests across hosts.
+The founder read only clearance audit of the verified Step 3 diff is
+next. Step 4 waits for that audit. It covers `sialki connect` host
+configuration writers and smoke tests across hosts.
 Live blind host confinement requires approval and provisioning of an
 external attester. Until that evidence is available, finding submission
 fails closed. The deferred dispatch, production plan, closure, standalone
