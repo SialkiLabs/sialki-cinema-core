@@ -10,7 +10,7 @@ mod tests;
 use crate::canonical::{canonicalize, parse_ijson, sha256_bytes, sha256_canonical};
 use crate::gates::containment::ProjectRoot;
 use crate::gates::report::{Finding, Status, ENGINE_VERSION, SCHEMA_VERSION};
-use crate::journal::WorkJournal;
+use crate::journal::{ReplayState, WorkJournal};
 use crate::ledger::{Ledger, NewArtifact};
 use crate::seats::{sign_claims, verify_claims};
 use crate::state::PrivateState;
@@ -66,6 +66,13 @@ fn storage() -> KernelError {
     problem(
         "STORAGE_ERROR",
         "The local record could not be read or committed",
+    )
+}
+
+fn audit_write_failed() -> KernelError {
+    problem(
+        "AUDIT_WRITE_FAILED",
+        "The capability was disabled. Audit reconciliation is required.",
     )
 }
 
@@ -173,6 +180,16 @@ fn blocked(rule: &str, message: &str) -> Finding {
         evidence: vec![],
         message: message.into(),
     }
+}
+
+fn ledger_check_result(replay: Outcome<ReplayState>) -> Outcome<Reply> {
+    let checks = match replay {
+        Ok(snapshot) => snapshot.integrity_findings(),
+        Err(_) => vec![blocked("I-07", "The journal disagrees with its protected head")],
+    };
+    Ok(Reply::LedgerCheck(LedgerCheckResult {
+        gate_report: Some(gate_report(checks, "")?),
+    }))
 }
 
 impl Service {
@@ -342,15 +359,7 @@ impl Service {
             LedgerCheck(req) => {
                 allowed(&req.project_id, &[chair, architect, preprod])?;
                 let journal = self.journal(&req.project_id)?;
-                let checks = if self.replay(&req.project_id, &journal).is_ok() {
-                    journal.check_integrity()
-                } else {
-                    vec![blocked("I-07", "The journal disagrees with its protected head")]
-                };
-                let result = gate_report(checks, "")?;
-                Ok(Reply::LedgerCheck(LedgerCheckResult {
-                    gate_report: Some(result),
-                }))
+                ledger_check_result(self.replay(&req.project_id, &journal))
             }
             ProvenanceExport(req) => {
                 allowed(&req.project_id, &[chair, preprod])?;

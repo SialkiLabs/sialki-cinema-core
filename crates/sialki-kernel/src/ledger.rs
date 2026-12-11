@@ -114,7 +114,8 @@ impl Ledger {
 
     pub(crate) fn queue_audit(&self, project: &str, payload: &str) -> rusqlite::Result<()> {
         self.conn.execute(
-            "INSERT INTO protected_pending_audit (project_id, payload) VALUES (?1, ?2)",
+            "INSERT INTO protected_pending_audit (project_id, payload) VALUES (?1, ?2)
+             ON CONFLICT (project_id, payload) DO NOTHING",
             params![project, payload],
         )?;
         Ok(())
@@ -125,6 +126,38 @@ impl Ledger {
             "DELETE FROM protected_pending_audit WHERE project_id = ?1 AND payload = ?2",
             params![project, payload],
         )?;
+        Ok(())
+    }
+
+    pub(crate) fn unsettled_session(&self, project: &str) -> rusqlite::Result<Option<String>> {
+        self.conn
+            .query_row(
+                "SELECT session_id FROM protected_unsettled_sessions WHERE project_id = ?1",
+                [project],
+                |row| row.get(0),
+            )
+            .optional()
+    }
+
+    pub(crate) fn begin_session(&self, project: &str, session: &str) -> rusqlite::Result<()> {
+        self.conn.execute(
+            "INSERT INTO protected_unsettled_sessions (project_id, session_id) VALUES (?1, ?2)",
+            params![project, session],
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn finish_session(&self, project: &str, session: &str) -> rusqlite::Result<()> {
+        let removed = self.conn.execute(
+            "DELETE FROM protected_unsettled_sessions
+             WHERE project_id = ?1 AND session_id = ?2 AND NOT EXISTS (
+                 SELECT 1 FROM protected_pending_audit WHERE project_id = ?1
+             )",
+            params![project, session],
+        )?;
+        if removed != 1 {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
         Ok(())
     }
 

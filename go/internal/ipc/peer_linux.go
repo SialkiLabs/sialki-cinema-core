@@ -15,11 +15,22 @@ func localDirectory(fd int) bool {
 	if unix.Fstatfs(fd, &stat) != nil {
 		return false
 	}
-	switch uint64(stat.Type) & 0xffffffff {
-	case 0x6969, 0x517b, 0xff534d42, 0xfe534d42, 0x65735546, 0x01021997, 0x73757245, 0x564c, 0x00c36400:
+	return localLinuxFilesystem(uint32(stat.Type))
+}
+
+func localLinuxFilesystem(magic uint32) bool {
+	switch magic {
+	case 0xef53, // ext2, ext3, ext4
+		0x58465342, // XFS
+		0x9123683e, // Btrfs
+		0xf2f52010, // F2FS
+		0x01021994, // tmpfs
+		0x2fc12fc1, // ZFS
+		0xca451a4e: // bcachefs
+		return true
+	default:
 		return false
 	}
-	return true
 }
 
 func privateACL(_ int) bool { return true }

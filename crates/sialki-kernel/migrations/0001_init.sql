@@ -65,3 +65,8 @@ CREATE TABLE IF NOT EXISTS protected_pending_audit (
     payload TEXT NOT NULL,
     UNIQUE (project_id, payload)
 );
+
+CREATE TABLE IF NOT EXISTS protected_unsettled_sessions (
+    project_id TEXT PRIMARY KEY REFERENCES projects(project_id),
+    session_id TEXT NOT NULL
+);

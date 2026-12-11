@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math/big"
 	"slices"
 	"strconv"
 	"strings"
@@ -100,7 +101,8 @@ func decodeToolArguments(operation protoreflect.FieldDescriptor, arguments json.
 			break
 		}
 	}
-	if err := validateArguments(inputSchema(operation, required), arguments); err != nil {
+	arguments, err := validateArguments(inputSchema(operation, required), arguments)
+	if err != nil {
 		return nil, err
 	}
 	var input map[string]json.RawMessage
@@ -143,19 +145,33 @@ func decodeToolArguments(operation protoreflect.FieldDescriptor, arguments json.
 	return request, nil
 }
 
-func validateArguments(schema toolSchema, arguments json.RawMessage) error {
+func validateArguments(schema toolSchema, arguments json.RawMessage) (json.RawMessage, error) {
 	decoder := json.NewDecoder(bytes.NewReader(arguments))
 	decoder.UseNumber()
-	if err := validateJSONValue(schema, decoder); err != nil {
-		return err
+	var normalized bytes.Buffer
+	var copied int64
+	replaceInteger := func(end int64, raw, integer string) {
+		if raw == integer {
+			return
+		}
+		normalized.Write(arguments[copied : end-int64(len(raw))])
+		normalized.WriteString(integer)
+		copied = end
+	}
+	if err := validateJSONValue(schema, decoder, replaceInteger); err != nil {
+		return nil, err
 	}
 	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
-		return errors.New("Tool arguments must contain one JSON object.")
+		return nil, errors.New("Tool arguments must contain one JSON object.")
 	}
-	return nil
+	if copied == 0 {
+		return arguments, nil
+	}
+	normalized.Write(arguments[copied:])
+	return normalized.Bytes(), nil
 }
 
-func validateJSONValue(schema toolSchema, decoder *json.Decoder) error {
+func validateJSONValue(schema toolSchema, decoder *json.Decoder, replaceInteger func(int64, string, string)) error {
 	invalid := errors.New("Tool arguments do not match the tool schema.")
 	token, err := decoder.Token()
 	if err != nil {
@@ -175,7 +191,7 @@ func validateJSONValue(schema toolSchema, decoder *json.Decoder) error {
 				return errors.New("Tool arguments contain an unknown or duplicate field.")
 			}
 			seen[name] = true
-			if err := validateJSONValue(property, decoder); err != nil {
+			if err := validateJSONValue(property, decoder, replaceInteger); err != nil {
 				return err
 			}
 		}
@@ -195,7 +211,7 @@ func validateJSONValue(schema toolSchema, decoder *json.Decoder) error {
 			return invalid
 		}
 		for decoder.More() {
-			if err := validateJSONValue(*schema.Items, decoder); err != nil {
+			if err := validateJSONValue(*schema.Items, decoder, replaceInteger); err != nil {
 				return err
 			}
 		}
@@ -207,9 +223,11 @@ func validateJSONValue(schema toolSchema, decoder *json.Decoder) error {
 		if !ok {
 			return invalid
 		}
-		if _, err := strconv.ParseInt(number.String(), 10, 64); err != nil {
+		integer, ok := exactJSONInteger(number.String())
+		if !ok {
 			return invalid
 		}
+		replaceInteger(decoder.InputOffset(), number.String(), integer)
 	case "boolean":
 		if _, ok := token.(bool); !ok {
 			return invalid
@@ -221,6 +239,47 @@ func validateJSONValue(schema toolSchema, decoder *json.Decoder) error {
 		}
 	}
 	return nil
+}
+
+// Reduce the decimal token before constructing a rational to bound arithmetic work.
+func exactJSONInteger(raw string) (string, bool) {
+	const maxSafeInteger = 1<<53 - 1
+	const maxDigits = 16
+	mantissa, exponent := raw, "0"
+	if index := strings.IndexAny(raw, "eE"); index >= 0 {
+		mantissa, exponent = raw[:index], raw[index+1:]
+	}
+	unsigned, negative := strings.CutPrefix(mantissa, "-")
+	whole, fraction, _ := strings.Cut(unsigned, ".")
+	digits := strings.TrimLeft(whole+fraction, "0")
+	if digits == "" {
+		return "0", true
+	}
+	significant := strings.TrimRight(digits, "0")
+	if len(significant) > maxDigits {
+		return "", false
+	}
+	power, err := strconv.ParseInt(exponent, 10, 64)
+	bound := int64(len(mantissa)) + maxDigits
+	if err != nil || power < -bound || power > bound {
+		return "", false
+	}
+	power += int64(len(digits) - len(significant) - len(fraction))
+	if power < -maxDigits || power > int64(maxDigits-len(significant)) {
+		return "", false
+	}
+	if negative {
+		significant = "-" + significant
+	}
+	number, ok := new(big.Rat).SetString(significant + "e" + strconv.FormatInt(power, 10))
+	if !ok || !number.IsInt() {
+		return "", false
+	}
+	integer := number.Num().Int64()
+	if integer < -maxSafeInteger || integer > maxSafeInteger {
+		return "", false
+	}
+	return number.Num().String(), true
 }
 
 var interchangeFormats = map[string]pb.ExportFormat{

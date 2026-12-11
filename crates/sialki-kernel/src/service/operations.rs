@@ -2,9 +2,17 @@ use super::*;
 use crate::gates::context::{load_private_context, DecisionContext};
 use crate::gates::runner::run_script_bytes;
 use crate::journal::JOURNAL_FORMAT;
+use std::collections::BTreeSet;
 
 pub(super) const MAX_DRAFT_BYTES: usize = 4 * 1024 * 1024;
 const MAX_TTL: u32 = 300;
+
+fn session_close_committed(replay: &ReplayState, session: &str) -> bool {
+    replay.records.iter().rev().any(|record| {
+        let payload = record.payload();
+        payload["action"] == "session_close" && payload["session_id"] == session
+    })
+}
 
 impl Service {
     pub(super) fn init_project(&mut self, req: ProjectInitRequest) -> Outcome<Reply> {
@@ -39,13 +47,34 @@ impl Service {
                 .map_err(|_| storage())?,
         }
         self.reconcile_audit(&req.project_id)?;
-        self.replay(&req.project_id, &self.journal(&req.project_id)?)?;
+        let journal = self.journal(&req.project_id)?;
+        let replay = self.replay(&req.project_id, &journal)?;
         let session = if let Some(id) = self.sessions.get(&req.project_id) {
             id.clone()
         } else {
+            if let Some(prior) = self
+                .ledger
+                .unsettled_session(&req.project_id)
+                .map_err(|_| storage())?
+            {
+                if !session_close_committed(&replay, &prior) {
+                    return Err(problem(
+                        "SESSION_UNSETTLED",
+                        &format!("The controller must close prior session {prior} before reopening"),
+                    ));
+                }
+                self.ledger
+                    .finish_session(&req.project_id, &prior)
+                    .map_err(|_| storage())?;
+            }
             let id = self.new_id("SES")?;
-            self.record(
+            self.ledger
+                .begin_session(&req.project_id, &id)
+                .map_err(|_| storage())?;
+            self.append(
                 &req.project_id,
+                &journal,
+                &replay,
                 &json!({"action": "session_open", "session_id": id}),
             )?;
             self.sessions.insert(req.project_id.clone(), id.clone());
@@ -142,6 +171,10 @@ impl Service {
     }
 
     pub(super) fn close_session(&mut self, req: SessionCloseRequest) -> Outcome<Reply> {
+        if !self.sessions.contains_key(&req.project_id) {
+            self.recover_session_close(&req.project_id, &req.session_id)?;
+            return Ok(Reply::SessionClose(SessionCloseResult {}));
+        }
         self.check_session(&req.project_id, &req.session_id)?;
         let mut revoked: Vec<_> = self
             .issued
@@ -162,7 +195,62 @@ impl Service {
                 "action": "session_close", "session_id": req.session_id, "revoked_tokens": revoked,
             }),
         )?;
+        self.ledger
+            .finish_session(&req.project_id, &req.session_id)
+            .map_err(|_| audit_write_failed())?;
         Ok(Reply::SessionClose(SessionCloseResult {}))
+    }
+
+    fn recover_session_close(&mut self, project: &str, session: &str) -> Outcome<()> {
+        project_id(project)?;
+        self.private.verify().map_err(|_| audit_write_failed())?;
+        if self
+            .ledger
+            .unsettled_session(project)
+            .map_err(|_| audit_write_failed())?
+            .as_deref()
+            != Some(session)
+        {
+            return Err(denied());
+        }
+        self.reconcile_audit(project)
+            .map_err(|_| audit_write_failed())?;
+        let journal = self.journal(project).map_err(|_| audit_write_failed())?;
+        let replay = self.replay(project, &journal).map_err(|_| audit_write_failed())?;
+        if !session_close_committed(&replay, session) {
+            let mut outstanding = BTreeSet::new();
+            for record in &replay.records {
+                let payload = record.payload();
+                if payload["session_id"] != session {
+                    continue;
+                }
+                let Some(id) = payload["token_id"].as_str() else {
+                    continue;
+                };
+                match payload["action"].as_str() {
+                    Some("seat_issued") => {
+                        outstanding.insert(id.to_owned());
+                    }
+                    Some("seat_revoked") => {
+                        outstanding.remove(id);
+                    }
+                    _ => {}
+                }
+            }
+            for id in &outstanding {
+                self.audit_revocation(
+                    project,
+                    &json!({"action": "seat_revoked", "token_id": id, "session_id": session}),
+                )?;
+            }
+            self.audit_revocation(
+                project,
+                &json!({"action": "session_close", "session_id": session, "revoked_tokens": outstanding}),
+            )?;
+        }
+        self.ledger
+            .finish_session(project, session)
+            .map_err(|_| audit_write_failed())
     }
 
     fn project_mode(&self, project: &str) -> Outcome<i32> {

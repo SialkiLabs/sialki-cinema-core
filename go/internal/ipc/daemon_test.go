@@ -222,6 +222,8 @@ func checkDaemonExit(t *testing.T, phase string) {
 	exited, release := trackProcessExit(t, pid)
 	defer release()
 	var active chan error
+	var priorSession string
+	const project = "PRJ-CRASH-WAL"
 	unlock := func() {}
 	defer func() { unlock() }()
 	if observer != nil {
@@ -231,13 +233,18 @@ func checkDaemonExit(t *testing.T, phase string) {
 			t.Fatal(err)
 		}
 		defer clear(proof[:])
-		if err := initTestProject(ctx, observer, proof, "PRJ-CRASH-WAL"); err != nil {
-			t.Fatal(err)
+		opened, err := initTestProject(ctx, observer, proof, project)
+		priorSession = opened.GetProjectInit().GetSessionId()
+		if err != nil || priorSession == "" {
+			t.Fatalf("could not open the original project: %v, %v", opened, err)
 		}
 		if phase == "active" {
 			unlock = holdLedgerWrite(t, filepath.Join(state, "sialki-ledger.db-shm"))
 			active = make(chan error, 1)
-			go func() { active <- initTestProject(ctx, observer, proof, "PRJ-ACTIVE") }()
+			go func() {
+				_, err := initTestProject(ctx, observer, proof, "PRJ-ACTIVE")
+				active <- err
+			}()
 			waitForDaemonTest(t, ctx, "request to enter the kernel before its ledger write", func(context.Context) bool {
 				_, err := os.Stat(filepath.Join(root, "projects", "PRJ-ACTIVE"))
 				return err == nil
@@ -280,27 +287,40 @@ func checkDaemonExit(t *testing.T, phase string) {
 	if err != nil {
 		t.Fatalf("could not reopen the ledger after launcher exit: %v", err)
 	}
+	defer reopened.Close()
 	newProof, err := ReadControllerProof(newProofFile)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer clear(newProof[:])
-	if err := initTestProject(ctx, reopened, newProof, "PRJ-CRASH-WAL"); err != nil {
-		t.Fatalf("durable project did not reopen after launcher death: %v", err)
+	blocked, err := initTestProject(ctx, reopened, newProof, project)
+	if err != nil || blocked.GetError().GetCode() != "SESSION_UNSETTLED" ||
+		!strings.Contains(blocked.GetError().GetMessage(), priorSession) {
+		t.Fatalf("expected the prior session to block reopening: %v, %v", blocked, err)
+	}
+	closed, err := reopened.Call(ctx, &pb.KernelRequest{
+		ControllerProof: newProof[:],
+		Operation: &pb.KernelRequest_SessionClose{SessionClose: &pb.SessionCloseRequest{
+			ProjectId: project, SessionId: priorSession,
+		}},
+	})
+	if err != nil || closed.GetSessionClose() == nil {
+		t.Fatalf("could not settle the prior session: %v, %v", closed, err)
+	}
+	opened, err := initTestProject(ctx, reopened, newProof, project)
+	newSession := opened.GetProjectInit().GetSessionId()
+	if err != nil || newSession == "" || newSession == priorSession {
+		t.Fatalf("durable project did not reopen with a new session: %v, %v", opened, err)
 	}
 	if err := reopened.Close(); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func initTestProject(ctx context.Context, client *Client, proof [secretBytes]byte, project string) error {
-	response, err := client.Call(ctx, &pb.KernelRequest{ControllerProof: proof[:],
+func initTestProject(ctx context.Context, client *Client, proof [secretBytes]byte, project string) (*pb.KernelResponse, error) {
+	return client.Call(ctx, &pb.KernelRequest{ControllerProof: proof[:],
 		Operation: &pb.KernelRequest_ProjectInit{ProjectInit: &pb.ProjectInitRequest{ProjectId: project}},
 	})
-	if err == nil && response.GetProjectInit() == nil {
-		return fmt.Errorf("init %s: %v", project, response.GetError())
-	}
-	return err
 }
 
 func TestMain(m *testing.M) {

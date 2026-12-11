@@ -10,6 +10,12 @@ import (
 
 func writeMintContext(t *testing.T, contextDir, state string, parentContent []byte, complete, approve bool) {
 	t.Helper()
+	at := time.Now().UTC().Truncate(time.Second)
+	writeMintContextAt(t, contextDir, state, parentContent, complete, approve, at, at.Add(time.Hour))
+}
+
+func writeMintContextAt(t *testing.T, contextDir, state string, parentContent []byte, complete, approve bool, at, approvalExpiry time.Time) {
+	t.Helper()
 	write := func(path string, raw []byte) {
 		t.Helper()
 		if err := os.WriteFile(path, raw, 0600); err != nil {
@@ -24,8 +30,7 @@ func writeMintContext(t *testing.T, contextDir, state string, parentContent []by
 		}
 		return body
 	}
-	at := time.Now().UTC().Truncate(time.Second)
-	instant, expiry := at.Format(time.RFC3339), at.Add(time.Hour).Format(time.RFC3339)
+	instant := at.Format(time.RFC3339)
 	subject := map[string]any{
 		"project_id": processProject, "artifact_id": "ART-PARENT", "revision_id": "REV-PARENT",
 		"content_sha256": digestHex(parentContent), "dependency_manifest_sha256": digestHex([]byte("[]")),
@@ -47,7 +52,7 @@ func writeMintContext(t *testing.T, contextDir, state string, parentContent []by
 		"record_type": "approval", "schema_version": "1.1.0", "project_id": processProject,
 		"approval_id": "APR-01", "approval_type": "story_contract_lock", "subject": subject,
 		"approver": map[string]string{"approver_type": "human", "human_id": "HUM-01", "authority": "founder"},
-		"status":   "ACTIVE", "issued_at": instant, "expires_at": expiry,
+		"status":   "ACTIVE", "issued_at": instant, "expires_at": approvalExpiry.Format(time.RFC3339),
 		"scope":          map[string]any{"format": "feature", "operations": []string{"lock"}, "artifact_ids": []string{"ART-PARENT"}},
 		"policy_version": "1.1.0", "evidence_refs": []string{"EVD-AUTH"}, "decision_reason": "Test parent lock",
 		"revocation": nil, "cost_terms": nil,
@@ -55,7 +60,7 @@ func writeMintContext(t *testing.T, contextDir, state string, parentContent []by
 	evidence := map[string]any{
 		"record_type": "runtime_evidence", "schema_version": "1.1.0", "project_id": processProject,
 		"evidence_id": "EVD-AUTH", "kind": "human_authentication", "subject": subject,
-		"checked_at": instant, "expires_at": expiry, "issuer_id": "ISS-01", "verified": true,
+		"checked_at": instant, "expires_at": at.Add(time.Hour).Format(time.RFC3339), "issuer_id": "ISS-01", "verified": true,
 		"details": map[string]string{"human_id": "HUM-01", "authority": "founder", "authentication_method": "in_person"},
 	}
 	evidence["content_sha256"] = digestHex(encode(evidence))

@@ -7,7 +7,7 @@
 
 use crate::canonical::sha256_canonical;
 use crate::gates::approvals::check_human_approval;
-use crate::gates::context::DecisionContext;
+use crate::gates::context::{decision_time, DecisionContext, DecisionTime};
 use crate::gates::report::{Finding, Status};
 use crate::gates::schemas::KernelSchemas;
 use serde_json::{json, Value};
@@ -251,7 +251,7 @@ pub fn check_blind_packet(
             "Blind packet unavailable",
         )];
     };
-    let mut findings = mint_findings(packet, context);
+    let mut findings = mint_findings(packet, context, None);
     if !findings.is_empty() {
         return findings;
     }
@@ -263,7 +263,11 @@ pub fn check_blind_packet(
     findings
 }
 
-pub(crate) fn mint_findings(packet: &Value, context: Option<&DecisionContext>) -> Vec<Finding> {
+pub(crate) fn mint_findings(
+    packet: &Value,
+    context: Option<&DecisionContext>,
+    live_at: Option<DecisionTime>,
+) -> Vec<Finding> {
     let (mut findings, shape_valid) = projection_findings(packet);
     let Some(context) = context.filter(|value| value.graph_complete()) else {
         findings.push(finding(Status::Blocked, Vec::new(), "Independent complete context and host confinement are required"));
@@ -273,17 +277,57 @@ pub(crate) fn mint_findings(packet: &Value, context: Option<&DecisionContext>) -
         return findings;
     }
     let parent = &packet["locked_parent_contract"];
-    let approval = parent["lock_approval_id"].as_str().and_then(|id| context.record(id));
+    let approval = parent["lock_approval_id"]
+        .as_str()
+        .and_then(|id| context.record(id))
+        .filter(|approval| approval["approval_type"] == parent["lock_type"]);
     if context.data()["project_id"] != packet["project_id"]
-        || context.resolve_revision(&parent["revision"]).is_none_or(|record| record["format"] != packet["format"])
-        || approval.as_ref().is_none_or(|approval| approval["approval_type"] != parent["lock_type"])
+        || context
+            .resolve_revision(&parent["revision"])
+            .is_none_or(|record| record["format"] != packet["format"])
+        || approval.is_none()
     {
-        findings.push(finding(Status::Blocked, Vec::new(), "Blind authority inputs cannot be evaluated"));
+        findings.push(finding(
+            Status::Blocked,
+            Vec::new(),
+            "Blind authority inputs cannot be evaluated",
+        ));
         return findings;
     }
-    let checks = check_human_approval(approval.as_ref(), Some(&parent["revision"]), None, Some(context), Some("lock"));
-    if checks.is_empty() || checks.iter().any(|check| check.status != Status::Pass) {
-        findings.push(finding(Status::Blocked, Vec::new(), "Parent story lock is not effective for the exact parent revision"));
+    let checks = check_human_approval(
+        approval.as_ref(),
+        Some(&parent["revision"]),
+        None,
+        Some(context),
+        Some("lock"),
+    );
+    let live_expiry = approval
+        .as_ref()
+        .and_then(|record| record["expires_at"].as_str());
+    let expired = live_at
+        .zip(live_expiry)
+        .is_some_and(|(at, expiry)| decision_time(expiry).map_or(true, |until| at >= until));
+    if expired || checks.is_empty() || checks.iter().any(|check| check.status != Status::Pass) {
+        findings.push(finding(
+            Status::Blocked,
+            Vec::new(),
+            "Parent story lock is not effective for the exact parent revision",
+        ));
+    }
+    if let Some(evidence) = packet["evidence"].as_array() {
+        for item in evidence {
+            let revision = &item["revision"];
+            if context
+                .resolve_revision(revision)
+                .is_none_or(|record| record.get("content_path") != item["span"].get("path"))
+            {
+                findings.push(finding(
+                    Status::Blocked,
+                    Vec::new(),
+                    "Evidence span does not bind to an exact admitted revision",
+                ));
+            }
+        }
     }
     findings
 }

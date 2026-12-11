@@ -54,6 +54,21 @@ pub struct DecisionTime {
     micro: u32,
 }
 
+impl DecisionTime {
+    pub(crate) fn now_utc() -> Self {
+        let now = time::OffsetDateTime::now_utc();
+        Self {
+            year: u32::try_from(now.year()).unwrap_or(0),
+            month: now.month() as u32,
+            day: u32::from(now.day()),
+            hour: u32::from(now.hour()),
+            minute: u32::from(now.minute()),
+            second: u32::from(now.second()),
+            micro: now.microsecond(),
+        }
+    }
+}
+
 fn decision_time_pattern() -> &'static regex::Regex {
     static PATTERN: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     PATTERN.get_or_init(|| {

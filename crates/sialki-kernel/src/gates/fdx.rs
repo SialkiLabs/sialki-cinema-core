@@ -80,6 +80,9 @@ fn admit(raw: &[u8]) -> Result<(), ParseError> {
                 if predefined_entity(r.as_ref()).is_none() {
                     return Err(security("entity reference forbidden"));
                 }
+                if depth == 0 {
+                    return Err(malformed());
+                }
             }
             Ok(Event::Start(_)) => {
                 if root_closed {
@@ -229,9 +232,7 @@ fn build_tree(raw: &[u8], offsets: &[(usize, usize)]) -> Result<Node, ParseError
             }
             Ok(Event::GeneralRef(r)) => {
                 let ch = predefined_entity(r.as_ref()).ok_or_else(malformed)?;
-                if let Some(top) = stack.last_mut() {
-                    top.text.push(ch);
-                }
+                stack.last_mut().ok_or_else(malformed)?.text.push(ch);
             }
             Ok(_) => {}
         }

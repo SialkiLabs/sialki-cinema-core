@@ -267,6 +267,50 @@ pub struct ReplayState {
     pub unresolved: Vec<(String, i64)>,
 }
 
+fn integrity_finding(status: Status, evidence: Vec<String>, message: &str) -> Finding {
+    Finding {
+        rule: "I-07".to_string(),
+        status,
+        evidence,
+        message: message.to_string(),
+    }
+}
+
+impl ReplayState {
+    pub(crate) fn integrity_findings(&self) -> Vec<Finding> {
+        let Some(last) = self.records.last() else {
+            return vec![integrity_finding(
+                Status::Blocked,
+                vec!["journal_empty_or_absent".to_string()],
+                "Journal empty or absent",
+            )];
+        };
+        if !self.unresolved.is_empty() {
+            return vec![Finding {
+                rule: "I-09".to_string(),
+                status: Status::Blocked,
+                evidence: self
+                    .unresolved
+                    .iter()
+                    .map(|(request, sequence)| {
+                        format!("sequence={sequence};provider_request_id={request}")
+                    })
+                    .collect(),
+                message: "Recorded provider requests require authenticated reconciliation"
+                    .to_string(),
+            }];
+        }
+        vec![integrity_finding(
+            Status::Pass,
+            vec![
+                format!("total_events={}", self.records.len()),
+                format!("last_sha={}", last.event_sha256),
+            ],
+            "Entire immutable event/receipt chain verified; hashes are not authentication",
+        )]
+    }
+}
+
 #[derive(Default)]
 struct State {
     records: Vec<JournalRecord>,
@@ -806,55 +850,17 @@ impl WorkJournal {
     }
 
     pub fn check_integrity(&self) -> Vec<Finding> {
-        let finding = |status: Status, evidence: Vec<String>, message: &str| Finding {
-            rule: "I-07".to_string(),
-            status,
-            evidence,
-            message: message.to_string(),
-        };
-        let state = match self.replay() {
-            Ok(state) => state,
-            Err(error) => {
-                return vec![finding(
-                    if error.exit_code == 3 {
-                        Status::Blocked
-                    } else {
-                        Status::Fail
-                    },
-                    vec![error.reason],
-                    &error.message,
-                )];
-            }
-        };
-        if state.records.is_empty() {
-            return vec![finding(
-                Status::Blocked,
-                vec!["journal_empty_or_absent".to_string()],
-                "Journal empty or absent",
-            )];
+        match self.replay() {
+            Ok(state) => state.integrity_findings(),
+            Err(error) => vec![integrity_finding(
+                if error.exit_code == 3 {
+                    Status::Blocked
+                } else {
+                    Status::Fail
+                },
+                vec![error.reason],
+                &error.message,
+            )],
         }
-        if !state.unresolved.is_empty() {
-            return vec![Finding {
-                rule: "I-09".to_string(),
-                status: Status::Blocked,
-                evidence: state
-                    .unresolved
-                    .iter()
-                    .map(|(request, sequence)| {
-                        format!("sequence={sequence};provider_request_id={request}")
-                    })
-                    .collect(),
-                message: "Recorded provider requests require authenticated reconciliation"
-                    .to_string(),
-            }];
-        }
-        vec![finding(
-            Status::Pass,
-            vec![
-                format!("total_events={}", state.records.len()),
-                format!("last_sha={}", state.records.last().unwrap().event_sha256),
-            ],
-            "Entire immutable event/receipt chain verified; hashes are not authentication",
-        )]
     }
 }

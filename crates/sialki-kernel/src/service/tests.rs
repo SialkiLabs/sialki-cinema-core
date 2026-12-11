@@ -75,6 +75,13 @@ fn revoke(session: &str, token: &SeatTokenClaims) -> Operation {
     })
 }
 
+fn close_request(session: &str) -> Operation {
+    Operation::SessionClose(SessionCloseRequest {
+        project_id: PROJECT.into(),
+        session_id: session.into(),
+    })
+}
+
 fn provenance(service: &mut Service) -> Outcome<Reply> {
     call(
         service,
@@ -186,6 +193,40 @@ fn complete_public_journal_rollback_blocks_provenance_and_resume() {
 }
 
 #[test]
+fn ledger_check_reports_only_the_snapshot_matched_to_the_protected_head() {
+    let fixture = StateFixture::new();
+    let mut service = Service::open(&fixture.workspace, &fixture.private, [37; 32], PROOF).unwrap();
+    service
+        .installation
+        .child_create(PROJECT, &Path::new("projects").join(PROJECT))
+        .unwrap();
+    let journal = service.journal(PROJECT).unwrap();
+    let snapshot = service.replay(PROJECT, &journal).unwrap();
+    assert!(snapshot.records.is_empty());
+
+    journal
+        .commit_cas(1, None, 0, &json!({"action": "test"}), "LOCAL", None)
+        .unwrap();
+    let Reply::LedgerCheck(result) = ledger_check_result(Ok(snapshot)).unwrap() else {
+        panic!("expected ledger check");
+    };
+    let report = result.gate_report.unwrap();
+    assert_eq!(report.process_exit_code, 3);
+    assert_eq!(report.checks[0].message, "Journal empty or absent");
+    let Reply::LedgerCheck(result) = call(
+        &mut service,
+        Operation::LedgerCheck(LedgerCheckRequest {
+            project_id: PROJECT.into(),
+        }),
+        None,
+    )
+    .unwrap() else {
+        panic!("expected ledger check");
+    };
+    assert_eq!(result.gate_report.unwrap().process_exit_code, 3);
+}
+
+#[test]
 fn protected_intent_recovers_torn_event_and_receipt_or_adopts_exact_complete_append() {
     for part in ["event", "receipt", "complete"] {
         let (_fixture, service, _session) = setup();
@@ -248,10 +289,7 @@ fn revoke_and_close_disable_live_claims_when_audit_fails() {
             .join("invalid-entry");
         fs::write(&blocker, b"unreadable journal").unwrap();
         let operation = if close {
-            Operation::SessionClose(SessionCloseRequest {
-                project_id: PROJECT.into(),
-                session_id: session.clone(),
-            })
+            close_request(&session)
         } else {
             revoke(&session, &token)
         };
@@ -266,6 +304,10 @@ fn revoke_and_close_disable_live_claims_when_audit_fails() {
             Service::open(&fixture.workspace, &fixture.private, [38; 32], PROOF).unwrap();
         assert!(init(&mut reopened).is_err());
         fs::remove_file(blocker).unwrap();
+        if !close {
+            assert_eq!(init(&mut reopened).unwrap_err().code, "SESSION_UNSETTLED");
+            call(&mut reopened, close_request(&session), None).unwrap();
+        }
         assert!(init(&mut reopened).is_ok());
         let journal = reopened.journal(PROJECT).unwrap();
         let action = if close {
@@ -285,4 +327,108 @@ fn revoke_and_close_disable_live_claims_when_audit_fails() {
         );
         assert!(reopened.active_claims(&token).is_err());
     }
+}
+
+#[test]
+fn lost_queue_insert_keeps_prior_session_blocked_across_launches() {
+    for close_first in [false, true] {
+        let (fixture, mut service, session) = setup();
+        let token = issued(&mut service, &session);
+        let db_path = fixture.private.join(crate::state::LEDGER_FILE);
+        let fault = rusqlite::Connection::open(&db_path).unwrap();
+        fault
+            .execute_batch(
+                "CREATE TRIGGER fail_audit_insert BEFORE INSERT ON protected_pending_audit
+             BEGIN SELECT RAISE(ABORT, 'test storage fault'); END;",
+            )
+            .unwrap();
+        let operation = if close_first {
+            close_request(&session)
+        } else {
+            revoke(&session, &token)
+        };
+        assert_eq!(
+            call(&mut service, operation, None).unwrap_err().code,
+            "AUDIT_WRITE_FAILED"
+        );
+        assert!(service.active_claims(&token).is_err());
+        assert!(service.ledger.pending_audit(PROJECT).unwrap().is_empty());
+        drop(service);
+        fault
+            .execute_batch("DROP TRIGGER fail_audit_insert")
+            .unwrap();
+        drop(fault);
+
+        let mut restarted =
+            Service::open(&fixture.workspace, &fixture.private, [38; 32], PROOF).unwrap();
+        assert!(restarted.ledger.pending_audit(PROJECT).unwrap().is_empty());
+        let failure = init(&mut restarted).unwrap_err();
+        assert_eq!(failure.code, "SESSION_UNSETTLED");
+        assert!(failure.message.contains(&session));
+        assert_eq!(
+            call(&mut restarted, close_request("SES-OTHER"), None)
+                .unwrap_err()
+                .code,
+            "CAPABILITY_DENIED"
+        );
+        call(&mut restarted, close_request(&session), None).unwrap();
+        assert!(restarted
+            .ledger
+            .unsettled_session(PROJECT)
+            .unwrap()
+            .is_none());
+        assert!(restarted.ledger.pending_audit(PROJECT).unwrap().is_empty());
+        let journal = restarted.journal(PROJECT).unwrap();
+        let replay = restarted.replay(PROJECT, &journal).unwrap();
+        let payloads: Vec<_> = replay
+            .records
+            .iter()
+            .map(|record| record.payload())
+            .collect();
+        assert_eq!(
+            payloads[2],
+            json!({
+                "action": "seat_revoked", "session_id": session, "token_id": token.token_id
+            })
+        );
+        assert_eq!(
+            payloads[3],
+            json!({
+                "action": "session_close", "session_id": session, "revoked_tokens": [token.token_id]
+            })
+        );
+        assert_ne!(init(&mut restarted).unwrap(), session);
+        assert!(restarted.active_claims(&token).is_err());
+    }
+}
+
+#[test]
+fn session_open_fails_closed_when_obligation_cannot_be_written() {
+    let fixture = StateFixture::new();
+    let mut service = Service::open(&fixture.workspace, &fixture.private, [37; 32], PROOF).unwrap();
+    let fault =
+        rusqlite::Connection::open(fixture.private.join(crate::state::LEDGER_FILE)).unwrap();
+    fault
+        .execute_batch(
+            "CREATE TRIGGER fail_session_insert BEFORE INSERT ON protected_unsettled_sessions
+         BEGIN SELECT RAISE(ABORT, 'test storage fault'); END;",
+        )
+        .unwrap();
+    assert_eq!(init(&mut service).unwrap_err().code, "STORAGE_ERROR");
+    assert!(service.sessions.is_empty());
+    assert!(service
+        .journal(PROJECT)
+        .unwrap()
+        .replay()
+        .unwrap()
+        .records
+        .is_empty());
+    fault
+        .execute_batch("DROP TRIGGER fail_session_insert")
+        .unwrap();
+    let session = init(&mut service).unwrap();
+    assert_eq!(
+        service.ledger.unsettled_session(PROJECT).unwrap(),
+        Some(session)
+    );
 }

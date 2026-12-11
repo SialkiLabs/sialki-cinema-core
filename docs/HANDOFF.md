@@ -3,7 +3,66 @@
 Cold resume entry point. Read [AGENTS.md](../AGENTS.md) (six laws) and
 [ARCHITECTURE.md](ARCHITECTURE.md) first.
 
-## Current State (2026-12-11)
+## Current State (2026-12-12)
+
+Phase 1 Step 3 clearance closeout covers all six approved fixes. The
+final read only signoff gates Step 4.
+
+- Rust and Go check an explicit Linux filesystem allowlist on open
+  descriptors. The regression tests include AFS and unknown types.
+- `cinema_ledger_check` builds its report from the one replay that
+  matched the protected head. The regression changes the workspace
+  journal after validation and checks the result from the retained replay.
+- Blind packet mint and read check approval expiry against live UTC.
+  Optional evidence must match the exact admitted revision and its
+  content path. The process test checks an unchanged pin before and
+  after approval expiry and rejects mismatched evidence.
+- The private ledger records a closure obligation before admitting a
+  session. Revocation and closure still disable capabilities immediately.
+  The recovery test interrupts the queue insert, reopens the service
+  under a new launch with an empty queue, and verifies the obligation,
+  audit records and subsequent project reopen. A separate test refuses
+  to open a session when the obligation insert fails. The daemon process
+  test also checks controller recovery after launcher death.
+- FDX admission rejects predefined entity references outside the root.
+  MCP accepts exact integral decimal and exponent forms and rejects
+  fractions, strings, null and values outside the allowed range.
+
+### Session recovery
+
+If `cinema_project_init` returns `SESSION_UNSETTLED`, the controller
+uses the prior session ID from that response in `cinema_session_close`.
+On recovery the daemon checks the protected journal, records any
+outstanding revocations and closure through the private audit queue,
+then clears the obligation. Retry project initialization after closure
+succeeds. A persisted closure that the daemon can already verify is
+settled during initialization.
+
+This build creates the obligation table when it opens an existing private
+database. The table tracks sessions opened by this build. Journal
+baseline requirements for earlier installations still apply.
+
+### Clearance verification
+
+Base commit `26e20837ec7fde84caed472302e0fc1e99580b2c`. The private
+skills catalogue revision was `00241a5bbe243db963237df9718e6304b353197b`.
+The selected guidance covered Rust and Go backend services, security
+requirements and auditing, failure handling, regression testing,
+Markdown review, build monitoring and commit messages.
+
+| Local command | Result on Windows |
+|---|---|
+| `buf lint` and `buf generate` in `proto/` | PASS. No tracked or untracked changes to the contract or generated output |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` | PASS |
+| `CI=true cargo test --workspace --locked` | PASS. 322 tests, zero failures or ignores |
+| `cargo audit --deny warnings` | PASS |
+| `cargo build --locked -p sialki-kerneld` | PASS |
+| `CGO_ENABLED=0 go vet ./...` and `CGO_ENABLED=0 go build ./...` in `go/` | PASS |
+| `CGO_ENABLED=0 go build -o ../target/debug/sialki-mcp.exe ./cmd/sialki-mcp` in `go/` | PASS |
+| `CGO_ENABLED=0 go test -count=1 -v ./...` in `go/` with fresh `SIALKI_TEST_KERNEL` and `SIALKI_TEST_GATEWAY` binaries | PASS. 19 tests and 3 subtests, zero skips or cached result lines |
+| `git diff --check` and scan of authored prose and comments | PASS. Zero em dashes, en dashes or unnecessary prose hyphens |
+
+## Prior Remediation (2026-12-11)
 
 Phase 1 Step 3 security remediation is verified on Windows, Ubuntu and
 macOS. It extends base `07fd9b197661416dde40b7ba3743c8c027bff0ba`.

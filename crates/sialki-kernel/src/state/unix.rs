@@ -91,21 +91,52 @@ fn owner_and_mode(file: &File) -> Result<(u32, u32), String> {
 #[cfg(target_os = "linux")]
 #[allow(clippy::unnecessary_cast)]
 fn local_filesystem(file: &File) -> Result<bool, String> {
-    // NFS, SMB, CIFS, SMB2, FUSE, 9p, Coda, NCP and Ceph.
-    const REMOTE: [i64; 9] = [
-        0x6969,
-        0x517B,
-        0xFF53_4D42,
-        0xFE53_4D42,
-        0x6573_5546,
-        0x0102_1997,
-        0x7375_7245,
-        0x564C,
-        0x00C3_6400,
-    ];
     let stat = rustix::fs::fstatfs(file)
         .map_err(|_| "Private state filesystem is unreadable".to_string())?;
-    Ok(!REMOTE.contains(&((stat.f_type as i64) & 0xFFFF_FFFF)))
+    Ok(local_linux_filesystem(stat.f_type as u32))
+}
+
+#[cfg(target_os = "linux")]
+fn local_linux_filesystem(magic: u32) -> bool {
+    const LOCAL: [u32; 7] = [
+        0x0000_ef53, // ext2, ext3, ext4
+        0x5846_5342, // XFS
+        0x9123_683e, // Btrfs
+        0xf2f5_2010, // F2FS
+        0x0102_1994, // tmpfs
+        0x2fc1_2fc1, // ZFS
+        0xca45_1a4e, // bcachefs
+    ];
+    LOCAL.contains(&magic)
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn linux_private_state_requires_a_known_local_filesystem() {
+    for local in [
+        0xef53,
+        0x5846_5342,
+        0x9123_683e,
+        0xf2f5_2010,
+        0x0102_1994,
+        0x2fc1_2fc1,
+        0xca45_1a4e,
+    ] {
+        assert!(local_linux_filesystem(local), "{local:#x}");
+    }
+    for refused in [
+        0x5346_414f,
+        0x6969,
+        0x517b,
+        0xff53_4d42,
+        0xfe53_4d42,
+        0x6573_5546,
+        0x0102_1997,
+        0x794c_7630,
+        0xdead_beef,
+    ] {
+        assert!(!local_linux_filesystem(refused), "{refused:#x}");
+    }
 }
 
 #[cfg(target_os = "macos")]

@@ -168,6 +168,26 @@ fn malformed_xml_rejected() {
 }
 
 #[test]
+fn predefined_entity_reference_outside_document_element_is_malformed() {
+    for raw in [
+        concat!(
+            "&amp;",
+            r#"<FinalDraft Type="Screenplay"><Content/></FinalDraft>"#
+        ),
+        concat!(
+            r#"<FinalDraft Type="Screenplay"><Content/></FinalDraft>"#,
+            "&amp;"
+        ),
+        concat!(r#"<FinalDraft Type="Screenplay"/>"#, "&amp;"),
+    ] {
+        assert_eq!(
+            ingest_fdx(raw.as_bytes()).unwrap_err().reason,
+            "FDX_MALFORMED"
+        );
+    }
+}
+
+#[test]
 fn multiline_paragraph_spans_cover_text_lines() {
     let raw = concat!(
         "<?xml version=\"1.0\"?>\n",

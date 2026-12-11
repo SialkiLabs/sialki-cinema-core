@@ -151,6 +151,35 @@ func TestDecodeToolArgumentsProtectsEnvelope(t *testing.T) {
 	}
 }
 
+func TestDecodeToolArgumentsAcceptsMathematicalIntegers(t *testing.T) {
+	operation := (&pb.KernelRequest{}).ProtoReflect().Descriptor().Fields().ByName("canon_query")
+	for _, tc := range []struct {
+		raw  string
+		want uint32
+	}{
+		{"1.0", 1},
+		{"1e0", 1},
+		{"1e2", 100},
+		{"-0.0", 0},
+		{"4294967295.0", 4294967295},
+		{"0." + strings.Repeat("0", 99) + "1e100", 1},
+	} {
+		args := json.RawMessage(`{"project_id":"PRJ-X","limit": ` + tc.raw + `, "query":"x"}`)
+		request, err := decodeToolArguments(operation, args)
+		if err != nil || request.GetCanonQuery().GetLimit() != tc.want {
+			t.Errorf("limit %s: got %v, %v, want %d", tc.raw, request, err, tc.want)
+		}
+	}
+	for _, raw := range []string{
+		"1.5", `"1"`, "null", "-1", "4294967296", "4294967296.0", "9007199254740992", "1e999999999",
+	} {
+		args := json.RawMessage(`{"project_id":"PRJ-X","query":"x","limit":` + raw + `}`)
+		if _, err := decodeToolArguments(operation, args); err == nil {
+			t.Errorf("accepted invalid limit %s", raw)
+		}
+	}
+}
+
 func TestMalformedToolArgumentsNeverReachKernel(t *testing.T) {
 	kernel := callKernelFunc(func(_ context.Context, _ *pb.KernelRequest) (*pb.KernelResponse, error) {
 		t.Error("schema rejection dispatched to the kernel")

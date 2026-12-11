@@ -1,5 +1,5 @@
 use super::*;
-use crate::journal::{JournalIntegrityError, JournalRecord, ReplayState};
+use crate::journal::{JournalIntegrityError, JournalRecord};
 
 fn journal_blocked() -> KernelError {
     problem(
@@ -149,11 +149,6 @@ impl Service {
             .entry(project.into())
             .or_default()
             .push(raw);
-        self.reconcile_audit(project).map_err(|_| {
-            problem(
-                "AUDIT_WRITE_FAILED",
-                "The capability was disabled. Audit reconciliation is required.",
-            )
-        })
+        self.reconcile_audit(project).map_err(|_| audit_write_failed())
     }
 }

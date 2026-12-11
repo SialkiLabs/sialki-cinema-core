@@ -1,5 +1,6 @@
 use super::*;
 use crate::gates::blind::{build_blind_packet, mint_findings, redacted_text_safe};
+use crate::gates::context::DecisionTime;
 use crate::gates::runner::run_script_bytes;
 use crate::gates::schemas::KernelSchemas;
 use ed25519_dalek::{Signature, VerifyingKey};
@@ -255,7 +256,7 @@ impl Service {
             projection.get("evidence"),
         )
         .map_err(|_| envelope())?;
-        if !mint_findings(&packet, context.as_ref()).is_empty() {
+        if !mint_findings(&packet, context.as_ref(), Some(DecisionTime::now_utc())).is_empty() {
             return Err(problem("I10_BLOCKED", "The blind packet failed admission"));
         }
         let raw = canonicalize(&json!({"packet": packet, "redacted_source": redacted}))
@@ -311,7 +312,13 @@ impl Service {
         }
         let packet = decode_json(&bytes).map_err(|_| envelope())?;
         let context = self.admitted_context(&req.project_id)?;
-        if !mint_findings(&packet["packet"], context.as_ref()).is_empty() {
+        if !mint_findings(
+            &packet["packet"],
+            context.as_ref(),
+            Some(DecisionTime::now_utc()),
+        )
+        .is_empty()
+        {
             return Err(problem("I10_BLOCKED", "The blind packet failed admission"));
         }
         let delivery = if let Some(previous) = self.deliveries.get(&token.token_id) {

@@ -1,7 +1,7 @@
 # SIALKI Cinema Core Architecture
 
-Status: Phase 1 Step 3 security remediation verified, pending the read only
-clearance audit. See [HANDOFF.md](HANDOFF.md) for the verification record.
+Phase 1 Step 3 clearance closeout is pending the final read only signoff.
+See [HANDOFF.md](HANDOFF.md) for the verification record.
 
 ## ADR Summary
 
@@ -49,9 +49,13 @@ critic token binds the session, project, draft hash, packet ID and delivered
 packet hash. The controller is the only authority for issuance, revocation
 and session closure. Revocation disables the live capability before
 publishing the audit record. Failed publication returns
-`AUDIT_WRITE_FAILED`. A private audit queue must settle before a session
-can open again. The `cinema-cas-v1` journal records those events and
-accepted blind findings.
+`AUDIT_WRITE_FAILED`. Before exposing a session, the daemon durably
+records a closure obligation in the private SQLite ledger. The obligation
+survives daemon restart, even when a failed audit insert leaves the queue
+empty. The daemon clears it after it commits the queued closure and any
+revocations to the protected journal. If closure is still missing after
+queue recovery, the controller must close the prior session. The daemon
+uses the verified journal to account for any remaining token issuances.
 
 The daemon keeps private state separate from the project workspace.
 Provision it with `sialki-kerneld --provision-state <absolute-path>`
@@ -60,22 +64,32 @@ POSIX and a protected operator DACL on Windows. It holds the SQLite
 ledger and its sidecars, operator trust pins, controller files and a
 protected journal head. The stock SQLite VFS opens only after checking
 the database and its sidecars for ownership, permissions and links.
-The state lease permits one active daemon per state directory.
+The state lease permits one active daemon per state directory. On Linux
+the kernel and gateway admit ext2, ext3, ext4, XFS, Btrfs, F2FS, tmpfs,
+ZFS and bcachefs by the filesystem type of the open descriptor. All other
+types are refused.
 
 Each append starts with a protected intent that identifies the next
 event. During recovery the daemon verifies the committed prefix, then
 adopts an exact complete append or removes the documented interrupted
 tail. A missing committed prefix or disagreement with the protected head
-blocks finding submission and provenance export.
+blocks ledger integrity checks, finding submission and provenance export.
+`cinema_ledger_check` builds its report from the replay that matched the
+protected head.
 
 The delivery record identifies the exact projection bytes served by the
 kernel. Mint and read require a complete operator pinned decision context
 and an effective human approval for the exact parent story revision
-under I-10. Finding submission also needs a host confinement signature
+under I-10. The live UTC clock enforces approval expiry at both operations.
+Optional evidence must resolve to the exact admitted revision and name
+its contained content path. Finding submission needs a host confinement signature
 from an operator approved external key, bound to the delivery record.
 An accepted finding consumes its delivery. The Go gateway validates the
 original JSON arguments against the published MCP tool schema before
-decoding them as Protobuf JSON.
+decoding them as Protobuf JSON. Integer arguments are evaluated exactly
+and normalized to decimal integers within the safe JSON integer range.
+Protobuf enforces each field's declared range. FDX admission rejects
+entity references before or after the XML document element.
 
 Remediation starts at commit `9ffea28fe09ad0a5958e1a9520f0c0eaa7aec5fd`.
 CI run [48758662441](https://github.com/SialkiLabs/sialki-cinema-core/actions/runs/48758662441)

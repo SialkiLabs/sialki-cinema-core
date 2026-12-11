@@ -171,6 +171,10 @@ func TestMCPProcesses(t *testing.T) {
 	writeMintContext(t, contextDir, state, parentContent, true, false)
 	owner.reject("cinema_packet_mint", mint, "I10_BLOCKED")
 	writeMintContext(t, contextDir, state, parentContent, true, true)
+	checkPacketEvidence(t, owner, mint)
+	at := time.Now().UTC().Truncate(time.Second)
+	approvalExpiry := at.Add(12 * time.Second)
+	writeMintContextAt(t, contextDir, state, parentContent, true, true, at, approvalExpiry)
 	owner.call("cinema_packet_mint", mint, &packet)
 	var issued pb.IssueSeatTokenResponse
 	issue := &pb.SeatIssueRequest{ProjectId: processProject, SessionId: project.GetSessionId(),
@@ -241,6 +245,10 @@ func TestMCPProcesses(t *testing.T) {
 	var ledger pb.LedgerCheckResult
 	owner.call("cinema_ledger_check", &pb.LedgerCheckRequest{ProjectId: processProject}, &ledger)
 	assertGate(t, ledger.GetGateReport(), 0, "I-07")
+
+	time.Sleep(time.Until(approvalExpiry))
+	critic.reject("cinema_packet_read", read, "I10_BLOCKED")
+	owner.reject("cinema_packet_mint", mint, "I10_BLOCKED")
 
 	seatControl(t, ctx, gateway, endpoint, proofPath, "seat-revoke", &pb.SeatRevokeRequest{
 		ProjectId: processProject, SessionId: project.GetSessionId(), TokenId: issued.GetClaims().GetTokenId()},
@@ -503,6 +511,44 @@ func blindTestProjection(t *testing.T, source []byte, contentDigest, manifestDig
 		},
 		"redacted_source": %s
 	}`, processProject, contentDigest, manifestDigest, redacted)
+}
+
+func checkPacketEvidence(t *testing.T, owner processTools, mint *pb.PacketMintRequest) {
+	t.Helper()
+	var projection struct {
+		Parent struct {
+			Revision map[string]string `json:"revision"`
+		} `json:"locked_parent_contract"`
+	}
+	if err := json.Unmarshal(mint.GetProjectionJson(), &projection); err != nil {
+		t.Fatal(err)
+	}
+	var body map[string]json.RawMessage
+	if err := json.Unmarshal(mint.GetProjectionJson(), &body); err != nil {
+		t.Fatal(err)
+	}
+	withEvidence := func(path string) *pb.PacketMintRequest {
+		t.Helper()
+		evidence, err := json.Marshal([]map[string]any{{
+			"evidence_id": "EVD-SPAN", "revision": projection.Parent.Revision, "reason_for_inclusion": "Relevant contract excerpt",
+			"span": map[string]any{"path": path, "scene_id": nil, "start_line": 1, "end_line": 1, "start_page": nil, "end_page": nil},
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		body["evidence"] = evidence
+		raw, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		request := proto.CloneOf(mint)
+		request.ProjectionJson = raw
+		return request
+	}
+	owner.call("cinema_packet_mint", withEvidence("parent.json"), &pb.PacketMintResult{})
+	owner.reject("cinema_packet_mint", withEvidence("wrong.json"), "I10_BLOCKED")
+	projection.Parent.Revision["dependency_manifest_sha256"] = strings.Repeat("a", 64)
+	owner.reject("cinema_packet_mint", withEvidence("parent.json"), "I10_BLOCKED")
 }
 
 func blindTestFinding(t *testing.T, projection []byte) json.RawMessage {
