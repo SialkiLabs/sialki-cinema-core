@@ -1,6 +1,6 @@
 # SIALKI Cinema Core Architecture
 
-Status: Phase 1 Step 3 (authenticated IPC). See [HANDOFF.md](HANDOFF.md)
+Status: Phase 1 Step 3 security remediation. See [HANDOFF.md](HANDOFF.md)
 for live state.
 
 ## ADR Summary
@@ -31,25 +31,51 @@ against those fixtures: exit 0 PASS, exit 2 VALIDATION_FAIL, exit 3 BLOCKED
 
 ### ADR-04: Local First Authenticated Kernel IPC
 The Rust daemon (`sialki-kerneld`) handles `KernelService` operations over a
-Windows Named Pipe or a macOS/Linux Unix Domain Socket. Each connection
-carries one request and response with a four byte size prefix. The gateway
-passes independent random transport, controller and signing secrets to its
-child over an inherited anonymous pipe. The controller proof is available
-to the operator through a private file created exclusively for that launch.
-The child exits when the launcher closes its pipe or dies. Windows also
-binds the child to a job that terminates on handle close.
+Windows Named Pipe or a macOS/Linux Unix Domain Socket. The gateway passes
+independent random transport, controller and signing secrets to its child
+over an inherited pipe. For every connection the client checks the daemon
+PID supplied by the OS, then exchanges fresh nonces and distinct HMAC
+proofs of the launch key. Prelude frames are limited to 128 bytes.
+Authenticated clients may send a single operation frame. Prelude work
+and authenticated dispatch have separate concurrency limits.
+
+The gateway publishes controller proofs and endpoint descriptors relative
+to a verified private directory handle. The Unix daemon independently
+monitors the parent PID and exits even if a request is in progress. On
+Windows a job terminates the child when the launcher handle closes.
 
 Seat tokens use Ed25519 (SIALPHAW) with a maximum TTL of 300 seconds. A
 critic token binds the session, project, draft hash, packet ID and delivered
 packet hash. The controller is the only authority for issuance, revocation
-and session closure. The `cinema-cas-v1` journal records those events and
-accepted blind findings. Verification recomputes every link.
+and session closure. Revocation disables the live capability before
+publishing the audit record. Failed publication returns
+`AUDIT_WRITE_FAILED`. A private audit queue must settle before a session
+can open again. The `cinema-cas-v1` journal records those events and
+accepted blind findings.
+
+The daemon keeps private state separate from the project workspace.
+Provision it with `sialki-kerneld --provision-state <absolute-path>`
+and select it with `--state-dir`. The directory uses mode `0700` on
+POSIX and a protected operator DACL on Windows. It holds the SQLite
+ledger and its sidecars, operator trust pins, controller files and a
+protected journal head. The stock SQLite VFS opens only after checking
+the database and its sidecars for ownership, permissions and links.
+The state lease permits one active daemon per state directory.
+
+Each append starts with a protected intent that identifies the next
+event. During recovery the daemon verifies the committed prefix, then
+adopts an exact complete append or removes the documented interrupted
+tail. A missing committed prefix or disagreement with the protected head
+blocks finding submission and provenance export.
 
 The delivery record identifies the exact projection bytes served by the
-kernel. A separate host confinement attestation requires a signature from
-an operator approved external key. The kernel binds the signature to the
-delivery record and verifies it before committing a blind finding. The Go
-gateway forwards typed requests and responses.
+kernel. Mint and read require a complete operator pinned decision context
+and an effective human approval for the exact parent story revision
+under I-10. Finding submission also needs a host confinement signature
+from an operator approved external key, bound to the delivery record.
+An accepted finding consumes its delivery. The Go gateway validates the
+original JSON arguments against the published MCP tool schema before
+decoding them as Protobuf JSON.
 
 ### ADR-05: Locked Desktop and Reserved Crates
 Phase 3 desktop is stable Tauri v2.13.x only (never Tauri v3 alpha) with

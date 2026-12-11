@@ -223,8 +223,34 @@ service KernelService {
   rpc Kernel(KernelRequest) returns (KernelResponse);
 }
 
-// The local wire uses one length prefixed request and response per connection.
-// The transport bearer is independent of the controller proof and seat claims.
+// Every local connection opens with a bounded mutual authentication prelude:
+// KernelClientHello, then KernelServerHello, then KernelClientProof. Each
+// prelude message travels in a four byte big endian length prefixed frame of
+// at most 128 bytes. Both proofs are HMAC-SHA-256 tags keyed by the transport
+// bearer of the live launch, which never crosses the wire during the prelude.
+// The daemon proves possession of the launch identity before the client
+// releases any credential, and the client proves itself before the daemon
+// allocates an operation frame.
+message KernelClientHello {
+  // Exactly 32 fresh random bytes.
+  bytes client_nonce = 1;
+}
+
+message KernelServerHello {
+  // Exactly 32 fresh random bytes.
+  bytes server_nonce = 1;
+  // Tag over the server label, the client nonce, then the server nonce.
+  bytes server_proof = 2;
+}
+
+message KernelClientProof {
+  // Tag over the client label, the client nonce, then the server nonce.
+  bytes client_proof = 1;
+}
+
+// After the prelude the local wire carries one length prefixed request and
+// response per connection. The transport bearer is independent of the
+// controller proof and seat claims.
 message KernelRequest {
   bytes transport_bearer = 1;
   bytes controller_proof = 2;

@@ -223,8 +223,38 @@ pub struct QueryLedgerResponse {
     #[prost(message, repeated, tag="1")]
     pub hits: ::prost::alloc::vec::Vec<LedgerHit>,
 }
-/// The local wire uses one length prefixed request and response per connection.
-/// The transport bearer is independent of the controller proof and seat claims.
+/// Every local connection opens with a bounded mutual authentication prelude:
+/// KernelClientHello, then KernelServerHello, then KernelClientProof. Each
+/// prelude message travels in a four byte big endian length prefixed frame of
+/// at most 128 bytes. Both proofs are HMAC-SHA-256 tags keyed by the transport
+/// bearer of the live launch, which never crosses the wire during the prelude.
+/// The daemon proves possession of the launch identity before the client
+/// releases any credential, and the client proves itself before the daemon
+/// allocates an operation frame.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct KernelClientHello {
+    /// Exactly 32 fresh random bytes.
+    #[prost(bytes="vec", tag="1")]
+    pub client_nonce: ::prost::alloc::vec::Vec<u8>,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct KernelServerHello {
+    /// Exactly 32 fresh random bytes.
+    #[prost(bytes="vec", tag="1")]
+    pub server_nonce: ::prost::alloc::vec::Vec<u8>,
+    /// Tag over the server label, the client nonce, then the server nonce.
+    #[prost(bytes="vec", tag="2")]
+    pub server_proof: ::prost::alloc::vec::Vec<u8>,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct KernelClientProof {
+    /// Tag over the client label, the client nonce, then the server nonce.
+    #[prost(bytes="vec", tag="1")]
+    pub client_proof: ::prost::alloc::vec::Vec<u8>,
+}
+/// After the prelude the local wire carries one length prefixed request and
+/// response per connection. The transport bearer is independent of the
+/// controller proof and seat claims.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct KernelRequest {
     #[prost(bytes="vec", tag="1")]

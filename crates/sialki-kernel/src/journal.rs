@@ -4,7 +4,9 @@
 //! linearization point. The event is flushed and fsynced before its
 //! exclusive immutable receipt. A racing reader can see an incomplete
 //! tail: it blocks, never skips that tail. There is no automatic
-//! overwrite, deletion, retry, clock substitution or effect execution.
+//! overwrite, retry, clock substitution or effect execution. The only
+//! deletion is `discard_tail`, which the service calls for one interrupted
+//! commit that its protected head recorded as pending and never completed.
 //! Hashes detect byte changes; they are not authentication.
 //!
 //! Governance events (any kind other than LOCAL) require loader-admitted
@@ -88,7 +90,7 @@ impl JournalIntegrityError {
         }
     }
 
-    fn block(reason: &str) -> Self {
+    pub(crate) fn block(reason: &str) -> Self {
         JournalIntegrityError {
             message: reason.to_string(),
             exit_code: 3,
@@ -327,7 +329,7 @@ impl WorkJournal {
         })
     }
 
-    fn entries(directory: &ContainedDirectory) -> Result<(BTreeSet<i64>, BTreeSet<i64>), JournalIntegrityError> {
+    fn entries(directory: &ContainedDirectory, interrupted: Option<i64>) -> Result<(BTreeSet<i64>, BTreeSet<i64>), JournalIntegrityError> {
         let listing = directory.names()
             .map_err(|_| JournalIntegrityError::block("JOURNAL_UNREADABLE"))?;
         let mut events = BTreeSet::new();
@@ -348,6 +350,14 @@ impl WorkJournal {
                 .map_err(|_| JournalIntegrityError::reject("UNEXPECTED_ENTRY"))?;
             if sequence < 1 {
                 return Err(JournalIntegrityError::reject("UNEXPECTED_ENTRY"));
+            }
+            if let Some(interrupted) = interrupted {
+                if sequence > interrupted || (sequence == interrupted && &captures[2] == "recovery") {
+                    return Err(JournalIntegrityError::reject("UNEXPECTED_ENTRY"));
+                }
+                if sequence == interrupted {
+                    continue;
+                }
             }
             match &captures[2] {
                 "event" => events.insert(sequence),
@@ -484,7 +494,11 @@ impl WorkJournal {
     }
 
     fn scan(&self, directory: &ContainedDirectory) -> Result<State, JournalIntegrityError> {
-        let (events, receipts) = Self::entries(directory)?;
+        self.scan_prefix(directory, None)
+    }
+
+    fn scan_prefix(&self, directory: &ContainedDirectory, interrupted: Option<i64>) -> Result<State, JournalIntegrityError> {
+        let (events, receipts) = Self::entries(directory, interrupted)?;
         let mut state = State::default();
         let last_sequence = events.iter().next_back().copied();
         for sequence in &events {
@@ -656,6 +670,18 @@ impl WorkJournal {
         kind: &str,
         decision_at: Option<&str>,
     ) -> Result<JournalRecord, JournalIntegrityError> {
+        self.commit_prepared(expected_sequence, expected_prev_sha, fencing_epoch, payload, (kind, decision_at), |_| Ok(()))
+    }
+
+    pub(crate) fn commit_prepared(
+        &self,
+        expected_sequence: i64,
+        expected_prev_sha: Option<&str>,
+        fencing_epoch: i64,
+        payload: &Value,
+        (kind, decision_at): (&str, Option<&str>),
+        prepare: impl FnOnce(&str) -> Result<(), JournalIntegrityError>,
+    ) -> Result<JournalRecord, JournalIntegrityError> {
         int(&json!(expected_sequence), "INVALID_SEQUENCE", 1)?;
         int(&json!(fencing_epoch), "INVALID_FENCING_EPOCH", 0)?;
         if let Some(previous) = expected_prev_sha {
@@ -721,6 +747,7 @@ impl WorkJournal {
                 created
             }
         };
+        prepare(event["event_sha256"].as_str().expect("prepared event digest"))?;
         Self::write(
             &directory,
             &self.event_path(expected_sequence)?,
@@ -735,6 +762,7 @@ impl WorkJournal {
             "RECEIPT_WRITE_FAILED",
             false,
         )?;
+        directory.sync().map_err(|_| JournalIntegrityError::block("RECEIPT_WRITE_FAILED"))?;
         Ok(JournalRecord {
             sequence: expected_sequence,
             fencing_epoch,
@@ -745,6 +773,36 @@ impl WorkJournal {
             kind: kind.to_string(),
             receipt_sha256: body["receipt_sha256"].as_str().map(str::to_string),
         })
+    }
+
+    /// Verifies the protected prefix before removing an interrupted append.
+    pub(crate) fn discard_tail(&self, sequence: i64, previous: Option<&str>, expected: &str) -> Result<(), JournalIntegrityError> {
+        int(&json!(sequence), "INVALID_SEQUENCE", 1)?;
+        let directory = self.open_store(false)?.ok_or_else(|| JournalIntegrityError::block("JOURNAL_UNREADABLE"))?;
+        let prefix = self.scan_prefix(&directory, Some(sequence))?;
+        if prefix.records.len() as i64 + 1 != sequence
+            || prefix.records.last().map(|record| record.event_sha256.as_str()) != previous
+        {
+            return Err(JournalIntegrityError::reject("PROTECTED_HEAD_MISMATCH"));
+        }
+        let event_path = self.event_path(sequence)?;
+        let event_name = event_path.file_name().expect("journal entry filename");
+        if directory.entry_exists(event_name)? {
+            match Self::read_record(&directory, &event_path, true, false) {
+                Ok((_, event)) if event["event_sha256"].as_str() == Some(expected) => {}
+                Err(error) if error.reason == "TORN_OR_INFLIGHT_EVENT" => {}
+                _ => return Err(JournalIntegrityError::reject("PROTECTED_HEAD_MISMATCH")),
+            }
+        }
+        for kind in ["receipt", "event"] {
+            let name = format!("{sequence:012}.{kind}.json");
+            match directory.remove_file(std::ffi::OsStr::new(&name)) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => return Err(JournalIntegrityError::block("JOURNAL_UNREADABLE")),
+            }
+        }
+        directory.sync().map_err(|_| JournalIntegrityError::block("JOURNAL_UNREADABLE"))
     }
 
     pub fn check_integrity(&self) -> Vec<Finding> {

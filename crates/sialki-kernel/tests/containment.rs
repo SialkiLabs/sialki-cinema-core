@@ -243,6 +243,7 @@ fn symlink_escape_is_rejected() {
     #[cfg(windows)]
     let created = std::os::windows::fs::symlink_file(&target, &link);
     if created.is_err() {
+        assert_ne!(std::env::var("CI").as_deref(), Ok("true"), "required symlink fixture: {created:?}");
         eprintln!("symlink creation unavailable on this host; escape covered by PATH_ESCAPE test");
         return;
     }
@@ -263,6 +264,7 @@ fn internal_symlink_is_rejected_before_reading() {
     #[cfg(windows)]
     let created = std::os::windows::fs::symlink_dir(&original, &link);
     if created.is_err() {
+        assert_ne!(std::env::var("CI").as_deref(), Ok("true"), "required symlink fixture: {created:?}");
         eprintln!("symlink creation unavailable on this host");
         return;
     }

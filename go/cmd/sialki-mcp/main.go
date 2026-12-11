@@ -77,6 +77,7 @@ func serve(ctx context.Context, args []string) (status int, runErr error) {
 	httpAddr := flags.String("http", "", "serve Streamable HTTP on a 127.0.0.1 address; empty means stdio")
 	printVersion := flags.Bool("version", false, "print version and exit")
 	root := flags.String("root", ".", "local workspace root for the kernel")
+	stateDir := flags.String("state-dir", "", "operator private state directory, separate from the workspace")
 	kernelPath := flags.String("kernel", defaultKernelPath(), "path to sialki-kerneld")
 	proofFile := flags.String("controller-proof-file", "", "publish this launch's 32 byte controller proof to a new owner only file")
 	controlEndpoint := flags.String("control-endpoint-file", "", "publish an owner only IPC descriptor for operator commands")
@@ -94,8 +95,11 @@ func serve(ctx context.Context, args []string) (status int, runErr error) {
 		fmt.Println("sialki-mcp " + version)
 		return 0, nil
 	}
-	if *attachEndpoint != "" && (*controlEndpoint != "" || *proofFile != "") {
+	if *attachEndpoint != "" && (*controlEndpoint != "" || *proofFile != "" || *stateDir != "") {
 		return 2, errors.New("Attach mode cannot publish an endpoint or configure a new controller proof.")
+	}
+	if *attachEndpoint == "" && *stateDir == "" {
+		return 2, errors.New("--state-dir is required when launching a kernel.")
 	}
 
 	var listener net.Listener
@@ -116,7 +120,7 @@ func serve(ctx context.Context, args []string) (status int, runErr error) {
 	if *attachEndpoint != "" {
 		client, err = ipc.Attach(ctx, *attachEndpoint)
 	} else {
-		client, err = ipc.Start(ctx, *kernelPath, *root, *proofFile)
+		client, err = ipc.Start(ctx, *kernelPath, *root, *stateDir, *proofFile)
 	}
 	if err != nil {
 		return 1, fmt.Errorf("connect to the local cinema kernel: %w", err)

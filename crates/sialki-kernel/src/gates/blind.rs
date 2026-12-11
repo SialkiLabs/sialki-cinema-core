@@ -2,14 +2,11 @@
 //! exact preflight binding and defense in depth leakage scanning.
 //!
 //! Text scanning is defense in depth, not a proof of semantic anonymity.
-//! A fresh context flag never establishes host level filesystem
-//! confinement. The admitted parent authority and tested read scope
-//! evaluator (parent story lock effectiveness, packet bound host
-//! confinement, identity marker resolution) requires the Layer 4
-//! approvals evaluator; until it lands a structurally valid packet with
-//! complete context fails closed, never PASS.
+//! Mint admission evaluates the parent story lock. Host read scope requires
+//! separate evidence tied to the exact packet.
 
 use crate::canonical::sha256_canonical;
+use crate::gates::approvals::check_human_approval;
 use crate::gates::context::DecisionContext;
 use crate::gates::report::{Finding, Status};
 use crate::gates::schemas::KernelSchemas;
@@ -254,34 +251,39 @@ pub fn check_blind_packet(
             "Blind packet unavailable",
         )];
     };
-    let (mut findings, shape_valid) = projection_findings(packet);
-    let complete = context.is_some_and(DecisionContext::graph_complete);
-    if !complete {
-        findings.push(finding(
-            Status::Blocked,
-            Vec::new(),
-            "Independent complete context and host confinement are required",
-        ));
-    } else if shape_valid {
-        // Admitted parent authority, identity marker resolution and tested
-        // packet bound host read scope wire in with the Layer 4 approvals
-        // evaluator. Until then the admitted blind inputs cannot be
-        // evaluated and the gate fails closed.
-        findings.push(finding(
-            Status::Blocked,
-            Vec::new(),
-            "Blind authority inputs cannot be evaluated",
-        ));
+    let mut findings = mint_findings(packet, context);
+    if !findings.is_empty() {
+        return findings;
     }
-    if findings.is_empty() {
-        findings.push(finding(
-            Status::Pass,
-            vec![
-                packet["packet_sha256"].as_str().unwrap_or("").to_string(),
-                context.map(DecisionContext::raw_sha256).unwrap_or("").to_string(),
-            ],
-            "Closed blind projection, exact admitted preflight, parent authority and tested read scope verified",
-        ));
+    findings.push(finding(
+        Status::Blocked,
+        Vec::new(),
+        "The standalone packet has no verified host delivery receipt",
+    ));
+    findings
+}
+
+pub(crate) fn mint_findings(packet: &Value, context: Option<&DecisionContext>) -> Vec<Finding> {
+    let (mut findings, shape_valid) = projection_findings(packet);
+    let Some(context) = context.filter(|value| value.graph_complete()) else {
+        findings.push(finding(Status::Blocked, Vec::new(), "Independent complete context and host confinement are required"));
+        return findings;
+    };
+    if !shape_valid {
+        return findings;
+    }
+    let parent = &packet["locked_parent_contract"];
+    let approval = parent["lock_approval_id"].as_str().and_then(|id| context.record(id));
+    if context.data()["project_id"] != packet["project_id"]
+        || context.resolve_revision(&parent["revision"]).is_none_or(|record| record["format"] != packet["format"])
+        || approval.as_ref().is_none_or(|approval| approval["approval_type"] != parent["lock_type"])
+    {
+        findings.push(finding(Status::Blocked, Vec::new(), "Blind authority inputs cannot be evaluated"));
+        return findings;
+    }
+    let checks = check_human_approval(approval.as_ref(), Some(&parent["revision"]), None, Some(context), Some("lock"));
+    if checks.is_empty() || checks.iter().any(|check| check.status != Status::Pass) {
+        findings.push(finding(Status::Blocked, Vec::new(), "Parent story lock is not effective for the exact parent revision"));
     }
     findings
 }

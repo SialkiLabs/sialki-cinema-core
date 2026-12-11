@@ -35,7 +35,28 @@ const (
 
 func TestMCPProcesses(t *testing.T) {
 	gateway, kernel, repo := buildTestProcesses(t)
-	root, controls := t.TempDir(), t.TempDir()
+	root := t.TempDir()
+	stateParent := t.TempDir()
+	if runtime.GOOS == "windows" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			t.Fatal(err)
+		}
+		stateParent, err = os.MkdirTemp(home, "sialki-test-state-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(stateParent) })
+	}
+	stateParent, err := filepath.EvalSymlinks(stateParent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := filepath.Join(stateParent, "state")
+	if output, err := exec.Command(kernel, "--provision-state", state).CombinedOutput(); err != nil {
+		t.Fatalf("provision test state: %v\n%s", err, output)
+	}
+	controls := filepath.Join(state, "control")
 	proofPath := filepath.Join(controls, "controller")
 	endpoint := filepath.Join(controls, "endpoint")
 	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
@@ -45,13 +66,13 @@ func TestMCPProcesses(t *testing.T) {
 	policy := digestHex([]byte("Test host policy"))
 	trust := fmt.Sprintf(`{"version":1,"keys":[{"key_id":%q,"project_id":%q,"policy_sha256":%q,"host_instance_id":%q,"public_key_hex":%q}]}`,
 		processKeyID, processProject, policy, processHost, hex.EncodeToString(publicKey))
-	if err := os.WriteFile(filepath.Join(root, "host-attesters.json"), []byte(trust), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(state, "host-attesters.json"), []byte(trust), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
 	ctx, cancel := context.WithTimeout(t.Context(), 70*time.Second)
 	defer cancel()
-	command := exec.CommandContext(ctx, gateway, "--kernel", kernel, "--root", root,
+	command := exec.CommandContext(ctx, gateway, "--kernel", kernel, "--root", root, "--state-dir", state,
 		"--controller-proof-file", proofPath, "--control-endpoint-file", endpoint)
 	command.Stderr = os.Stderr
 	client := mcp.NewClient(&mcp.Implementation{Name: "cinema-process-test", Version: "1"}, nil)
@@ -141,9 +162,16 @@ func TestMCPProcesses(t *testing.T) {
 	owner.reject("cinema_export_interchange", exportReq, "UNIMPLEMENTED")
 
 	var packet pb.PacketMintResult
-	projection := blindTestProjection(t, clean)
-	owner.call("cinema_packet_mint", &pb.PacketMintRequest{ProjectId: processProject, DraftId: draft.GetDraftId(),
-		ProjectionJson: projection}, &packet)
+	parentContent := []byte(`{"intent":"A closed parent contract"}`)
+	projection := blindTestProjection(t, clean, digestHex(parentContent), digestHex([]byte("[]")))
+	mint := &pb.PacketMintRequest{ProjectId: processProject, DraftId: draft.GetDraftId(), ProjectionJson: projection}
+	owner.reject("cinema_packet_mint", mint, "I10_BLOCKED")
+	writeMintContext(t, contextDir, state, parentContent, false, true)
+	owner.reject("cinema_packet_mint", mint, "I10_BLOCKED")
+	writeMintContext(t, contextDir, state, parentContent, true, false)
+	owner.reject("cinema_packet_mint", mint, "I10_BLOCKED")
+	writeMintContext(t, contextDir, state, parentContent, true, true)
+	owner.call("cinema_packet_mint", mint, &packet)
 	var issued pb.IssueSeatTokenResponse
 	issue := &pb.SeatIssueRequest{ProjectId: processProject, SessionId: project.GetSessionId(),
 		SeatRole: pb.SeatRole_SEAT_ROLE_CRITIC, DraftSha256: draft.GetDraftSha256(), PacketId: packet.GetPacketId(),
@@ -161,6 +189,18 @@ func TestMCPProcesses(t *testing.T) {
 	critic.reject("cinema_packet_read", &pb.PacketReadRequest{ProjectId: processProject, PacketId: "PKT-OTHER"},
 		"BLIND_ENVELOPE_VIOLATION")
 	read := &pb.PacketReadRequest{ProjectId: processProject, PacketId: packet.GetPacketId()}
+	for _, replace := range []func(*pb.SeatTokenClaims){
+		func(token *pb.SeatTokenClaims) { token.SessionId = "SES-OTHER" },
+		func(token *pb.SeatTokenClaims) { token.ProjectId = "PRJ-OTHER" },
+		func(token *pb.SeatTokenClaims) { token.DraftSha256 = strings.Repeat("0", 64) },
+		func(token *pb.SeatTokenClaims) { token.PacketId = "PKT-OTHER" },
+		func(token *pb.SeatTokenClaims) { token.PacketSha256 = strings.Repeat("0", 64) },
+	} {
+		tampered := critic
+		tampered.token = proto.CloneOf(critic.token)
+		replace(tampered.token)
+		tampered.reject("cinema_packet_read", read, "CAPABILITY_DENIED")
+	}
 	var delivery pb.PacketReadResult
 	critic.call("cinema_packet_read", read, &delivery)
 	if delivery.GetDelivery().GetPacketSha256() != packet.GetPacketSha256() ||
@@ -171,9 +211,23 @@ func TestMCPProcesses(t *testing.T) {
 	finding := &pb.BlindFindingRequest{ProjectId: processProject, PacketId: packet.GetPacketId(),
 		FindingJson: blindTestFinding(t, delivery.GetProjectionJson()), Attestation: attestation}
 
+	_, wrongSigner, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	finding.Attestation = attestTestDelivery(t, wrongSigner, policy, delivery.GetDelivery())
+	critic.reject("cinema_blind_review_submit", finding, "HOST_CONFINEMENT_UNVERIFIED")
+	finding.Attestation = attestation
 	finding.Attestation.SignatureEd25519[0] ^= 1
 	critic.reject("cinema_blind_review_submit", finding, "HOST_CONFINEMENT_UNVERIFIED")
 	finding.Attestation.SignatureEd25519[0] ^= 1
+	finding.Attestation.Claims.PolicySha256 = strings.Repeat("0", 64)
+	critic.reject("cinema_blind_review_submit", finding, "HOST_CONFINEMENT_UNVERIFIED")
+	finding.Attestation.Claims.PolicySha256 = policy
+	finding.Attestation.Claims.Delivery = proto.CloneOf(delivery.GetDelivery())
+	finding.Attestation.Claims.Delivery.DeliveryId = "READ-OTHER"
+	critic.reject("cinema_blind_review_submit", finding, "BLIND_ENVELOPE_VIOLATION")
+	finding.Attestation.Claims.Delivery = delivery.GetDelivery()
 	var review pb.SubmitBlindReviewResponse
 	critic.call("cinema_blind_review_submit", finding, &review)
 	if !review.GetAccepted() || review.GetReviewId() == "" || len(review.GetJournalEntrySha256()) != 64 {
@@ -375,6 +429,9 @@ func buildTestProcesses(t *testing.T) (gateway, kernel, repo string) {
 		}
 		return gateway, kernel, repo
 	}
+	if os.Getenv("CI") == "true" {
+		t.Fatal("SIALKI_TEST_GATEWAY and SIALKI_TEST_KERNEL are required in CI")
+	}
 	bin := t.TempDir()
 	gateway, kernel = "sialki-mcp", "sialki-kerneld"
 	if runtime.GOOS == "windows" {
@@ -424,13 +481,12 @@ func seatControl(t *testing.T, ctx context.Context, gateway, endpoint, proof, ac
 	}
 }
 
-func blindTestProjection(t *testing.T, source []byte) json.RawMessage {
+func blindTestProjection(t *testing.T, source []byte, contentDigest, manifestDigest string) json.RawMessage {
 	t.Helper()
 	redacted, err := json.Marshal(string(source))
 	if err != nil {
 		t.Fatal(err)
 	}
-	emptyDigest := strings.Repeat("0", 64)
 	return fmt.Appendf(nil, `{
 		"format": "feature",
 		"locked_parent_contract": {
@@ -446,7 +502,7 @@ func blindTestProjection(t *testing.T, source []byte) json.RawMessage {
 				"failure_threshold": "No visible change"}]
 		},
 		"redacted_source": %s
-	}`, processProject, emptyDigest, emptyDigest, redacted)
+	}`, processProject, contentDigest, manifestDigest, redacted)
 }
 
 func blindTestFinding(t *testing.T, projection []byte) json.RawMessage {

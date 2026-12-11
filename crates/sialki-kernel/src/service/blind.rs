@@ -1,6 +1,5 @@
 use super::*;
-use crate::gates::blind::{build_blind_packet, projection_findings, redacted_text_safe};
-use crate::gates::containment::read_contained_bytes;
+use crate::gates::blind::{build_blind_packet, mint_findings, redacted_text_safe};
 use crate::gates::runner::run_script_bytes;
 use crate::gates::schemas::KernelSchemas;
 use ed25519_dalek::{Signature, VerifyingKey};
@@ -45,15 +44,11 @@ fn unverified() -> KernelError {
 }
 
 impl HostTrust {
-    pub(super) fn load(root: &ProjectRoot) -> Result<Self, String> {
-        let file = Path::new("host-attesters.json");
-        match root.root_path().join(file).symlink_metadata() {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self(HashMap::new())),
-            Err(_) => return Err("Host trust file cannot be inspected".into()),
-            Ok(_) => {}
-        }
-        let raw = read_contained_bytes(file, root, 64 * 1024)
-            .map_err(|_| "Host trust file is not contained")?;
+    pub(super) fn load(state: &PrivateState) -> Result<Self, String> {
+        let file = Path::new(crate::state::HOST_ATTESTERS_FILE);
+        let Some(raw) = state.read_private(file, 64 * 1024)? else {
+            return Ok(Self(HashMap::new()));
+        };
         let body = decode_json(&raw).map_err(|_| "Invalid host trust JSON")?;
         let keys = body["keys"]
             .as_array()
@@ -182,6 +177,11 @@ impl Service {
         if !self.sessions.contains_key(&req.project_id) {
             return Err(denied());
         }
+        self.reconcile_audit(&req.project_id)?;
+        let context = self.admitted_context(&req.project_id)?;
+        if !context.as_ref().is_some_and(|value| value.graph_complete()) {
+            return Err(problem("I10_BLOCKED", "Independent complete context is required to mint a blind packet"));
+        }
         if req.projection_json.len() > MAX_PACKET_BYTES {
             return Err(invalid("Blind projection exceeds 512 KiB"));
         }
@@ -213,7 +213,7 @@ impl Service {
                 row.status,
                 Status::Fail | Status::Blocked | Status::Untested
             )
-        }) || self.check_context(&req.project_id)?.is_some()
+        })
         {
             return Err(problem(
                 "PREFLIGHT_BLOCKED",
@@ -255,8 +255,8 @@ impl Service {
             projection.get("evidence"),
         )
         .map_err(|_| envelope())?;
-        if !projection_findings(&packet).0.is_empty() {
-            return Err(envelope());
+        if !mint_findings(&packet, context.as_ref()).is_empty() {
+            return Err(problem("I10_BLOCKED", "The blind packet failed admission"));
         }
         let raw = canonicalize(&json!({"packet": packet, "redacted_source": redacted}))
             .map_err(|_| storage())?
@@ -309,6 +309,11 @@ impl Service {
         if sha != token.packet_sha256 {
             return Err(envelope());
         }
+        let packet = decode_json(&bytes).map_err(|_| envelope())?;
+        let context = self.admitted_context(&req.project_id)?;
+        if !mint_findings(&packet["packet"], context.as_ref()).is_empty() {
+            return Err(problem("I10_BLOCKED", "The blind packet failed admission"));
+        }
         let delivery = if let Some(previous) = self.deliveries.get(&token.token_id) {
             previous.clone()
         } else {
@@ -333,7 +338,7 @@ impl Service {
     }
 
     pub(super) fn submit_finding(
-        &self,
+        &mut self,
         req: BlindFindingRequest,
         token: &SeatTokenClaims,
     ) -> Outcome<Reply> {
@@ -343,10 +348,14 @@ impl Service {
         {
             return Err(envelope());
         }
+        self.reconcile_audit(&req.project_id)?;
         let delivery = self
             .deliveries
             .get(&token.token_id)
             .ok_or_else(unverified)?;
+        if self.consumed.contains(&token.token_id) {
+            return Err(envelope());
+        }
         let attestation = req.attestation.as_ref().ok_or_else(unverified)?;
         let evidence = self.trust.verify(
             attestation,
@@ -372,7 +381,7 @@ impl Service {
         }
         let review_id = finding["review_id"].as_str().ok_or_else(envelope)?;
         let journal = self.journal(&req.project_id).map_err(|_| envelope())?;
-        let replay = journal.replay().map_err(|_| envelope())?;
+        let replay = self.replay(&req.project_id, &journal)?;
         if replay.records.iter().any(|record| {
             let payload = record.payload();
             payload["action"] == json!("blind_finding")
@@ -381,15 +390,16 @@ impl Service {
         }) {
             return Err(envelope());
         }
-        let saved = Self::append(
+        let saved = self.append(
+            &req.project_id,
             &journal,
             &replay,
             &json!({
                 "action": "blind_finding", "review_id": review_id, "packet_id": req.packet_id,
                 "delivery_id": delivery.delivery_id, "finding": finding, "attestation": evidence,
             }),
-        )
-        .map_err(|_| envelope())?;
+        )?;
+        self.consumed.insert(token.token_id.clone());
         Ok(Reply::BlindReviewSubmit(SubmitBlindReviewResponse {
             review_id: review_id.to_owned(),
             accepted: true,

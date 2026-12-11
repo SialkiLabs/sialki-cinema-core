@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"encoding/binary"
 	"io"
+	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -21,6 +23,49 @@ func TestFrameEncoding(t *testing.T) {
 	got, err := readFrame(&wire)
 	if err != nil || !bytes.Equal(got, payload) {
 		t.Fatalf("readFrame = %x, %v", got, err)
+	}
+}
+
+func TestControlRefusesRedirectedParentDuringAccessAndCleanup(t *testing.T) {
+	kernel := testKernel(t)
+	realState, redirectState := testState(t, kernel), testState(t, kernel)
+	real := filepath.Join(realState, "control")
+	redirect := filepath.Join(redirectState, "redirect")
+	control, err := openControlDirectory(real)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer control.close()
+	proof := [secretBytes]byte{0x11}
+	path := filepath.Join(real, "proof")
+	info, err := writeControllerProof(control, path, proof)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(realState, redirect); err != nil {
+		if os.Getenv("CI") == "true" {
+			t.Fatalf("create required directory link: %v", err)
+		}
+		t.Logf("directory link fixture unavailable: %v", err)
+	} else if _, err := ReadControllerProof(filepath.Join(redirect, "control", "proof")); err == nil {
+		t.Fatal("read a controller proof through a redirected ancestor")
+	}
+	detached := filepath.Join(realState, "detached")
+	if runtime.GOOS == "windows" {
+		if err := os.Rename(real, detached); err == nil {
+			t.Fatal("the verified Windows control directory could be replaced")
+		}
+		return
+	}
+	if err := os.Rename(real, detached); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(detached, real); err != nil {
+		t.Fatal(err)
+	}
+	control.removeSameFile(path, info)
+	if _, err := os.Stat(filepath.Join(detached, "proof")); err != nil {
+		t.Fatalf("cleanup removed the file through a redirected parent: %v", err)
 	}
 }
 
@@ -41,12 +86,18 @@ func TestFrameRejectsInvalidSizesAndTruncation(t *testing.T) {
 }
 
 func TestControllerProofRequiresPrivateExactFile(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "controller-proof")
-	proof := [secretBytes]byte{0xc7, 0x4a}
-	if _, err := writeControllerProof(path, proof); err != nil {
+	controlPath := filepath.Join(testState(t, testKernel(t)), "control")
+	control, err := openControlDirectory(controlPath)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := writeControllerProof(path, [secretBytes]byte{}); err == nil {
+	defer control.close()
+	path := filepath.Join(controlPath, "controller-proof")
+	proof := [secretBytes]byte{0xc7, 0x4a}
+	if _, err := writeControllerProof(control, path, proof); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writeControllerProof(control, path, [secretBytes]byte{}); err == nil {
 		t.Fatal("overwrote the proof file")
 	}
 	got, err := ReadControllerProof(path)
@@ -55,7 +106,7 @@ func TestControllerProofRequiresPrivateExactFile(t *testing.T) {
 	}
 
 	wrongSize := path + ".short"
-	short, err := createPrivateFile(wrongSize)
+	short, err := control.create(wrongSize)
 	if err != nil {
 		t.Fatal(err)
 	}

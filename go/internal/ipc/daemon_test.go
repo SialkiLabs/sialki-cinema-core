@@ -2,28 +2,62 @@ package ipc
 
 import (
 	"context"
+	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
+
+	pb "github.com/sialki-labs/sialki-cinema-core/go/gen/sialki/cinema/v1"
 )
 
 func testKernel(t *testing.T) string {
 	t.Helper()
 	kernel := os.Getenv("SIALKI_TEST_KERNEL")
 	if kernel == "" {
+		if os.Getenv("CI") == "true" {
+			t.Fatal("SIALKI_TEST_KERNEL is required for daemon process tests in CI")
+		}
 		t.Skip("SIALKI_TEST_KERNEL is required for daemon process tests")
 	}
 	return kernel
 }
 
+func testState(t *testing.T, kernel string) string {
+	t.Helper()
+	parent := t.TempDir()
+	if runtime.GOOS == "windows" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			t.Fatal(err)
+		}
+		parent, err = os.MkdirTemp(home, "sialki-test-state-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(parent) })
+	}
+	parent, err := filepath.EvalSymlinks(parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := filepath.Join(parent, "state")
+	if output, err := exec.Command(kernel, "--provision-state", state).CombinedOutput(); err != nil {
+		t.Fatalf("provision test state: %v\n%s", err, output)
+	}
+	return state
+}
+
 func TestDaemonRejectsWrongTransportBearer(t *testing.T) {
 	kernel := testKernel(t)
-	client, err := Start(t.Context(), kernel, t.TempDir(), "")
+	client, err := Start(t.Context(), kernel, t.TempDir(), testState(t, kernel), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +77,7 @@ func TestDaemonRejectsWrongTransportBearer(t *testing.T) {
 		}
 	}
 
-	impostor := &Client{endpoint: client.endpoint, bearer: client.bearer}
+	impostor := &Client{endpoint: client.endpoint, bearer: client.bearer, pid: client.pid}
 	impostor.bearer[0] ^= 0xff
 	attempt, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
@@ -55,12 +89,52 @@ func TestDaemonRejectsWrongTransportBearer(t *testing.T) {
 	}
 }
 
+func TestUnauthenticatedFramesDoNotBlockReadyDaemon(t *testing.T) {
+	kernel := testKernel(t)
+	client, err := Start(t.Context(), kernel, t.TempDir(), testState(t, kernel), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	stalled, err := dial(t.Context(), client.endpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stalled.Close()
+	if _, err := stalled.Write([]byte{0}); err != nil {
+		t.Fatal(err)
+	}
+	oversized, err := dial(t.Context(), client.endpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer oversized.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 800*time.Millisecond)
+	defer cancel()
+	deadline, _ := ctx.Deadline()
+	if err := oversized.SetDeadline(deadline); err != nil {
+		t.Fatal(err)
+	}
+	var size [4]byte
+	binary.BigEndian.PutUint32(size[:], MaxFrameBytes)
+	if _, err := oversized.Write(size[:]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := oversized.Read(make([]byte, 1)); err == nil || ctx.Err() != nil {
+		t.Fatalf("oversized prelude did not close promptly: %v", err)
+	}
+	if err := client.ping(ctx); err != nil {
+		t.Fatalf("valid client could not progress during a stalled prelude: %v", err)
+	}
+}
+
 func TestDaemonGeneratesFreshControllerProofOnEachLaunch(t *testing.T) {
 	kernel := testKernel(t)
 	root := t.TempDir()
-	proofPath := filepath.Join(t.TempDir(), "proof")
+	state := testState(t, kernel)
+	proofPath := filepath.Join(state, "control", "proof")
 	launch := func() [secretBytes]byte {
-		client, err := Start(t.Context(), kernel, root, proofPath)
+		client, err := Start(t.Context(), kernel, root, state, proofPath)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -86,15 +160,26 @@ func TestDaemonGeneratesFreshControllerProofOnEachLaunch(t *testing.T) {
 }
 
 func TestDaemonStopsAfterLauncherIsKilled(t *testing.T) {
+	for _, phase := range []string{"bootstrap", "idle", "active"} {
+		t.Run(phase, func(t *testing.T) { checkDaemonExit(t, phase) })
+	}
+}
+
+func checkDaemonExit(t *testing.T, phase string) {
 	kernel := testKernel(t)
 	root := t.TempDir()
-	descriptor := filepath.Join(t.TempDir(), "endpoint")
+	state := testState(t, kernel)
+	descriptor := filepath.Join(state, "control", "endpoint")
+	proofFile := filepath.Join(state, "control", "proof")
+	pidFile := filepath.Join(state, "bootstrap-pid")
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	launcher := exec.CommandContext(ctx, os.Args[0])
 	launcher.Env = append(os.Environ(),
 		"SIALKI_TEST_IPC_HELPER_ENDPOINT="+descriptor,
 		"SIALKI_TEST_IPC_HELPER_ROOT="+root,
+		"SIALKI_TEST_IPC_HELPER_STATE="+state,
+		"SIALKI_TEST_IPC_HELPER_PHASE="+phase,
 	)
 	launcher.Stderr = os.Stderr
 	if err := launcher.Start(); err != nil {
@@ -112,43 +197,110 @@ func TestDaemonStopsAfterLauncherIsKilled(t *testing.T) {
 	}()
 
 	var observer *Client
-	waitForDaemonTest(t, ctx, "launcher to publish a working endpoint", func(attempt context.Context) bool {
+	var pid int
+	waitForDaemonTest(t, ctx, "launcher to publish the daemon PID", func(attempt context.Context) bool {
 		select {
 		case <-stopped:
 			t.Fatalf("test launcher exited before readiness: %v", launcherErr)
 		default:
 		}
+		if phase == "bootstrap" {
+			raw, err := os.ReadFile(pidFile)
+			if err != nil {
+				return false
+			}
+			pid, err = strconv.Atoi(string(raw))
+			return err == nil && pid > 1
+		}
 		var err error
 		observer, err = Attach(attempt, descriptor)
+		if err == nil {
+			pid = observer.pid
+		}
 		return err == nil
 	})
-	defer observer.Close()
+	exited, release := trackProcessExit(t, pid)
+	defer release()
+	var active chan error
+	unlock := func() {}
+	defer func() { unlock() }()
+	if observer != nil {
+		defer observer.Close()
+		proof, err := ReadControllerProof(proofFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer clear(proof[:])
+		if err := initTestProject(ctx, observer, proof, "PRJ-CRASH-WAL"); err != nil {
+			t.Fatal(err)
+		}
+		if phase == "active" {
+			unlock = holdLedgerWrite(t, filepath.Join(state, "sialki-ledger.db-shm"))
+			active = make(chan error, 1)
+			go func() { active <- initTestProject(ctx, observer, proof, "PRJ-ACTIVE") }()
+			waitForDaemonTest(t, ctx, "request to enter the kernel before its ledger write", func(context.Context) bool {
+				_, err := os.Stat(filepath.Join(root, "projects", "PRJ-ACTIVE"))
+				return err == nil
+			})
+			select {
+			case err := <-active:
+				t.Fatalf("dispatch ended before the launcher was killed: %v", err)
+			default:
+			}
+		}
+	}
 	if err := launcher.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}
 	<-stopped
 
-	shutdown, cancelShutdown := context.WithTimeout(ctx, 8*time.Second)
+	shutdown, cancelShutdown := context.WithTimeout(ctx, 3*time.Second)
 	defer cancelShutdown()
-	waitForDaemonTest(t, shutdown, "daemon endpoint to disappear", func(attempt context.Context) bool {
-		if runtime.GOOS != "windows" {
-			_, err := os.Lstat(observer.endpoint)
-			return errors.Is(err, os.ErrNotExist)
-		}
-		conn, err := dial(attempt, observer.endpoint)
-		if err == nil {
-			_ = conn.Close()
-		}
-		return errors.Is(err, os.ErrNotExist)
+	waitForDaemonTest(t, shutdown, "daemon PID to exit", func(context.Context) bool {
+		return exited()
 	})
+	unlock()
+	unlock = func() {}
+	if active != nil {
+		select {
+		case err := <-active:
+			if err == nil {
+				t.Fatal("active dispatch completed after launcher death")
+			}
+		case <-shutdown.Done():
+			t.Fatal("active dispatch connection survived daemon exit")
+		}
+	}
 
-	reopened, err := Start(ctx, kernel, root, "")
+	if phase == "bootstrap" {
+		return
+	}
+	newProofFile := filepath.Join(state, "control", "reopened-proof")
+	reopened, err := Start(ctx, kernel, root, state, newProofFile)
 	if err != nil {
 		t.Fatalf("could not reopen the ledger after launcher exit: %v", err)
+	}
+	newProof, err := ReadControllerProof(newProofFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clear(newProof[:])
+	if err := initTestProject(ctx, reopened, newProof, "PRJ-CRASH-WAL"); err != nil {
+		t.Fatalf("durable project did not reopen after launcher death: %v", err)
 	}
 	if err := reopened.Close(); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func initTestProject(ctx context.Context, client *Client, proof [secretBytes]byte, project string) error {
+	response, err := client.Call(ctx, &pb.KernelRequest{ControllerProof: proof[:],
+		Operation: &pb.KernelRequest_ProjectInit{ProjectInit: &pb.ProjectInitRequest{ProjectId: project}},
+	})
+	if err == nil && response.GetProjectInit() == nil {
+		return fmt.Errorf("init %s: %v", project, response.GetError())
+	}
+	return err
 }
 
 func TestMain(m *testing.M) {
@@ -163,7 +315,13 @@ func TestMain(m *testing.M) {
 }
 
 func runDaemonLauncherHelper(descriptor string) error {
-	client, err := Start(context.Background(), os.Getenv("SIALKI_TEST_KERNEL"), os.Getenv("SIALKI_TEST_IPC_HELPER_ROOT"), "")
+	kernel := os.Getenv("SIALKI_TEST_KERNEL")
+	root := os.Getenv("SIALKI_TEST_IPC_HELPER_ROOT")
+	state := os.Getenv("SIALKI_TEST_IPC_HELPER_STATE")
+	if os.Getenv("SIALKI_TEST_IPC_HELPER_PHASE") == "bootstrap" {
+		return holdBootstrap(kernel, root, state)
+	}
+	client, err := Start(context.Background(), kernel, root, state, filepath.Join(state, "control", "proof"))
 	if err != nil {
 		return err
 	}
@@ -173,6 +331,83 @@ func runDaemonLauncherHelper(descriptor string) error {
 	}
 	time.Sleep(35 * time.Second)
 	return errors.New("test launcher was never killed")
+}
+
+func holdBootstrap(kernel, root, state string) error {
+	endpoint, cleanup, err := newEndpoint()
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	child := exec.Command(kernel, "--root", root, "--state-dir", state, "--endpoint", endpoint,
+		"--parent-pid", strconv.Itoa(os.Getpid()))
+	input, err := child.StdinPipe()
+	if err != nil {
+		return err
+	}
+	defer input.Close()
+	if err := child.Start(); err != nil {
+		return err
+	}
+	defer func() {
+		_ = child.Process.Kill()
+		_ = child.Wait()
+	}()
+	release, err := bindChild(child)
+	if err != nil {
+		return err
+	}
+	if release != nil {
+		defer release()
+	}
+	if err := os.WriteFile(filepath.Join(state, "bootstrap-pid"), []byte(strconv.Itoa(child.Process.Pid)), 0600); err != nil {
+		return err
+	}
+	time.Sleep(35 * time.Second)
+	return errors.New("bootstrap test launcher was never killed")
+}
+
+func TestSubstitutedAndStalePeersFailAtReadinessAndOnEachCall(t *testing.T) {
+	kernel := testKernel(t)
+	launch := func() *Client {
+		t.Helper()
+		client, err := Start(t.Context(), kernel, t.TempDir(), testState(t, kernel), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = client.Close() })
+		return client
+	}
+	original, other := launch(), launch()
+	substituted := &Client{endpoint: other.endpoint, pid: original.pid, bearer: original.bearer, child: original.child}
+	ctx, cancel := context.WithTimeout(t.Context(), 250*time.Millisecond)
+	defer cancel()
+	if err := substituted.waitReady(ctx); err == nil {
+		t.Fatal("a substituted daemon passed readiness")
+	}
+	if err := substituted.ping(t.Context()); err == nil || !strings.Contains(err.Error(), "does not match") {
+		t.Fatalf("expected native peer rejection before request: %v", err)
+	}
+	if err := original.Close(); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(other.child.control.path, "stale")
+	file, err := other.child.control.create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.NewEncoder(file).Encode(descriptor{Endpoint: other.endpoint, PID: other.pid, Bearer: original.bearer[:]}); err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Attach(t.Context(), path); err == nil || !strings.Contains(err.Error(), "launch identity") {
+		t.Fatalf("expected stale launch credential rejection: %v", err)
+	}
+	if err := other.ping(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func waitForDaemonTest(t *testing.T, ctx context.Context, description string, ready func(context.Context) bool) {

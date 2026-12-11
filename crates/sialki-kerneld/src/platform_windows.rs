@@ -4,8 +4,7 @@ use std::io;
 use std::os::windows::ffi::OsStringExt;
 use std::path::Path;
 use std::ptr::null_mut;
-use std::time::Duration;
-use tokio::io::AsyncReadExt;
+use std::sync::Arc;
 use tokio::net::windows::named_pipe::ServerOptions;
 use windows_sys::Win32::Foundation::{
     CloseHandle, LocalFree, ERROR_BROKEN_PIPE, ERROR_NO_DATA, ERROR_PIPE_NOT_CONNECTED, HANDLE,
@@ -24,8 +23,8 @@ pub fn check_parent(_expected: u32) -> io::Result<()> {
     Ok(())
 }
 
-pub async fn watch_parent(_expected: u32) {
-    std::future::pending::<()>().await;
+pub fn watch_parent(_expected: u32) -> io::Result<()> {
+    Ok(())
 }
 
 struct LocalMemory(*mut c_void);
@@ -125,7 +124,7 @@ fn peer_closed(error: &io::Error) -> bool {
     })
 }
 
-pub async fn serve(endpoint: &Path, daemon: &mut Daemon) -> io::Result<()> {
+pub async fn serve(endpoint: &Path, daemon: &Arc<Daemon>) -> io::Result<()> {
     let sid = current_sid()?;
     let prefix = format!(r"\\.\pipe\sialki-cinema-{sid}-");
     let endpoint = endpoint.as_os_str();
@@ -144,28 +143,22 @@ pub async fn serve(endpoint: &Path, daemon: &mut Daemon) -> io::Result<()> {
         bInheritHandle: 0,
     };
     // SAFETY: the security attributes and their owned descriptor stay live through creation.
-    let mut pipe = unsafe {
+    let mut listen = |first| unsafe {
         ServerOptions::new()
-            .first_pipe_instance(true)
-            .max_instances(1)
+            .first_pipe_instance(first)
+            .max_instances(32)
             .reject_remote_clients(true)
-            .create_with_security_attributes_raw(endpoint, (&raw mut attributes).cast::<c_void>())?
+            .create_with_security_attributes_raw(endpoint, (&raw mut attributes).cast::<c_void>())
     };
+    let mut pipe = listen(true)?;
     loop {
         match pipe.connect().await {
             Ok(()) => {
-                if daemon.exchange(&mut pipe).await.is_ok() {
-                    // Give the client a chance to consume buffered response bytes first.
-                    let _ = tokio::time::timeout(Duration::from_secs(1), pipe.read_u8()).await;
-                }
+                let connected = std::mem::replace(&mut pipe, listen(false)?);
+                daemon.accept(connected);
             }
             Err(error) if peer_closed(&error) => {}
             Err(error) => return Err(error),
-        }
-        if let Err(error) = pipe.disconnect() {
-            if !peer_closed(&error) {
-                return Err(error);
-            }
         }
     }
 }

@@ -51,3 +51,17 @@ CREATE VIRTUAL TABLE IF NOT EXISTS artifacts_fts USING fts5(
     kind,
     text_content
 );
+
+CREATE TABLE IF NOT EXISTS protected_journal_heads (
+    project_id TEXT PRIMARY KEY REFERENCES projects(project_id),
+    sequence INTEGER NOT NULL CHECK (sequence >= 0),
+    digest TEXT,
+    pending TEXT
+);
+
+CREATE TABLE IF NOT EXISTS protected_pending_audit (
+    id INTEGER PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(project_id),
+    payload TEXT NOT NULL,
+    UNIQUE (project_id, payload)
+);

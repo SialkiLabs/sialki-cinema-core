@@ -465,6 +465,26 @@ impl ContainedDirectory {
     pub(crate) fn create_file(&self, name: &OsStr) -> io::Result<File> {
         self.0.create_file(name)
     }
+
+    /// Opens a regular file that has exactly one link, never through a link.
+    pub(crate) fn open_file(&self, name: &OsStr) -> io::Result<File> {
+        self.0.open_file(name)
+    }
+
+    pub(crate) fn remove_file(&self, name: &OsStr) -> io::Result<()> {
+        self.0.remove_file(name)
+    }
+
+    pub(crate) fn sync(&self) -> io::Result<()> {
+        #[cfg(unix)]
+        self.0.handles().last().expect("open directory").sync_all()?;
+        Ok(())
+    }
+
+    /// The held handles from the volume root down to this directory.
+    pub(crate) fn chain(&self) -> &[File] {
+        self.0.handles()
+    }
 }
 
 pub(crate) fn open_contained_directory(

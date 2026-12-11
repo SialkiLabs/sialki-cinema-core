@@ -3,13 +3,17 @@
 mod blind;
 mod interchange;
 mod operations;
+mod protected_journal;
+#[cfg(test)]
+mod tests;
 
 use crate::canonical::{canonicalize, parse_ijson, sha256_bytes, sha256_canonical};
 use crate::gates::containment::ProjectRoot;
 use crate::gates::report::{Finding, Status, ENGINE_VERSION, SCHEMA_VERSION};
-use crate::journal::{JournalRecord, ReplayState, WorkJournal};
+use crate::journal::WorkJournal;
 use crate::ledger::{Ledger, NewArtifact};
 use crate::seats::{sign_claims, verify_claims};
+use crate::state::PrivateState;
 use ed25519_dalek::{Signer, SigningKey};
 use serde_json::{json, Value};
 use sialki_proto::v1::kernel_request::Operation;
@@ -25,12 +29,15 @@ type Outcome<T> = Result<T, KernelError>;
 pub struct Service {
     installation: ProjectRoot,
     ledger: Ledger,
+    private: PrivateState,
     key: SigningKey,
     controller_secret: [u8; 32],
     counter: u64,
     sessions: HashMap<String, String>,
     issued: HashMap<String, SeatTokenClaims>,
     deliveries: HashMap<String, PacketDeliveryReceipt>,
+    consumed: std::collections::HashSet<String>,
+    unwritten_audit: HashMap<String, Vec<String>>,
     trust: blind::HostTrust,
 }
 
@@ -169,20 +176,23 @@ fn blocked(rule: &str, message: &str) -> Finding {
 }
 
 impl Service {
-    pub fn open(root: &Path, seed: [u8; 32], controller_secret: [u8; 32]) -> Result<Self, String> {
+    pub fn open(root: &Path, state_dir: &Path, seed: [u8; 32], controller_secret: [u8; 32]) -> Result<Self, String> {
         let installation = ProjectRoot::new("PRJ-CORE", root).map_err(|err| err.to_string())?;
-        let ledger = Ledger::open(&installation.real_path().join("sialki-ledger.db"))
-            .map_err(|err| err.to_string())?;
-        let trust = blind::HostTrust::load(&installation)?;
+        let private = PrivateState::open(state_dir, &installation)?;
+        let trust = blind::HostTrust::load(&private)?;
+        let ledger = Ledger::open_private(&private)?;
         Ok(Self {
             installation,
             ledger,
+            private,
             key: SigningKey::from_bytes(&seed),
             controller_secret,
             counter: 0,
             sessions: HashMap::new(),
             issued: HashMap::new(),
             deliveries: HashMap::new(),
+            consumed: Default::default(),
+            unwritten_audit: HashMap::new(),
             trust,
         })
     }
@@ -212,29 +222,6 @@ impl Service {
             "JRN-CORE",
         )
         .map_err(|_| storage())
-    }
-
-    fn append(
-        journal: &WorkJournal,
-        replay: &ReplayState,
-        payload: &Value,
-    ) -> Outcome<JournalRecord> {
-        journal
-            .commit_cas(
-                replay.records.len() as i64 + 1,
-                replay.records.last().map(|r| r.event_sha256.as_str()),
-                replay.max_epoch,
-                payload,
-                "LOCAL",
-                None,
-            )
-            .map_err(|_| storage())
-    }
-
-    fn record(&self, project: &str, payload: &Value) -> Outcome<JournalRecord> {
-        let journal = self.journal(project)?;
-        let replay = journal.replay().map_err(|_| storage())?;
-        Self::append(&journal, &replay, payload)
     }
 
     fn check_session(&self, project: &str, session: &str) -> Outcome<()> {
@@ -275,6 +262,9 @@ impl Service {
         let operation = request
             .operation
             .ok_or_else(|| invalid("Missing operation"))?;
+        if !matches!(operation, SeatRevoke(_) | SessionClose(_)) {
+            self.private.verify().map_err(|_| storage())?;
+        }
         let proof = request.controller_proof.as_slice();
         let controller = !proof.is_empty() && bool::from(proof.ct_eq(&self.controller_secret));
         let token = request.seat_token.as_ref();
@@ -351,7 +341,13 @@ impl Service {
             }
             LedgerCheck(req) => {
                 allowed(&req.project_id, &[chair, architect, preprod])?;
-                let result = gate_report(self.journal(&req.project_id)?.check_integrity(), "")?;
+                let journal = self.journal(&req.project_id)?;
+                let checks = if self.replay(&req.project_id, &journal).is_ok() {
+                    journal.check_integrity()
+                } else {
+                    vec![blocked("I-07", "The journal disagrees with its protected head")]
+                };
+                let result = gate_report(checks, "")?;
                 Ok(Reply::LedgerCheck(LedgerCheckResult {
                     gate_report: Some(result),
                 }))

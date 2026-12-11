@@ -5,6 +5,28 @@ Cold resume entry point. Read [AGENTS.md](../AGENTS.md) (six laws) and
 
 ## Current State (2026-12-11)
 
+Phase 1 Step 3 security remediation extends base
+`07fd9b197661416dde40b7ba3743c8c027bff0ba`. The read only clearance
+audit gates Step 4. The earlier results and failure diagnoses below are
+historical.
+
+### Remediation Verification
+
+- `buf lint` and `buf generate` passed. Generated file bytes and tracked
+  and untracked paths matched the resumed contract outputs.
+- `cargo clippy --workspace --all-targets --locked -- -D warnings`
+  passed on Windows. `cargo test --workspace --locked` passed 318 tests,
+  including the required symlink fixtures with `CI=true`.
+- `CGO_ENABLED=0 go vet ./...` passed. `CGO_ENABLED=0 go test -count=1 -v ./...`
+  passed 18 tests and 3 subtests with fresh daemon and gateway binaries.
+  The Go run had zero cached result lines.
+- CI requires those binaries and runs the Go tests and the test only
+  race build on Windows, Ubuntu and macOS. Each Go run uses `-count=1`.
+- The Sialki Labs private skills catalogue revision was
+  `00241a5bbe243db963237df9718e6304b353197b`.
+
+### Prior Step 3 State
+
 Phase 1 Step 1 (repository bootstrap) is COMPLETE and pushed. Phase 1
 Step 2a (the deterministic script, interchange, containment and report
 gate pipeline) is COMPLETE and pushed. Phase 1 Step 2b (the admission
@@ -16,8 +38,7 @@ verification are recorded below. The Step 3 CI evidence spans two runs
 macOS failed there on one ledger unit test. A later commit corrects that
 test (test code only, see "Step 3 macOS Ledger Test Failure") and passed
 every step on all three platforms. The founder security diff audit of
-Step 3 is pending and gates Step 4. Step 4 is not started. Read the two
-open audit findings under "Step 3 NOT Done" first.
+Step 3 gates Step 4. Step 4 has not started.
 
 - Repository: `SialkiLabs/sialki-cinema-core`, visibility PRIVATE,
   default branch `main`.
@@ -36,11 +57,13 @@ open audit findings under "Step 3 NOT Done" first.
 
 ## Step 3 Operator Contract
 
-- Start `sialki-mcp --root <local-state> --kernel <sialki-kerneld>` to
-  launch a private daemon. Use `--controller-proof-file <new-path>` and
+- Provision a private directory under a trusted local parent with
+  `sialki-kerneld --provision-state <absolute-state-path>`. Start
+  `sialki-mcp --root <workspace> --state-dir <absolute-state-path> --kernel <sialki-kerneld>`.
+  Use `--controller-proof-file <new-path>` and
   `--control-endpoint-file <new-path>` to publish private credentials and
-  an endpoint descriptor for trusted controller commands. Keep both files
-  outside the workspace exposed to review hosts. The proof is reserved for
+  an endpoint descriptor for trusted controller commands. Both paths
+  belong directly under `<absolute-state-path>/control`. The proof is reserved for
   the owner or controller. Supply delegated seat claims as the
   `seat_token` tool argument.
 - Commands `seat-issue` and `seat-revoke` read Protobuf JSON from stdin and
@@ -50,7 +73,7 @@ open audit findings under "Step 3 NOT Done" first.
 - Optional loopback HTTP uses `--http 127.0.0.1:<port>`. The gateway uses
   the SDK stateless protocol and rejects a foreign Origin with HTTP 403.
 - Put operator approved host public keys in
-  `<local-state>/host-attesters.json` before launch. The exact outer fields
+  `<absolute-state-path>/host-attesters.json` before launch. The exact outer fields
   are `version` (numeric 1) and `keys` (an array). Each key has
   `key_id`, `project_id`, `policy_sha256`, `host_instance_id`, and
   `public_key_hex`. The signature input is UTF-8
@@ -59,11 +82,17 @@ open audit findings under "Step 3 NOT Done" first.
   match `PacketDeliveryReceipt`. Use JSON numbers for timestamps and byte
   count in the signing body. Protobuf JSON may represent those values as
   decimal strings on the wire.
-- The kernel delivers only the requested blind projection. A finding
+- Put the decision context in the project directory under
+  `.cinema-council/context.json` and its trusted hashes under the private
+  state directory in `.cinema-council/trusted-evidence.json`. Context
+  admission and parent lock verification must pass to mint or serve a
+  blind packet. The kernel delivers only the requested blind projection. A finding
   requires an external attestation bound to that delivery and a matching
   closed review. A successful journal commit consumes that delivery for
-  finding submission. An incomplete journal tail blocks replay and
-  provenance export. The controlled CI signer is for tests only.
+  finding submission. The daemon can settle a prepared append by
+  checking the protected head against the journal. A journal from an
+  earlier installation requires an independently verified baseline
+  before it can be resumed. The controlled CI signer is for tests only.
 
 ## What Step 3 Delivered
 
@@ -234,7 +263,7 @@ Linux, before the Unix only test existed.
 
 `cmd/sialki-cloud` and `gen` have no test files.
 
-## Step 3 NOT Done
+## Step 3 Audit Findings Before Remediation
 
 - The founder security diff audit of the Step 3 diff. It gates Step 4.
 - OPEN AUDIT FINDING, not fixed: on native Windows the
@@ -516,11 +545,10 @@ freeze outranks the dash law for fixtures.
 
 ## Next Concrete Step
 
-Founder security diff audit of Step 3. Start with the two open audit
-findings under "Step 3 NOT Done": the ledger symlink flag that refuses
-nothing on Windows, and the Go test caching in CI. Step 4 waits for that
-audit. It covers `sialki connect` host configuration writers and multi
-host smoke tests.
+Verify the remediation on the three CI operating systems and record the
+tested commit and run IDs. The founder read only clearance audit follows
+verification. Step 4 waits for that audit. It covers `sialki connect`
+host configuration writers and smoke tests across hosts.
 Live blind host confinement requires approval and provisioning of an
 external attester. Until that evidence is available, finding submission
 fails closed. The deferred dispatch, production plan, closure, standalone

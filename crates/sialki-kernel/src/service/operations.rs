@@ -1,5 +1,5 @@
 use super::*;
-use crate::gates::context::load_decision_context;
+use crate::gates::context::{load_private_context, DecisionContext};
 use crate::gates::runner::run_script_bytes;
 use crate::journal::JOURNAL_FORMAT;
 
@@ -38,6 +38,8 @@ impl Service {
                 .create_project(&req.project_id, &req.project_id, name, now())
                 .map_err(|_| storage())?,
         }
+        self.reconcile_audit(&req.project_id)?;
+        self.replay(&req.project_id, &self.journal(&req.project_id)?)?;
         let session = if let Some(id) = self.sessions.get(&req.project_id) {
             id.clone()
         } else {
@@ -58,6 +60,7 @@ impl Service {
 
     pub(super) fn issue(&mut self, req: SeatIssueRequest) -> Outcome<Reply> {
         self.check_session(&req.project_id, &req.session_id)?;
+        self.reconcile_audit(&req.project_id)?;
         let mode = self.project_mode(&req.project_id)?;
         if !digest(&req.draft_sha256) || !(1..=MAX_TTL).contains(&req.ttl_seconds) {
             return Err(invalid(
@@ -111,6 +114,7 @@ impl Service {
         self.issued
             .retain(|_, token| token.expires_at_unix > issued);
         self.deliveries.retain(|id, _| self.issued.contains_key(id));
+        self.consumed.retain(|id| self.issued.contains_key(id));
         self.issued.insert(id, claims.clone());
         Ok(Reply::SeatIssue(IssueSeatTokenResponse {
             claims: Some(claims),
@@ -124,14 +128,16 @@ impl Service {
             .get(&req.token_id)
             .filter(|c| c.session_id == req.session_id)
             .ok_or_else(denied)?;
-        self.record(
-            &req.project_id,
-            &json!({
-                "action": "seat_revoked", "token_id": token.token_id, "session_id": req.session_id
-            }),
-        )?;
+        let token_id = token.token_id.clone();
         self.issued.remove(&req.token_id);
         self.deliveries.remove(&req.token_id);
+        self.consumed.remove(&req.token_id);
+        self.audit_revocation(
+            &req.project_id,
+            &json!({
+                "action": "seat_revoked", "token_id": token_id, "session_id": req.session_id
+            }),
+        )?;
         Ok(Reply::SeatRevoke(SeatRevokeResult {}))
     }
 
@@ -144,17 +150,18 @@ impl Service {
             .map(|c| c.token_id.clone())
             .collect();
         revoked.sort_unstable();
-        self.record(
+        for token in &revoked {
+            self.issued.remove(token);
+            self.deliveries.remove(token);
+            self.consumed.remove(token);
+        }
+        self.sessions.remove(&req.project_id);
+        self.audit_revocation(
             &req.project_id,
             &json!({
                 "action": "session_close", "session_id": req.session_id, "revoked_tokens": revoked,
             }),
         )?;
-        for token in revoked {
-            self.issued.remove(&token);
-            self.deliveries.remove(&token);
-        }
-        self.sessions.remove(&req.project_id);
         Ok(Reply::SessionClose(SessionCloseResult {}))
     }
 
@@ -175,15 +182,19 @@ impl Service {
     }
 
     pub(super) fn check_context(&self, project: &str) -> Outcome<Option<Finding>> {
-        let root = self.project_root(project)?;
-        Ok(load_decision_context(&root, &self.installation, None)
-            .err()
-            .map(|_| {
+        Ok(self.admitted_context(project).err().map(|_| {
                 blocked(
                     "CONTEXT_INVALID",
                     "Runtime context or evidence admission failed",
                 )
             }))
+    }
+
+    pub(super) fn admitted_context(&self, project: &str) -> Outcome<Option<DecisionContext>> {
+        let root = self.project_root(project)?;
+        load_private_context(&root, &self.private).map_err(|_| {
+            problem("CONTEXT_INVALID", "Runtime context or evidence admission failed")
+        })
     }
 }
 
@@ -320,11 +331,9 @@ impl Service {
         Ok(Reply::CanonQuery(QueryLedgerResponse { hits }))
     }
 
-    pub(super) fn provenance(&self, req: ProvenanceExportRequest) -> Outcome<Reply> {
-        let replay = self
-            .journal(&req.project_id)?
-            .replay()
-            .map_err(|_| storage())?;
+    pub(super) fn provenance(&mut self, req: ProvenanceExportRequest) -> Outcome<Reply> {
+        self.reconcile_audit(&req.project_id)?;
+        let replay = self.replay(&req.project_id, &self.journal(&req.project_id)?)?;
         if replay.records.is_empty() || !replay.unresolved.is_empty() {
             return Err(problem(
                 "JOURNAL_BLOCKED",

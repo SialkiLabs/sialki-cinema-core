@@ -1686,8 +1686,161 @@ func (x *QueryLedgerResponse) GetHits() []*LedgerHit {
 	return nil
 }
 
-// The local wire uses one length prefixed request and response per connection.
-// The transport bearer is independent of the controller proof and seat claims.
+// Every local connection opens with a bounded mutual authentication prelude:
+// KernelClientHello, then KernelServerHello, then KernelClientProof. Each
+// prelude message travels in a four byte big endian length prefixed frame of
+// at most 128 bytes. Both proofs are HMAC-SHA-256 tags keyed by the transport
+// bearer of the live launch, which never crosses the wire during the prelude.
+// The daemon proves possession of the launch identity before the client
+// releases any credential, and the client proves itself before the daemon
+// allocates an operation frame.
+type KernelClientHello struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Exactly 32 fresh random bytes.
+	ClientNonce   []byte `protobuf:"bytes,1,opt,name=client_nonce,json=clientNonce,proto3" json:"client_nonce,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *KernelClientHello) Reset() {
+	*x = KernelClientHello{}
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *KernelClientHello) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*KernelClientHello) ProtoMessage() {}
+
+func (x *KernelClientHello) ProtoReflect() protoreflect.Message {
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use KernelClientHello.ProtoReflect.Descriptor instead.
+func (*KernelClientHello) Descriptor() ([]byte, []int) {
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *KernelClientHello) GetClientNonce() []byte {
+	if x != nil {
+		return x.ClientNonce
+	}
+	return nil
+}
+
+type KernelServerHello struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Exactly 32 fresh random bytes.
+	ServerNonce []byte `protobuf:"bytes,1,opt,name=server_nonce,json=serverNonce,proto3" json:"server_nonce,omitempty"`
+	// Tag over the server label, the client nonce, then the server nonce.
+	ServerProof   []byte `protobuf:"bytes,2,opt,name=server_proof,json=serverProof,proto3" json:"server_proof,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *KernelServerHello) Reset() {
+	*x = KernelServerHello{}
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *KernelServerHello) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*KernelServerHello) ProtoMessage() {}
+
+func (x *KernelServerHello) ProtoReflect() protoreflect.Message {
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use KernelServerHello.ProtoReflect.Descriptor instead.
+func (*KernelServerHello) Descriptor() ([]byte, []int) {
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *KernelServerHello) GetServerNonce() []byte {
+	if x != nil {
+		return x.ServerNonce
+	}
+	return nil
+}
+
+func (x *KernelServerHello) GetServerProof() []byte {
+	if x != nil {
+		return x.ServerProof
+	}
+	return nil
+}
+
+type KernelClientProof struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Tag over the client label, the client nonce, then the server nonce.
+	ClientProof   []byte `protobuf:"bytes,1,opt,name=client_proof,json=clientProof,proto3" json:"client_proof,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *KernelClientProof) Reset() {
+	*x = KernelClientProof{}
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *KernelClientProof) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*KernelClientProof) ProtoMessage() {}
+
+func (x *KernelClientProof) ProtoReflect() protoreflect.Message {
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use KernelClientProof.ProtoReflect.Descriptor instead.
+func (*KernelClientProof) Descriptor() ([]byte, []int) {
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *KernelClientProof) GetClientProof() []byte {
+	if x != nil {
+		return x.ClientProof
+	}
+	return nil
+}
+
+// After the prelude the local wire carries one length prefixed request and
+// response per connection. The transport bearer is independent of the
+// controller proof and seat claims.
 type KernelRequest struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
 	TransportBearer []byte                 `protobuf:"bytes,1,opt,name=transport_bearer,json=transportBearer,proto3" json:"transport_bearer,omitempty"`
@@ -1717,7 +1870,7 @@ type KernelRequest struct {
 
 func (x *KernelRequest) Reset() {
 	*x = KernelRequest{}
-	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[19]
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1729,7 +1882,7 @@ func (x *KernelRequest) String() string {
 func (*KernelRequest) ProtoMessage() {}
 
 func (x *KernelRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[19]
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1742,7 +1895,7 @@ func (x *KernelRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use KernelRequest.ProtoReflect.Descriptor instead.
 func (*KernelRequest) Descriptor() ([]byte, []int) {
-	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{19}
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *KernelRequest) GetTransportBearer() []byte {
@@ -2029,7 +2182,7 @@ type KernelResponse struct {
 
 func (x *KernelResponse) Reset() {
 	*x = KernelResponse{}
-	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[20]
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2041,7 +2194,7 @@ func (x *KernelResponse) String() string {
 func (*KernelResponse) ProtoMessage() {}
 
 func (x *KernelResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[20]
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2054,7 +2207,7 @@ func (x *KernelResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use KernelResponse.ProtoReflect.Descriptor instead.
 func (*KernelResponse) Descriptor() ([]byte, []int) {
-	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{20}
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *KernelResponse) GetError() *KernelError {
@@ -2310,7 +2463,7 @@ type KernelError struct {
 
 func (x *KernelError) Reset() {
 	*x = KernelError{}
-	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[21]
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2322,7 +2475,7 @@ func (x *KernelError) String() string {
 func (*KernelError) ProtoMessage() {}
 
 func (x *KernelError) ProtoReflect() protoreflect.Message {
-	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[21]
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2335,7 +2488,7 @@ func (x *KernelError) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use KernelError.ProtoReflect.Descriptor instead.
 func (*KernelError) Descriptor() ([]byte, []int) {
-	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{21}
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *KernelError) GetCode() string {
@@ -2362,7 +2515,7 @@ type ProjectInitRequest struct {
 
 func (x *ProjectInitRequest) Reset() {
 	*x = ProjectInitRequest{}
-	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[22]
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2374,7 +2527,7 @@ func (x *ProjectInitRequest) String() string {
 func (*ProjectInitRequest) ProtoMessage() {}
 
 func (x *ProjectInitRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[22]
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2387,7 +2540,7 @@ func (x *ProjectInitRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProjectInitRequest.ProtoReflect.Descriptor instead.
 func (*ProjectInitRequest) Descriptor() ([]byte, []int) {
-	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{22}
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *ProjectInitRequest) GetProjectId() string {
@@ -2415,7 +2568,7 @@ type ProjectInitResult struct {
 
 func (x *ProjectInitResult) Reset() {
 	*x = ProjectInitResult{}
-	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[23]
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2427,7 +2580,7 @@ func (x *ProjectInitResult) String() string {
 func (*ProjectInitResult) ProtoMessage() {}
 
 func (x *ProjectInitResult) ProtoReflect() protoreflect.Message {
-	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[23]
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2440,7 +2593,7 @@ func (x *ProjectInitResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProjectInitResult.ProtoReflect.Descriptor instead.
 func (*ProjectInitResult) Descriptor() ([]byte, []int) {
-	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{23}
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *ProjectInitResult) GetProjectId() string {
@@ -2472,7 +2625,7 @@ type ModeListRequest struct {
 
 func (x *ModeListRequest) Reset() {
 	*x = ModeListRequest{}
-	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[24]
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2484,7 +2637,7 @@ func (x *ModeListRequest) String() string {
 func (*ModeListRequest) ProtoMessage() {}
 
 func (x *ModeListRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[24]
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2497,7 +2650,7 @@ func (x *ModeListRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ModeListRequest.ProtoReflect.Descriptor instead.
 func (*ModeListRequest) Descriptor() ([]byte, []int) {
-	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{24}
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{27}
 }
 
 type ModeListResult struct {
@@ -2509,7 +2662,7 @@ type ModeListResult struct {
 
 func (x *ModeListResult) Reset() {
 	*x = ModeListResult{}
-	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[25]
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2521,7 +2674,7 @@ func (x *ModeListResult) String() string {
 func (*ModeListResult) ProtoMessage() {}
 
 func (x *ModeListResult) ProtoReflect() protoreflect.Message {
-	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[25]
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2534,7 +2687,7 @@ func (x *ModeListResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ModeListResult.ProtoReflect.Descriptor instead.
 func (*ModeListResult) Descriptor() ([]byte, []int) {
-	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{25}
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *ModeListResult) GetModes() []PrivacyMode {
@@ -2556,7 +2709,7 @@ type PacketMintRequest struct {
 
 func (x *PacketMintRequest) Reset() {
 	*x = PacketMintRequest{}
-	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[26]
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2568,7 +2721,7 @@ func (x *PacketMintRequest) String() string {
 func (*PacketMintRequest) ProtoMessage() {}
 
 func (x *PacketMintRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[26]
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2581,7 +2734,7 @@ func (x *PacketMintRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PacketMintRequest.ProtoReflect.Descriptor instead.
 func (*PacketMintRequest) Descriptor() ([]byte, []int) {
-	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{26}
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *PacketMintRequest) GetProjectId() string {
@@ -2615,7 +2768,7 @@ type PacketMintResult struct {
 
 func (x *PacketMintResult) Reset() {
 	*x = PacketMintResult{}
-	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[27]
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2627,7 +2780,7 @@ func (x *PacketMintResult) String() string {
 func (*PacketMintResult) ProtoMessage() {}
 
 func (x *PacketMintResult) ProtoReflect() protoreflect.Message {
-	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[27]
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2640,7 +2793,7 @@ func (x *PacketMintResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PacketMintResult.ProtoReflect.Descriptor instead.
 func (*PacketMintResult) Descriptor() ([]byte, []int) {
-	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{27}
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *PacketMintResult) GetPacketId() string {
@@ -2667,7 +2820,7 @@ type PacketReadRequest struct {
 
 func (x *PacketReadRequest) Reset() {
 	*x = PacketReadRequest{}
-	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[28]
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2679,7 +2832,7 @@ func (x *PacketReadRequest) String() string {
 func (*PacketReadRequest) ProtoMessage() {}
 
 func (x *PacketReadRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[28]
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2692,7 +2845,7 @@ func (x *PacketReadRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PacketReadRequest.ProtoReflect.Descriptor instead.
 func (*PacketReadRequest) Descriptor() ([]byte, []int) {
-	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{28}
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *PacketReadRequest) GetProjectId() string {
@@ -2719,7 +2872,7 @@ type PacketReadResult struct {
 
 func (x *PacketReadResult) Reset() {
 	*x = PacketReadResult{}
-	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[29]
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2731,7 +2884,7 @@ func (x *PacketReadResult) String() string {
 func (*PacketReadResult) ProtoMessage() {}
 
 func (x *PacketReadResult) ProtoReflect() protoreflect.Message {
-	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[29]
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2744,7 +2897,7 @@ func (x *PacketReadResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PacketReadResult.ProtoReflect.Descriptor instead.
 func (*PacketReadResult) Descriptor() ([]byte, []int) {
-	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{29}
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *PacketReadResult) GetProjectionJson() []byte {
@@ -2777,7 +2930,7 @@ type PacketDeliveryReceipt struct {
 
 func (x *PacketDeliveryReceipt) Reset() {
 	*x = PacketDeliveryReceipt{}
-	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[30]
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2789,7 +2942,7 @@ func (x *PacketDeliveryReceipt) String() string {
 func (*PacketDeliveryReceipt) ProtoMessage() {}
 
 func (x *PacketDeliveryReceipt) ProtoReflect() protoreflect.Message {
-	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[30]
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2802,7 +2955,7 @@ func (x *PacketDeliveryReceipt) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PacketDeliveryReceipt.ProtoReflect.Descriptor instead.
 func (*PacketDeliveryReceipt) Descriptor() ([]byte, []int) {
-	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{30}
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *PacketDeliveryReceipt) GetSessionId() string {
@@ -2877,7 +3030,7 @@ type HostConfinementClaims struct {
 
 func (x *HostConfinementClaims) Reset() {
 	*x = HostConfinementClaims{}
-	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[31]
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2889,7 +3042,7 @@ func (x *HostConfinementClaims) String() string {
 func (*HostConfinementClaims) ProtoMessage() {}
 
 func (x *HostConfinementClaims) ProtoReflect() protoreflect.Message {
-	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[31]
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2902,7 +3055,7 @@ func (x *HostConfinementClaims) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HostConfinementClaims.ProtoReflect.Descriptor instead.
 func (*HostConfinementClaims) Descriptor() ([]byte, []int) {
-	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{31}
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *HostConfinementClaims) GetVersion() uint32 {
@@ -2957,7 +3110,7 @@ type HostConfinementAttestation struct {
 
 func (x *HostConfinementAttestation) Reset() {
 	*x = HostConfinementAttestation{}
-	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[32]
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2969,7 +3122,7 @@ func (x *HostConfinementAttestation) String() string {
 func (*HostConfinementAttestation) ProtoMessage() {}
 
 func (x *HostConfinementAttestation) ProtoReflect() protoreflect.Message {
-	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[32]
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2982,7 +3135,7 @@ func (x *HostConfinementAttestation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HostConfinementAttestation.ProtoReflect.Descriptor instead.
 func (*HostConfinementAttestation) Descriptor() ([]byte, []int) {
-	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{32}
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *HostConfinementAttestation) GetClaims() *HostConfinementClaims {
@@ -3010,7 +3163,7 @@ type GateValidateRequest struct {
 
 func (x *GateValidateRequest) Reset() {
 	*x = GateValidateRequest{}
-	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[33]
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3022,7 +3175,7 @@ func (x *GateValidateRequest) String() string {
 func (*GateValidateRequest) ProtoMessage() {}
 
 func (x *GateValidateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[33]
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3035,7 +3188,7 @@ func (x *GateValidateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GateValidateRequest.ProtoReflect.Descriptor instead.
 func (*GateValidateRequest) Descriptor() ([]byte, []int) {
-	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{33}
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *GateValidateRequest) GetProjectId() string {
@@ -3068,7 +3221,7 @@ type LedgerCheckRequest struct {
 
 func (x *LedgerCheckRequest) Reset() {
 	*x = LedgerCheckRequest{}
-	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[34]
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3080,7 +3233,7 @@ func (x *LedgerCheckRequest) String() string {
 func (*LedgerCheckRequest) ProtoMessage() {}
 
 func (x *LedgerCheckRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[34]
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3093,7 +3246,7 @@ func (x *LedgerCheckRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LedgerCheckRequest.ProtoReflect.Descriptor instead.
 func (*LedgerCheckRequest) Descriptor() ([]byte, []int) {
-	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{34}
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *LedgerCheckRequest) GetProjectId() string {
@@ -3112,7 +3265,7 @@ type LedgerCheckResult struct {
 
 func (x *LedgerCheckResult) Reset() {
 	*x = LedgerCheckResult{}
-	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[35]
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3124,7 +3277,7 @@ func (x *LedgerCheckResult) String() string {
 func (*LedgerCheckResult) ProtoMessage() {}
 
 func (x *LedgerCheckResult) ProtoReflect() protoreflect.Message {
-	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[35]
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3137,7 +3290,7 @@ func (x *LedgerCheckResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LedgerCheckResult.ProtoReflect.Descriptor instead.
 func (*LedgerCheckResult) Descriptor() ([]byte, []int) {
-	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{35}
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *LedgerCheckResult) GetGateReport() *GateReport {
@@ -3159,7 +3312,7 @@ type BlindFindingRequest struct {
 
 func (x *BlindFindingRequest) Reset() {
 	*x = BlindFindingRequest{}
-	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[36]
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3171,7 +3324,7 @@ func (x *BlindFindingRequest) String() string {
 func (*BlindFindingRequest) ProtoMessage() {}
 
 func (x *BlindFindingRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[36]
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3184,7 +3337,7 @@ func (x *BlindFindingRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BlindFindingRequest.ProtoReflect.Descriptor instead.
 func (*BlindFindingRequest) Descriptor() ([]byte, []int) {
-	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{36}
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *BlindFindingRequest) GetProjectId() string {
@@ -3224,7 +3377,7 @@ type ProvenanceExportRequest struct {
 
 func (x *ProvenanceExportRequest) Reset() {
 	*x = ProvenanceExportRequest{}
-	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[37]
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3236,7 +3389,7 @@ func (x *ProvenanceExportRequest) String() string {
 func (*ProvenanceExportRequest) ProtoMessage() {}
 
 func (x *ProvenanceExportRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[37]
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3249,7 +3402,7 @@ func (x *ProvenanceExportRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProvenanceExportRequest.ProtoReflect.Descriptor instead.
 func (*ProvenanceExportRequest) Descriptor() ([]byte, []int) {
-	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{37}
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *ProvenanceExportRequest) GetProjectId() string {
@@ -3269,7 +3422,7 @@ type ProvenanceExportResult struct {
 
 func (x *ProvenanceExportResult) Reset() {
 	*x = ProvenanceExportResult{}
-	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[38]
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3281,7 +3434,7 @@ func (x *ProvenanceExportResult) String() string {
 func (*ProvenanceExportResult) ProtoMessage() {}
 
 func (x *ProvenanceExportResult) ProtoReflect() protoreflect.Message {
-	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[38]
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3294,7 +3447,7 @@ func (x *ProvenanceExportResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProvenanceExportResult.ProtoReflect.Descriptor instead.
 func (*ProvenanceExportResult) Descriptor() ([]byte, []int) {
-	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{38}
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *ProvenanceExportResult) GetCanonicalJson() []byte {
@@ -3321,7 +3474,7 @@ type SessionCloseRequest struct {
 
 func (x *SessionCloseRequest) Reset() {
 	*x = SessionCloseRequest{}
-	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[39]
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3333,7 +3486,7 @@ func (x *SessionCloseRequest) String() string {
 func (*SessionCloseRequest) ProtoMessage() {}
 
 func (x *SessionCloseRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[39]
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3346,7 +3499,7 @@ func (x *SessionCloseRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SessionCloseRequest.ProtoReflect.Descriptor instead.
 func (*SessionCloseRequest) Descriptor() ([]byte, []int) {
-	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{39}
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *SessionCloseRequest) GetProjectId() string {
@@ -3371,7 +3524,7 @@ type SessionCloseResult struct {
 
 func (x *SessionCloseResult) Reset() {
 	*x = SessionCloseResult{}
-	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[40]
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3383,7 +3536,7 @@ func (x *SessionCloseResult) String() string {
 func (*SessionCloseResult) ProtoMessage() {}
 
 func (x *SessionCloseResult) ProtoReflect() protoreflect.Message {
-	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[40]
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3396,7 +3549,7 @@ func (x *SessionCloseResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SessionCloseResult.ProtoReflect.Descriptor instead.
 func (*SessionCloseResult) Descriptor() ([]byte, []int) {
-	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{40}
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{43}
 }
 
 type SeatIssueRequest struct {
@@ -3413,7 +3566,7 @@ type SeatIssueRequest struct {
 
 func (x *SeatIssueRequest) Reset() {
 	*x = SeatIssueRequest{}
-	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[41]
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3425,7 +3578,7 @@ func (x *SeatIssueRequest) String() string {
 func (*SeatIssueRequest) ProtoMessage() {}
 
 func (x *SeatIssueRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[41]
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3438,7 +3591,7 @@ func (x *SeatIssueRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SeatIssueRequest.ProtoReflect.Descriptor instead.
 func (*SeatIssueRequest) Descriptor() ([]byte, []int) {
-	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{41}
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *SeatIssueRequest) GetProjectId() string {
@@ -3494,7 +3647,7 @@ type SeatRevokeRequest struct {
 
 func (x *SeatRevokeRequest) Reset() {
 	*x = SeatRevokeRequest{}
-	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[42]
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3506,7 +3659,7 @@ func (x *SeatRevokeRequest) String() string {
 func (*SeatRevokeRequest) ProtoMessage() {}
 
 func (x *SeatRevokeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[42]
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3519,7 +3672,7 @@ func (x *SeatRevokeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SeatRevokeRequest.ProtoReflect.Descriptor instead.
 func (*SeatRevokeRequest) Descriptor() ([]byte, []int) {
-	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{42}
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *SeatRevokeRequest) GetProjectId() string {
@@ -3551,7 +3704,7 @@ type SeatRevokeResult struct {
 
 func (x *SeatRevokeResult) Reset() {
 	*x = SeatRevokeResult{}
-	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[43]
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3563,7 +3716,7 @@ func (x *SeatRevokeResult) String() string {
 func (*SeatRevokeResult) ProtoMessage() {}
 
 func (x *SeatRevokeResult) ProtoReflect() protoreflect.Message {
-	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[43]
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3576,7 +3729,7 @@ func (x *SeatRevokeResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SeatRevokeResult.ProtoReflect.Descriptor instead.
 func (*SeatRevokeResult) Descriptor() ([]byte, []int) {
-	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{43}
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{46}
 }
 
 type PingRequest struct {
@@ -3587,7 +3740,7 @@ type PingRequest struct {
 
 func (x *PingRequest) Reset() {
 	*x = PingRequest{}
-	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[44]
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3599,7 +3752,7 @@ func (x *PingRequest) String() string {
 func (*PingRequest) ProtoMessage() {}
 
 func (x *PingRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[44]
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3612,7 +3765,7 @@ func (x *PingRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PingRequest.ProtoReflect.Descriptor instead.
 func (*PingRequest) Descriptor() ([]byte, []int) {
-	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{44}
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{47}
 }
 
 type PingResult struct {
@@ -3623,7 +3776,7 @@ type PingResult struct {
 
 func (x *PingResult) Reset() {
 	*x = PingResult{}
-	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[45]
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3635,7 +3788,7 @@ func (x *PingResult) String() string {
 func (*PingResult) ProtoMessage() {}
 
 func (x *PingResult) ProtoReflect() protoreflect.Message {
-	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[45]
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3648,7 +3801,7 @@ func (x *PingResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PingResult.ProtoReflect.Descriptor instead.
 func (*PingResult) Descriptor() ([]byte, []int) {
-	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{45}
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{48}
 }
 
 var File_sialki_cinema_v1_cinema_proto protoreflect.FileDescriptor
@@ -3770,7 +3923,14 @@ const file_sialki_cinema_v1_cinema_proto_rawDesc = "" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x18\n" +
 	"\asnippet\x18\x03 \x01(\tR\asnippet\"F\n" +
 	"\x13QueryLedgerResponse\x12/\n" +
-	"\x04hits\x18\x01 \x03(\v2\x1b.sialki.cinema.v1.LedgerHitR\x04hits\"\x93\n" +
+	"\x04hits\x18\x01 \x03(\v2\x1b.sialki.cinema.v1.LedgerHitR\x04hits\"6\n" +
+	"\x11KernelClientHello\x12!\n" +
+	"\fclient_nonce\x18\x01 \x01(\fR\vclientNonce\"Y\n" +
+	"\x11KernelServerHello\x12!\n" +
+	"\fserver_nonce\x18\x01 \x01(\fR\vserverNonce\x12!\n" +
+	"\fserver_proof\x18\x02 \x01(\fR\vserverProof\"6\n" +
+	"\x11KernelClientProof\x12!\n" +
+	"\fclient_proof\x18\x01 \x01(\fR\vclientProof\"\x93\n" +
 	"\n" +
 	"\rKernelRequest\x12)\n" +
 	"\x10transport_bearer\x18\x01 \x01(\fR\x0ftransportBearer\x12)\n" +
@@ -3984,7 +4144,7 @@ func file_sialki_cinema_v1_cinema_proto_rawDescGZIP() []byte {
 }
 
 var file_sialki_cinema_v1_cinema_proto_enumTypes = make([]protoimpl.EnumInfo, 6)
-var file_sialki_cinema_v1_cinema_proto_msgTypes = make([]protoimpl.MessageInfo, 46)
+var file_sialki_cinema_v1_cinema_proto_msgTypes = make([]protoimpl.MessageInfo, 49)
 var file_sialki_cinema_v1_cinema_proto_goTypes = []any{
 	(SeatRole)(0),                      // 0: sialki.cinema.v1.SeatRole
 	(PrivacyMode)(0),                   // 1: sialki.cinema.v1.PrivacyMode
@@ -4011,33 +4171,36 @@ var file_sialki_cinema_v1_cinema_proto_goTypes = []any{
 	(*QueryLedgerRequest)(nil),         // 22: sialki.cinema.v1.QueryLedgerRequest
 	(*LedgerHit)(nil),                  // 23: sialki.cinema.v1.LedgerHit
 	(*QueryLedgerResponse)(nil),        // 24: sialki.cinema.v1.QueryLedgerResponse
-	(*KernelRequest)(nil),              // 25: sialki.cinema.v1.KernelRequest
-	(*KernelResponse)(nil),             // 26: sialki.cinema.v1.KernelResponse
-	(*KernelError)(nil),                // 27: sialki.cinema.v1.KernelError
-	(*ProjectInitRequest)(nil),         // 28: sialki.cinema.v1.ProjectInitRequest
-	(*ProjectInitResult)(nil),          // 29: sialki.cinema.v1.ProjectInitResult
-	(*ModeListRequest)(nil),            // 30: sialki.cinema.v1.ModeListRequest
-	(*ModeListResult)(nil),             // 31: sialki.cinema.v1.ModeListResult
-	(*PacketMintRequest)(nil),          // 32: sialki.cinema.v1.PacketMintRequest
-	(*PacketMintResult)(nil),           // 33: sialki.cinema.v1.PacketMintResult
-	(*PacketReadRequest)(nil),          // 34: sialki.cinema.v1.PacketReadRequest
-	(*PacketReadResult)(nil),           // 35: sialki.cinema.v1.PacketReadResult
-	(*PacketDeliveryReceipt)(nil),      // 36: sialki.cinema.v1.PacketDeliveryReceipt
-	(*HostConfinementClaims)(nil),      // 37: sialki.cinema.v1.HostConfinementClaims
-	(*HostConfinementAttestation)(nil), // 38: sialki.cinema.v1.HostConfinementAttestation
-	(*GateValidateRequest)(nil),        // 39: sialki.cinema.v1.GateValidateRequest
-	(*LedgerCheckRequest)(nil),         // 40: sialki.cinema.v1.LedgerCheckRequest
-	(*LedgerCheckResult)(nil),          // 41: sialki.cinema.v1.LedgerCheckResult
-	(*BlindFindingRequest)(nil),        // 42: sialki.cinema.v1.BlindFindingRequest
-	(*ProvenanceExportRequest)(nil),    // 43: sialki.cinema.v1.ProvenanceExportRequest
-	(*ProvenanceExportResult)(nil),     // 44: sialki.cinema.v1.ProvenanceExportResult
-	(*SessionCloseRequest)(nil),        // 45: sialki.cinema.v1.SessionCloseRequest
-	(*SessionCloseResult)(nil),         // 46: sialki.cinema.v1.SessionCloseResult
-	(*SeatIssueRequest)(nil),           // 47: sialki.cinema.v1.SeatIssueRequest
-	(*SeatRevokeRequest)(nil),          // 48: sialki.cinema.v1.SeatRevokeRequest
-	(*SeatRevokeResult)(nil),           // 49: sialki.cinema.v1.SeatRevokeResult
-	(*PingRequest)(nil),                // 50: sialki.cinema.v1.PingRequest
-	(*PingResult)(nil),                 // 51: sialki.cinema.v1.PingResult
+	(*KernelClientHello)(nil),          // 25: sialki.cinema.v1.KernelClientHello
+	(*KernelServerHello)(nil),          // 26: sialki.cinema.v1.KernelServerHello
+	(*KernelClientProof)(nil),          // 27: sialki.cinema.v1.KernelClientProof
+	(*KernelRequest)(nil),              // 28: sialki.cinema.v1.KernelRequest
+	(*KernelResponse)(nil),             // 29: sialki.cinema.v1.KernelResponse
+	(*KernelError)(nil),                // 30: sialki.cinema.v1.KernelError
+	(*ProjectInitRequest)(nil),         // 31: sialki.cinema.v1.ProjectInitRequest
+	(*ProjectInitResult)(nil),          // 32: sialki.cinema.v1.ProjectInitResult
+	(*ModeListRequest)(nil),            // 33: sialki.cinema.v1.ModeListRequest
+	(*ModeListResult)(nil),             // 34: sialki.cinema.v1.ModeListResult
+	(*PacketMintRequest)(nil),          // 35: sialki.cinema.v1.PacketMintRequest
+	(*PacketMintResult)(nil),           // 36: sialki.cinema.v1.PacketMintResult
+	(*PacketReadRequest)(nil),          // 37: sialki.cinema.v1.PacketReadRequest
+	(*PacketReadResult)(nil),           // 38: sialki.cinema.v1.PacketReadResult
+	(*PacketDeliveryReceipt)(nil),      // 39: sialki.cinema.v1.PacketDeliveryReceipt
+	(*HostConfinementClaims)(nil),      // 40: sialki.cinema.v1.HostConfinementClaims
+	(*HostConfinementAttestation)(nil), // 41: sialki.cinema.v1.HostConfinementAttestation
+	(*GateValidateRequest)(nil),        // 42: sialki.cinema.v1.GateValidateRequest
+	(*LedgerCheckRequest)(nil),         // 43: sialki.cinema.v1.LedgerCheckRequest
+	(*LedgerCheckResult)(nil),          // 44: sialki.cinema.v1.LedgerCheckResult
+	(*BlindFindingRequest)(nil),        // 45: sialki.cinema.v1.BlindFindingRequest
+	(*ProvenanceExportRequest)(nil),    // 46: sialki.cinema.v1.ProvenanceExportRequest
+	(*ProvenanceExportResult)(nil),     // 47: sialki.cinema.v1.ProvenanceExportResult
+	(*SessionCloseRequest)(nil),        // 48: sialki.cinema.v1.SessionCloseRequest
+	(*SessionCloseResult)(nil),         // 49: sialki.cinema.v1.SessionCloseResult
+	(*SeatIssueRequest)(nil),           // 50: sialki.cinema.v1.SeatIssueRequest
+	(*SeatRevokeRequest)(nil),          // 51: sialki.cinema.v1.SeatRevokeRequest
+	(*SeatRevokeResult)(nil),           // 52: sialki.cinema.v1.SeatRevokeResult
+	(*PingRequest)(nil),                // 53: sialki.cinema.v1.PingRequest
+	(*PingResult)(nil),                 // 54: sialki.cinema.v1.PingResult
 }
 var file_sialki_cinema_v1_cinema_proto_depIdxs = []int32{
 	0,  // 0: sialki.cinema.v1.SeatTokenClaims.seat_role:type_name -> sialki.cinema.v1.SeatRole
@@ -4058,45 +4221,45 @@ var file_sialki_cinema_v1_cinema_proto_depIdxs = []int32{
 	6,  // 15: sialki.cinema.v1.IssueSeatTokenResponse.claims:type_name -> sialki.cinema.v1.SeatTokenClaims
 	23, // 16: sialki.cinema.v1.QueryLedgerResponse.hits:type_name -> sialki.cinema.v1.LedgerHit
 	6,  // 17: sialki.cinema.v1.KernelRequest.seat_token:type_name -> sialki.cinema.v1.SeatTokenClaims
-	28, // 18: sialki.cinema.v1.KernelRequest.project_init:type_name -> sialki.cinema.v1.ProjectInitRequest
-	30, // 19: sialki.cinema.v1.KernelRequest.mode_list:type_name -> sialki.cinema.v1.ModeListRequest
+	31, // 18: sialki.cinema.v1.KernelRequest.project_init:type_name -> sialki.cinema.v1.ProjectInitRequest
+	33, // 19: sialki.cinema.v1.KernelRequest.mode_list:type_name -> sialki.cinema.v1.ModeListRequest
 	22, // 20: sialki.cinema.v1.KernelRequest.canon_query:type_name -> sialki.cinema.v1.QueryLedgerRequest
-	32, // 21: sialki.cinema.v1.KernelRequest.packet_mint:type_name -> sialki.cinema.v1.PacketMintRequest
-	34, // 22: sialki.cinema.v1.KernelRequest.packet_read:type_name -> sialki.cinema.v1.PacketReadRequest
+	35, // 21: sialki.cinema.v1.KernelRequest.packet_mint:type_name -> sialki.cinema.v1.PacketMintRequest
+	37, // 22: sialki.cinema.v1.KernelRequest.packet_read:type_name -> sialki.cinema.v1.PacketReadRequest
 	10, // 23: sialki.cinema.v1.KernelRequest.draft_submit:type_name -> sialki.cinema.v1.SubmitDraftRequest
-	39, // 24: sialki.cinema.v1.KernelRequest.gate_validate:type_name -> sialki.cinema.v1.GateValidateRequest
-	40, // 25: sialki.cinema.v1.KernelRequest.ledger_check:type_name -> sialki.cinema.v1.LedgerCheckRequest
-	42, // 26: sialki.cinema.v1.KernelRequest.blind_review_submit:type_name -> sialki.cinema.v1.BlindFindingRequest
+	42, // 24: sialki.cinema.v1.KernelRequest.gate_validate:type_name -> sialki.cinema.v1.GateValidateRequest
+	43, // 25: sialki.cinema.v1.KernelRequest.ledger_check:type_name -> sialki.cinema.v1.LedgerCheckRequest
+	45, // 26: sialki.cinema.v1.KernelRequest.blind_review_submit:type_name -> sialki.cinema.v1.BlindFindingRequest
 	14, // 27: sialki.cinema.v1.KernelRequest.export_interchange:type_name -> sialki.cinema.v1.ExportRequest
-	43, // 28: sialki.cinema.v1.KernelRequest.provenance_export:type_name -> sialki.cinema.v1.ProvenanceExportRequest
-	45, // 29: sialki.cinema.v1.KernelRequest.session_close:type_name -> sialki.cinema.v1.SessionCloseRequest
-	47, // 30: sialki.cinema.v1.KernelRequest.seat_issue:type_name -> sialki.cinema.v1.SeatIssueRequest
-	48, // 31: sialki.cinema.v1.KernelRequest.seat_revoke:type_name -> sialki.cinema.v1.SeatRevokeRequest
-	50, // 32: sialki.cinema.v1.KernelRequest.ping:type_name -> sialki.cinema.v1.PingRequest
-	27, // 33: sialki.cinema.v1.KernelResponse.error:type_name -> sialki.cinema.v1.KernelError
-	29, // 34: sialki.cinema.v1.KernelResponse.project_init:type_name -> sialki.cinema.v1.ProjectInitResult
-	31, // 35: sialki.cinema.v1.KernelResponse.mode_list:type_name -> sialki.cinema.v1.ModeListResult
+	46, // 28: sialki.cinema.v1.KernelRequest.provenance_export:type_name -> sialki.cinema.v1.ProvenanceExportRequest
+	48, // 29: sialki.cinema.v1.KernelRequest.session_close:type_name -> sialki.cinema.v1.SessionCloseRequest
+	50, // 30: sialki.cinema.v1.KernelRequest.seat_issue:type_name -> sialki.cinema.v1.SeatIssueRequest
+	51, // 31: sialki.cinema.v1.KernelRequest.seat_revoke:type_name -> sialki.cinema.v1.SeatRevokeRequest
+	53, // 32: sialki.cinema.v1.KernelRequest.ping:type_name -> sialki.cinema.v1.PingRequest
+	30, // 33: sialki.cinema.v1.KernelResponse.error:type_name -> sialki.cinema.v1.KernelError
+	32, // 34: sialki.cinema.v1.KernelResponse.project_init:type_name -> sialki.cinema.v1.ProjectInitResult
+	34, // 35: sialki.cinema.v1.KernelResponse.mode_list:type_name -> sialki.cinema.v1.ModeListResult
 	24, // 36: sialki.cinema.v1.KernelResponse.canon_query:type_name -> sialki.cinema.v1.QueryLedgerResponse
-	33, // 37: sialki.cinema.v1.KernelResponse.packet_mint:type_name -> sialki.cinema.v1.PacketMintResult
-	35, // 38: sialki.cinema.v1.KernelResponse.packet_read:type_name -> sialki.cinema.v1.PacketReadResult
+	36, // 37: sialki.cinema.v1.KernelResponse.packet_mint:type_name -> sialki.cinema.v1.PacketMintResult
+	38, // 38: sialki.cinema.v1.KernelResponse.packet_read:type_name -> sialki.cinema.v1.PacketReadResult
 	11, // 39: sialki.cinema.v1.KernelResponse.draft_submit:type_name -> sialki.cinema.v1.SubmitDraftResponse
 	17, // 40: sialki.cinema.v1.KernelResponse.gate_validate:type_name -> sialki.cinema.v1.RunGatesResponse
-	41, // 41: sialki.cinema.v1.KernelResponse.ledger_check:type_name -> sialki.cinema.v1.LedgerCheckResult
+	44, // 41: sialki.cinema.v1.KernelResponse.ledger_check:type_name -> sialki.cinema.v1.LedgerCheckResult
 	13, // 42: sialki.cinema.v1.KernelResponse.blind_review_submit:type_name -> sialki.cinema.v1.SubmitBlindReviewResponse
 	15, // 43: sialki.cinema.v1.KernelResponse.export_interchange:type_name -> sialki.cinema.v1.ExportResponse
-	44, // 44: sialki.cinema.v1.KernelResponse.provenance_export:type_name -> sialki.cinema.v1.ProvenanceExportResult
-	46, // 45: sialki.cinema.v1.KernelResponse.session_close:type_name -> sialki.cinema.v1.SessionCloseResult
+	47, // 44: sialki.cinema.v1.KernelResponse.provenance_export:type_name -> sialki.cinema.v1.ProvenanceExportResult
+	49, // 45: sialki.cinema.v1.KernelResponse.session_close:type_name -> sialki.cinema.v1.SessionCloseResult
 	19, // 46: sialki.cinema.v1.KernelResponse.seat_issue:type_name -> sialki.cinema.v1.IssueSeatTokenResponse
-	49, // 47: sialki.cinema.v1.KernelResponse.seat_revoke:type_name -> sialki.cinema.v1.SeatRevokeResult
-	51, // 48: sialki.cinema.v1.KernelResponse.ping:type_name -> sialki.cinema.v1.PingResult
+	52, // 47: sialki.cinema.v1.KernelResponse.seat_revoke:type_name -> sialki.cinema.v1.SeatRevokeResult
+	54, // 48: sialki.cinema.v1.KernelResponse.ping:type_name -> sialki.cinema.v1.PingResult
 	1,  // 49: sialki.cinema.v1.ProjectInitRequest.privacy_mode:type_name -> sialki.cinema.v1.PrivacyMode
 	1,  // 50: sialki.cinema.v1.ProjectInitResult.privacy_mode:type_name -> sialki.cinema.v1.PrivacyMode
 	1,  // 51: sialki.cinema.v1.ModeListResult.modes:type_name -> sialki.cinema.v1.PrivacyMode
-	36, // 52: sialki.cinema.v1.PacketReadResult.delivery:type_name -> sialki.cinema.v1.PacketDeliveryReceipt
-	36, // 53: sialki.cinema.v1.HostConfinementClaims.delivery:type_name -> sialki.cinema.v1.PacketDeliveryReceipt
-	37, // 54: sialki.cinema.v1.HostConfinementAttestation.claims:type_name -> sialki.cinema.v1.HostConfinementClaims
+	39, // 52: sialki.cinema.v1.PacketReadResult.delivery:type_name -> sialki.cinema.v1.PacketDeliveryReceipt
+	39, // 53: sialki.cinema.v1.HostConfinementClaims.delivery:type_name -> sialki.cinema.v1.PacketDeliveryReceipt
+	40, // 54: sialki.cinema.v1.HostConfinementAttestation.claims:type_name -> sialki.cinema.v1.HostConfinementClaims
 	8,  // 55: sialki.cinema.v1.LedgerCheckResult.gate_report:type_name -> sialki.cinema.v1.GateReport
-	38, // 56: sialki.cinema.v1.BlindFindingRequest.attestation:type_name -> sialki.cinema.v1.HostConfinementAttestation
+	41, // 56: sialki.cinema.v1.BlindFindingRequest.attestation:type_name -> sialki.cinema.v1.HostConfinementAttestation
 	0,  // 57: sialki.cinema.v1.SeatIssueRequest.seat_role:type_name -> sialki.cinema.v1.SeatRole
 	10, // 58: sialki.cinema.v1.KernelService.SubmitDraft:input_type -> sialki.cinema.v1.SubmitDraftRequest
 	12, // 59: sialki.cinema.v1.KernelService.SubmitBlindReview:input_type -> sialki.cinema.v1.SubmitBlindReviewRequest
@@ -4105,7 +4268,7 @@ var file_sialki_cinema_v1_cinema_proto_depIdxs = []int32{
 	18, // 62: sialki.cinema.v1.KernelService.IssueSeatToken:input_type -> sialki.cinema.v1.IssueSeatTokenRequest
 	20, // 63: sialki.cinema.v1.KernelService.AppendJournal:input_type -> sialki.cinema.v1.AppendJournalRequest
 	22, // 64: sialki.cinema.v1.KernelService.QueryLedger:input_type -> sialki.cinema.v1.QueryLedgerRequest
-	25, // 65: sialki.cinema.v1.KernelService.Kernel:input_type -> sialki.cinema.v1.KernelRequest
+	28, // 65: sialki.cinema.v1.KernelService.Kernel:input_type -> sialki.cinema.v1.KernelRequest
 	11, // 66: sialki.cinema.v1.KernelService.SubmitDraft:output_type -> sialki.cinema.v1.SubmitDraftResponse
 	13, // 67: sialki.cinema.v1.KernelService.SubmitBlindReview:output_type -> sialki.cinema.v1.SubmitBlindReviewResponse
 	15, // 68: sialki.cinema.v1.KernelService.Export:output_type -> sialki.cinema.v1.ExportResponse
@@ -4113,7 +4276,7 @@ var file_sialki_cinema_v1_cinema_proto_depIdxs = []int32{
 	19, // 70: sialki.cinema.v1.KernelService.IssueSeatToken:output_type -> sialki.cinema.v1.IssueSeatTokenResponse
 	21, // 71: sialki.cinema.v1.KernelService.AppendJournal:output_type -> sialki.cinema.v1.AppendJournalResponse
 	24, // 72: sialki.cinema.v1.KernelService.QueryLedger:output_type -> sialki.cinema.v1.QueryLedgerResponse
-	26, // 73: sialki.cinema.v1.KernelService.Kernel:output_type -> sialki.cinema.v1.KernelResponse
+	29, // 73: sialki.cinema.v1.KernelService.Kernel:output_type -> sialki.cinema.v1.KernelResponse
 	66, // [66:74] is the sub-list for method output_type
 	58, // [58:66] is the sub-list for method input_type
 	58, // [58:58] is the sub-list for extension type_name
@@ -4126,7 +4289,7 @@ func file_sialki_cinema_v1_cinema_proto_init() {
 	if File_sialki_cinema_v1_cinema_proto != nil {
 		return
 	}
-	file_sialki_cinema_v1_cinema_proto_msgTypes[19].OneofWrappers = []any{
+	file_sialki_cinema_v1_cinema_proto_msgTypes[22].OneofWrappers = []any{
 		(*KernelRequest_ProjectInit)(nil),
 		(*KernelRequest_ModeList)(nil),
 		(*KernelRequest_CanonQuery)(nil),
@@ -4143,7 +4306,7 @@ func file_sialki_cinema_v1_cinema_proto_init() {
 		(*KernelRequest_SeatRevoke)(nil),
 		(*KernelRequest_Ping)(nil),
 	}
-	file_sialki_cinema_v1_cinema_proto_msgTypes[20].OneofWrappers = []any{
+	file_sialki_cinema_v1_cinema_proto_msgTypes[23].OneofWrappers = []any{
 		(*KernelResponse_ProjectInit)(nil),
 		(*KernelResponse_ModeList)(nil),
 		(*KernelResponse_CanonQuery)(nil),
@@ -4166,7 +4329,7 @@ func file_sialki_cinema_v1_cinema_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_sialki_cinema_v1_cinema_proto_rawDesc), len(file_sialki_cinema_v1_cinema_proto_rawDesc)),
 			NumEnums:      6,
-			NumMessages:   46,
+			NumMessages:   49,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

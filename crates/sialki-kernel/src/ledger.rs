@@ -42,8 +42,19 @@ pub struct Ledger {
     conn: Connection,
 }
 
+#[derive(Default)]
+pub(crate) struct JournalHead {
+    pub sequence: i64,
+    pub digest: Option<String>,
+    pub pending: Option<String>,
+}
+
 impl Ledger {
-    pub fn open(path: &Path) -> rusqlite::Result<Self> {
+    pub(crate) fn open_private(state: &crate::state::PrivateState) -> Result<Self, String> {
+        Self::open(&state.ledger_path()?).map_err(|err| err.to_string())
+    }
+
+    fn open(path: &Path) -> rusqlite::Result<Self> {
         Self::init(Connection::open_with_flags(
             path,
             OpenFlags::default() | OpenFlags::SQLITE_OPEN_NOFOLLOW,
@@ -56,9 +67,65 @@ impl Ledger {
 
     fn init(conn: Connection) -> rusqlite::Result<Self> {
         conn.pragma_update(None, "journal_mode", "WAL")?;
+        conn.pragma_update(None, "synchronous", "FULL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.execute_batch(include_str!("../migrations/0001_init.sql"))?;
         Ok(Self { conn })
+    }
+
+    pub(crate) fn journal_head(&self, project: &str) -> rusqlite::Result<JournalHead> {
+        self.conn.query_row(
+            "SELECT sequence, digest, pending FROM protected_journal_heads WHERE project_id = ?1",
+            [project],
+            |row| Ok(JournalHead { sequence: row.get(0)?, digest: row.get(1)?, pending: row.get(2)? }),
+        ).optional().map(Option::unwrap_or_default)
+    }
+
+    pub(crate) fn begin_journal(&self, project: &str, pending: &str) -> rusqlite::Result<()> {
+        let changed = self.conn.execute(
+            "INSERT INTO protected_journal_heads (project_id, sequence, pending) VALUES (?1, 0, ?2)
+             ON CONFLICT (project_id) DO UPDATE SET pending = excluded.pending WHERE pending IS NULL",
+            params![project, pending],
+        )?;
+        if changed != 1 {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn settle_journal(&self, project: &str, pending: &str, committed: bool) -> rusqlite::Result<()> {
+        let changed = self.conn.execute(
+            "UPDATE protected_journal_heads SET sequence = sequence + ?3,
+             digest = CASE WHEN ?3 THEN pending ELSE digest END, pending = NULL
+             WHERE project_id = ?1 AND pending = ?2",
+            params![project, pending, committed],
+        )?;
+        if changed != 1 {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn pending_audit(&self, project: &str) -> rusqlite::Result<Vec<String>> {
+        self.conn.prepare(
+            "SELECT payload FROM protected_pending_audit WHERE project_id = ?1 ORDER BY id",
+        )?.query_map([project], |row| row.get(0))?.collect()
+    }
+
+    pub(crate) fn queue_audit(&self, project: &str, payload: &str) -> rusqlite::Result<()> {
+        self.conn.execute(
+            "INSERT INTO protected_pending_audit (project_id, payload) VALUES (?1, ?2)",
+            params![project, payload],
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn clear_audit(&self, project: &str, payload: &str) -> rusqlite::Result<()> {
+        self.conn.execute(
+            "DELETE FROM protected_pending_audit WHERE project_id = ?1 AND payload = ?2",
+            params![project, payload],
+        )?;
+        Ok(())
     }
 
     pub fn journal_mode(&self) -> rusqlite::Result<String> {
@@ -282,6 +349,33 @@ mod tests {
                 .unwrap();
             assert_eq!(found.as_deref(), Some(table), "missing table {table}");
         }
+    }
+
+    #[test]
+    fn private_wal_supports_concurrent_read_checkpoint_and_last_close() {
+        let fixture = crate::state::tests::StateFixture::new();
+        let state = fixture.open();
+        let path = state.ledger_path().unwrap();
+        let writer = Ledger::open_private(&state).unwrap();
+        writer.conn.execute_batch("PRAGMA wal_autocheckpoint=0").unwrap();
+        writer.create_project("PRJ-WAL1", "First", "SOVEREIGN", 1).unwrap();
+        let reader = Connection::open(&path).unwrap();
+        reader.execute_batch("BEGIN").unwrap();
+        let count = || reader.query_row("SELECT COUNT(*) FROM projects", [], |row| row.get::<_, u32>(0));
+        assert_eq!(count().unwrap(), 1);
+        writer.create_project("PRJ-WAL2", "Second", "SOVEREIGN", 2).unwrap();
+        assert_eq!(count().unwrap(), 1);
+        reader.execute_batch("COMMIT").unwrap();
+        assert_eq!(count().unwrap(), 2);
+        drop(reader);
+        let blocked = writer.conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get::<_, u32>(0)).unwrap();
+        assert_eq!(blocked, 0);
+        assert_eq!(std::fs::metadata(path.with_file_name("sialki-ledger.db-wal")).unwrap().len(), 0);
+        drop(writer);
+        assert!(!path.with_file_name("sialki-ledger.db-wal").exists());
+        assert!(!path.with_file_name("sialki-ledger.db-shm").exists());
+        let reopened = Ledger::open_private(&state).unwrap();
+        assert_eq!(reopened.project_mode("PRJ-WAL2").unwrap().as_deref(), Some("SOVEREIGN"));
     }
 
     #[test]

@@ -116,4 +116,12 @@ impl Directory {
             .map(File::from)
             .map_err(io::Error::from)
     }
+
+    pub(super) fn handles(&self) -> &[File] {
+        &self.0
+    }
+
+    pub(super) fn remove_file(&self, name: &OsStr) -> io::Result<()> {
+        fs::unlinkat(self.current(), name, AtFlags::empty()).map_err(io::Error::from)
+    }
 }

@@ -7,3 +7,4 @@ pub mod journal;
 pub mod ledger;
 pub mod seats;
 pub mod service;
+pub mod state;

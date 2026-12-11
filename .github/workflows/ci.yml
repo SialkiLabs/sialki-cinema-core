@@ -40,14 +40,18 @@ jobs:
 
       - name: Generated code drift check
         run: |
-          cd proto && buf generate
-          git diff --exit-code -- ../crates/sialki-proto/src/gen ../go/gen
+          (cd proto && buf generate)
+          drift=$(git status --porcelain --untracked-files=all -- crates/sialki-proto/src/gen go/gen)
+          if [[ -n "$drift" ]]; then
+            printf '%s\n' "$drift"
+            exit 1
+          fi
 
       - name: Rust clippy (deny warnings)
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: Rust tests
-        run: cargo test --workspace
+        run: cargo test --workspace --locked
 
       - name: Go vet (pure Go)
         working-directory: go
@@ -78,7 +82,9 @@ jobs:
         working-directory: go
         env:
           CGO_ENABLED: "0"
-        run: go test ./...
+        run: |
+          : "${SIALKI_TEST_KERNEL:?required}" "${SIALKI_TEST_GATEWAY:?required}"
+          go test -count=1 -v ./...
 
       # Exception for tests only: the Go race runtime requires cgo. Production
       # artifacts never link C; this step only exercises the race detector.
@@ -91,4 +97,5 @@ jobs:
           if [[ "$RUNNER_OS" == "Windows" ]]; then suffix=".exe"; fi
           go build -race -o "../target/debug/sialki-mcp-race$suffix" ./cmd/sialki-mcp
           export SIALKI_TEST_GATEWAY="$GITHUB_WORKSPACE/target/debug/sialki-mcp-race$suffix"
-          go test -race ./...
+          : "${SIALKI_TEST_KERNEL:?required}" "${SIALKI_TEST_GATEWAY:?required}"
+          go test -race -count=1 -v ./...

@@ -144,9 +144,45 @@ func TestDecodeToolArgumentsProtectsEnvelope(t *testing.T) {
 		}
 	}
 	for wire, want := range interchangeFormats {
-		request, err := decodeToolArguments(operation, json.RawMessage(`{"format":"`+wire+`"}`))
+		request, err := decodeToolArguments(operation, json.RawMessage(`{"project_id":"PRJ-ONE","draft_id":"ART-ONE","format":"`+wire+`"}`))
 		if err != nil || request.GetExportInterchange().GetFormat() != want {
 			t.Errorf("format alias %q not accepted: %v, %v", wire, request, err)
+		}
+	}
+}
+
+func TestMalformedToolArgumentsNeverReachKernel(t *testing.T) {
+	kernel := callKernelFunc(func(_ context.Context, _ *pb.KernelRequest) (*pb.KernelResponse, error) {
+		t.Error("schema rejection dispatched to the kernel")
+		return nil, nil
+	})
+	server := newServer(kernel)
+	clientTransport, serverTransport := mcp.NewInMemoryTransports()
+	if _, err := server.Connect(t.Context(), serverTransport, nil); err != nil {
+		t.Fatal(err)
+	}
+	client := mcp.NewClient(&mcp.Implementation{Name: "schema-test", Version: "1"}, nil)
+	session, err := client.Connect(t.Context(), clientTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	for _, raw := range []string{
+		`null`, `{}`, `[]`, `{"project_id":null,"query":"x"}`,
+		`{"project_id":"PRJ-X","query":3}`,
+		`{"project_id":"PRJ-X","query":"x","limit":"3"}`,
+		`{"project_id":"PRJ-X","query":"x","limit":1.5}`,
+		`{"project_id":"PRJ-X","query":"x","query":"y"}`,
+		`{"project_id":"PRJ-X","query":"x","Query":"y"}`,
+		`{"project_id":"PRJ-X","query":"x","transport_bearer":"AAA="}`,
+		`{"project_id":"PRJ-X","query":"x","controller_proof":"AAA=","seat_token":{}}`,
+		`{"project_id":"PRJ-X","query":"x","seat_token":{"token_id":"TOK-A","token_id":"TOK-B"}}`,
+		`{"project_id":"PRJ-X","query":"x","seat_token":{"issued_at_unix":10}}`,
+		`{"project_id":"PRJ-X","query":"x","seat_token":{"unknown":true}}`,
+	} {
+		result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "cinema_canon_query", Arguments: json.RawMessage(raw)})
+		if err == nil && (result == nil || !result.IsError) {
+			t.Errorf("accepted malformed arguments %s", raw)
 		}
 	}
 }

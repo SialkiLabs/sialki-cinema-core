@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -27,12 +29,7 @@ func newServer(kernel kernelCaller) *mcp.Server {
 	envelopeFields := (&pb.KernelRequest{}).ProtoReflect().Descriptor().Fields()
 	for _, tool := range catalog.Tools {
 		operation := envelopeFields.ByName(protoreflect.Name(strings.TrimPrefix(tool.Name, "cinema_")))
-		schema := messageSchema(operation.Message())
-		schema.Required = tool.Required
-		schema.Properties["seat_token"] = fieldSchema(envelopeFields.ByName("seat_token"))
-		proof := fieldSchema(envelopeFields.ByName("controller_proof"))
-		proof.Description = "Base64 encoded controller proof for a trusted local operator."
-		schema.Properties["controller_proof"] = proof
+		schema := inputSchema(operation, tool.Required)
 		server.AddTool(&mcp.Tool{Name: tool.Name, Description: tool.Description, InputSchema: schema},
 			func(ctx context.Context, call *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 				request, err := decodeToolArguments(operation, call.Params.Arguments)
@@ -50,6 +47,18 @@ func newServer(kernel kernelCaller) *mcp.Server {
 			})
 	}
 	return server
+}
+
+func inputSchema(operation protoreflect.FieldDescriptor, required []string) toolSchema {
+	envelope := (&pb.KernelRequest{}).ProtoReflect().Descriptor().Fields()
+	schema := messageSchema(operation.Message())
+	schema.Required = required
+	schema.Properties["seat_token"] = fieldSchema(envelope.ByName("seat_token"))
+	proof := fieldSchema(envelope.ByName("controller_proof"))
+	proof.Description = "Base64 encoded controller proof for a trusted local operator."
+	schema.Properties["controller_proof"] = proof
+	schema.Not = &toolSchema{Required: []string{"seat_token", "controller_proof"}}
+	return schema
 }
 
 func callKernel(ctx context.Context, kernel kernelCaller, operation protoreflect.Name, request *pb.KernelRequest) (json.RawMessage, *pb.KernelError) {
@@ -84,46 +93,26 @@ func decodeToolArguments(operation protoreflect.FieldDescriptor, arguments json.
 	if len(arguments) == 0 {
 		arguments = json.RawMessage("{}")
 	}
-	decoder := json.NewDecoder(bytes.NewReader(arguments))
-	if open, err := decoder.Token(); err != nil || open != json.Delim('{') {
-		return nil, errors.New("Tool arguments must be a JSON object.")
-	}
-	credentials := make(map[string]json.RawMessage)
-	input := make(map[string]json.RawMessage)
-	for decoder.More() {
-		key, err := decoder.Token()
-		name, isString := key.(string)
-		var value json.RawMessage
-		if err != nil || !isString || decoder.Decode(&value) != nil {
-			return nil, errors.New("Tool arguments contain invalid JSON.")
-		}
-		switch name {
-		case "seat_token", "controller_proof":
-			if _, repeated := credentials[name]; repeated {
-				return nil, errors.New("Tool arguments contain a duplicate credential field.")
-			}
-			credentials[name] = value
-		default:
-			if _, repeated := input[name]; repeated {
-				return nil, errors.New("Tool arguments contain a duplicate field.")
-			}
-			field := operation.Message().Fields().ByName(protoreflect.Name(name))
-			if field == nil {
-				return nil, errors.New("Tool arguments contain an unknown field.")
-			}
-			input[name] = normalizeExportFormat(field, value)
+	var required []string
+	for _, tool := range catalog.Tools {
+		if tool.Name == "cinema_"+string(operation.Name()) {
+			required = tool.Required
+			break
 		}
 	}
-	if closeToken, err := decoder.Token(); err != nil || closeToken != json.Delim('}') {
+	if err := validateArguments(inputSchema(operation, required), arguments); err != nil {
+		return nil, err
+	}
+	var input map[string]json.RawMessage
+	if err := json.Unmarshal(arguments, &input); err != nil {
 		return nil, errors.New("Tool arguments contain invalid JSON.")
 	}
-	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
-		return nil, errors.New("Tool arguments must contain one JSON object.")
-	}
-	token, hasToken := credentials["seat_token"]
-	proof, hasProof := credentials["controller_proof"]
-	if hasToken && hasProof {
-		return nil, errors.New("Supply either a seat token or a controller proof.")
+	token, hasToken := input["seat_token"]
+	proof, hasProof := input["controller_proof"]
+	delete(input, "seat_token")
+	delete(input, "controller_proof")
+	for name, raw := range input {
+		input[name] = normalizeExportFormat(operation.Message().Fields().ByName(protoreflect.Name(name)), raw)
 	}
 	operationJSON, err := json.Marshal(input)
 	if err != nil {
@@ -136,7 +125,7 @@ func decodeToolArguments(operation protoreflect.FieldDescriptor, arguments json.
 	}
 	if hasToken {
 		request.SeatToken = new(pb.SeatTokenClaims)
-		if bytes.Equal(token, []byte("null")) || protojson.Unmarshal(token, request.SeatToken) != nil {
+		if protojson.Unmarshal(token, request.SeatToken) != nil {
 			return nil, errors.New("Seat token format is invalid.")
 		}
 	}
@@ -152,6 +141,86 @@ func decodeToolArguments(operation protoreflect.FieldDescriptor, arguments json.
 		request.ControllerProof = decoded
 	}
 	return request, nil
+}
+
+func validateArguments(schema toolSchema, arguments json.RawMessage) error {
+	decoder := json.NewDecoder(bytes.NewReader(arguments))
+	decoder.UseNumber()
+	if err := validateJSONValue(schema, decoder); err != nil {
+		return err
+	}
+	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
+		return errors.New("Tool arguments must contain one JSON object.")
+	}
+	return nil
+}
+
+func validateJSONValue(schema toolSchema, decoder *json.Decoder) error {
+	invalid := errors.New("Tool arguments do not match the tool schema.")
+	token, err := decoder.Token()
+	if err != nil {
+		return invalid
+	}
+	switch schema.Type {
+	case "object":
+		if token != json.Delim('{') {
+			return invalid
+		}
+		seen := make(map[string]bool, len(schema.Properties))
+		for decoder.More() {
+			key, err := decoder.Token()
+			name, ok := key.(string)
+			property, known := schema.Properties[name]
+			if err != nil || !ok || !known || seen[name] {
+				return errors.New("Tool arguments contain an unknown or duplicate field.")
+			}
+			seen[name] = true
+			if err := validateJSONValue(property, decoder); err != nil {
+				return err
+			}
+		}
+		for _, required := range schema.Required {
+			if !seen[required] {
+				return errors.New("Tool arguments omit a required field.")
+			}
+		}
+		if schema.Not != nil && seen["seat_token"] && seen["controller_proof"] {
+			return errors.New("Supply either a seat token or a controller proof.")
+		}
+		if close, err := decoder.Token(); err != nil || close != json.Delim('}') {
+			return invalid
+		}
+	case "array":
+		if token != json.Delim('[') {
+			return invalid
+		}
+		for decoder.More() {
+			if err := validateJSONValue(*schema.Items, decoder); err != nil {
+				return err
+			}
+		}
+		if close, err := decoder.Token(); err != nil || close != json.Delim(']') {
+			return invalid
+		}
+	case "integer":
+		number, ok := token.(json.Number)
+		if !ok {
+			return invalid
+		}
+		if _, err := strconv.ParseInt(number.String(), 10, 64); err != nil {
+			return invalid
+		}
+	case "boolean":
+		if _, ok := token.(bool); !ok {
+			return invalid
+		}
+	case "string":
+		value, ok := token.(string)
+		if !ok || (len(schema.Enum) != 0 && !slices.Contains(schema.Enum, value)) {
+			return invalid
+		}
+	}
+	return nil
 }
 
 var interchangeFormats = map[string]pb.ExportFormat{
@@ -177,13 +246,14 @@ func normalizeExportFormat(field protoreflect.FieldDescriptor, value json.RawMes
 }
 
 type toolSchema struct {
-	Type                 string                `json:"type"`
+	Type                 string                `json:"type,omitempty"`
 	Description          string                `json:"description,omitempty"`
 	Properties           map[string]toolSchema `json:"properties,omitempty"`
 	Required             []string              `json:"required,omitempty"`
 	AdditionalProperties *bool                 `json:"additionalProperties,omitempty"`
 	Enum                 []string              `json:"enum,omitempty"`
 	Items                *toolSchema           `json:"items,omitempty"`
+	Not                  *toolSchema           `json:"not,omitempty"`
 }
 
 func messageSchema(message protoreflect.MessageDescriptor) toolSchema {

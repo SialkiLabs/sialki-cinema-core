@@ -310,6 +310,33 @@ pub fn load_decision_context(
     installation_root: &ProjectRoot,
     context_path: Option<&Path>,
 ) -> Result<Option<DecisionContext>, ContainmentError> {
+    load_context(root, context_path, || {
+        if installation_root.real_path() == root.real_path() {
+            return Ok(None);
+        }
+        let path = Path::new(crate::state::TRUST_INDEX_FILE);
+        if !installation_root.real_path().join(path).exists() {
+            return Ok(None);
+        }
+        Ok(Some(read_contained_bytes(path, installation_root, MAX_CONTAINED_BYTES)?))
+    })
+}
+
+pub(crate) fn load_private_context(
+    root: &ProjectRoot,
+    private: &crate::state::PrivateState,
+) -> Result<Option<DecisionContext>, ContainmentError> {
+    load_context(root, None, || {
+        private.read_private(Path::new(crate::state::TRUST_INDEX_FILE), MAX_CONTAINED_BYTES)
+            .map_err(|_| AdmitError::Invalid)
+    })
+}
+
+fn load_context(
+    root: &ProjectRoot,
+    context_path: Option<&Path>,
+    trust: impl FnOnce() -> Result<Option<Vec<u8>>, AdmitError>,
+) -> Result<Option<DecisionContext>, ContainmentError> {
     let default_path = root.root_path().join(".cinema-council").join("context.json");
     let path = context_path.unwrap_or(&default_path);
     match path.symlink_metadata() {
@@ -320,7 +347,7 @@ pub fn load_decision_context(
         )),
         Ok(_) => {}
     }
-    match admit(root, installation_root, path) {
+    match trust().and_then(|raw| admit(root, path, raw.as_deref())) {
         Ok(context) => Ok(Some(context)),
         Err(AdmitError::Containment(error)) => Err(error),
         Err(AdmitError::Invalid) => Err(ContainmentError::new(
@@ -332,26 +359,11 @@ pub fn load_decision_context(
 
 fn admit(
     root: &ProjectRoot,
-    installation_root: &ProjectRoot,
     path: &Path,
+    trust: Option<&[u8]>,
 ) -> Result<DecisionContext, AdmitError> {
-    let empty_trust = json!({"schema_version": "1.1.0", "evidence": [], "contexts": []});
-    let trust = if installation_root.real_path() == root.real_path() {
-        // A library check needs no governance authority. Never accept a
-        // project's own trust index as proof for its candidate data.
-        empty_trust
-    } else {
-        let trust_path = installation_root
-            .root_path()
-            .join(".cinema-council")
-            .join("trusted-evidence.json");
-        if trust_path.exists() {
-            let raw = read_contained_bytes(&trust_path, installation_root, MAX_CONTAINED_BYTES)?;
-            json_object(&raw).map_err(|_| AdmitError::Invalid)?
-        } else {
-            empty_trust
-        }
-    };
+    let trust = trust.map(json_object).transpose().map_err(|_| AdmitError::Invalid)?
+        .unwrap_or_else(|| json!({"schema_version": "1.1.0", "evidence": [], "contexts": []}));
     let schemas = KernelSchemas::load().map_err(|_| AdmitError::Invalid)?;
     if !schemas.validate_value(&trust, &trust_schema()).is_empty() {
         return Err(AdmitError::Invalid);

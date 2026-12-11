@@ -89,6 +89,7 @@ fn journal_cas_rejects_a_substituted_link() {
     #[cfg(windows)]
     let link = std::os::windows::fs::symlink_dir(outside.path(), &path);
     if link.is_err() {
+        assert_ne!(std::env::var("CI").as_deref(), Ok("true"), "required symlink fixture: {link:?}");
         eprintln!("symlink creation unavailable on this host");
         return;
     }
