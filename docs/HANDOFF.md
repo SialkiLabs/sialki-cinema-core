@@ -3,6 +3,62 @@
 Cold resume entry point. Read [AGENTS.md](../AGENTS.md) (six laws) and
 [ARCHITECTURE.md](ARCHITECTURE.md) first.
 
+## Phase 2 Step 2 | F1 through F6 awaiting clearance
+
+Implementation `92da28e732ce4d8d380b94fb2cb8d798f1579470` on base
+`7e241aaf0846e3ca14da3e7985237211619ea52e` passed
+[CI run 49017785852](https://github.com/SialkiLabs/sialki-cinema-core/actions/runs/49017785852).
+Each platform passed 358 Rust tests. Go tests and subtests passed in
+both ordinary and race runs with 140 per run on Windows, 139 on
+Ubuntu and 143 on macOS. Zero Rust ignores, Go skips or cached Go
+results.
+
+Both config paths and bbolt now use verified private handles. Payment
+IDs on subscription events resolve pending denials. Pause revokes
+access and unpause requires a valid grant. Bearer verification scans
+every digest. Both hops enforce 24 hours and strict config encoding.
+See [ARCHITECTURE.md](ARCHITECTURE.md) for limits, upgrade and recovery.
+Tests include concurrent deliveries, capacity rollback, legacy upgrade
+and a snapshot reopened while the source remained live.
+
+Local Windows verification used default TEMP, CI=true for tests,
+CARGO_INCREMENTAL=0 throughout Cargo and CGO_ENABLED=0 throughout Go.
+The following passed with 358 Rust and 140 Go passes, zero ignored or
+skipped tests, zero cached Go results, no cgo packages and no generated
+drift. The three Go releases imported only kernel32.dll. Race testing
+ran in CI. Use the release environment paths in the previous entry.
+
+```text
+# proto/
+buf lint
+buf generate
+# repository root
+git status --porcelain --untracked-files=all -- proto crates/sialki-proto/src/gen go/gen
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+cargo audit --deny warnings
+cargo build-kernel-release-windows
+# go/
+go test -count=1 ./internal/billing ./internal/cloud ./internal/hostconfig
+go vet ./...
+go build ./...
+go list -deps -f '{{if .CgoFiles}}{{.ImportPath}}{{end}}' ./...
+go build -trimpath -o $env:SIALKI_TEST_CLI ./cmd/sialki
+go build -trimpath -o $env:SIALKI_TEST_GATEWAY ./cmd/sialki-mcp
+go build -trimpath -o $env:SIALKI_TEST_CLOUD ./cmd/sialki-cloud
+go test -count=1 -v ./...
+# repository root
+git diff --cached --check
+gh run watch 49017785852 --exit-status --interval 30 --compact
+gh run view 49017785852 --log
+git --no-optional-locks -C ../_SIALKI-CINEMA-ENGINE status --porcelain
+git -C ../_SIALKI-CINEMA-ENGINE rev-parse HEAD
+```
+
+Oracle clean at `083c7841a0a905b2de27683a9f0d8d4b87904f88`.
+Next step is the final read only Phase 2 Step 2 clearance review.
+No deployment, live billing, Phase 3 or oracle changes.
+
 ## Phase 2 Step 2 | Remote relay and entitlements
 
 Base `720726e`. The Go gateway defaults to SOVEREIGN. Explicit HYBRID

@@ -493,6 +493,16 @@ Replay missing deliveries with fresh provider signatures, verify access
 and conflicting retry rejection, then resume one writer. Do not run an
 older writer against the upgraded ledger.
 
+### Phase 2 Step 2 remediation evidence
+
+Implementation `92da28e732ce4d8d380b94fb2cb8d798f1579470` on base
+`7e241aaf0846e3ca14da3e7985237211619ea52e` passed
+[CI run 49017785852](https://github.com/SialkiLabs/sialki-cinema-core/actions/runs/49017785852).
+Each platform passed 358 Rust tests. Go tests and subtests passed in
+both ordinary and race runs with 140 per run on Windows, 139 on
+Ubuntu and 143 on macOS. Zero Rust ignores, Go skips or cached Go
+results.
+
 ## Four Phase Roadmap
 
 1. Phase 1: contracts, kernel (gates, Fountain/FDX AST, ledger, journal,
