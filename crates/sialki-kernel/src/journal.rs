@@ -266,6 +266,7 @@ pub struct ReplayState {
     pub records: Vec<JournalRecord>,
     pub max_epoch: i64,
     pub unresolved: Vec<(String, i64)>,
+    reserved_session_events: usize,
 }
 
 fn integrity_finding(status: Status, evidence: Vec<String>, message: &str) -> Finding {
@@ -317,6 +318,33 @@ struct State {
     records: Vec<JournalRecord>,
     max_epoch: i64,
     last_at: Option<i128>,
+    reserved_session_events: usize,
+}
+
+#[derive(Debug)]
+struct SessionCapacity {
+    ordinary: usize,
+}
+
+impl SessionCapacity {
+    const LIFECYCLE_RESERVE: usize = 3;
+
+    fn ordinary_and_audit_ceiling(&self) -> usize {
+        // Every seat revocation corresponds to an ordinary seat issuance.
+        2 * self.ordinary
+    }
+
+    fn admits(&self, count: usize, reserved_session_events: usize, action: &str) -> bool {
+        if count < self.ordinary {
+            return true;
+        }
+        match action {
+            "seat_revoked" => count - reserved_session_events < self.ordinary_and_audit_ceiling(),
+            "session_close" => reserved_session_events < Self::LIFECYCLE_RESERVE,
+            "session_open" => reserved_session_events < Self::LIFECYCLE_RESERVE - 1,
+            _ => false,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -325,6 +353,7 @@ pub struct WorkJournal {
     path: PathBuf,
     journal_id: String,
     entry_limit: usize,
+    session_capacity: Option<SessionCapacity>,
     close_record_limit: usize,
 }
 
@@ -349,16 +378,33 @@ impl WorkJournal {
             path,
             journal_id,
             entry_limit: MAX_ENTRIES,
+            session_capacity: None,
             close_record_limit: MAX_RECORD_BYTES,
         })
     }
 
     pub(crate) fn with_session_capacity(mut self, ordinary_events: usize) -> Self {
-        self.entry_limit = 2 * (ordinary_events + 2);
+        let capacity = SessionCapacity {
+            ordinary: ordinary_events,
+        };
+        // Each service event uses two entries, one event file and one receipt.
+        self.entry_limit =
+            2 * (capacity.ordinary_and_audit_ceiling() + SessionCapacity::LIFECYCLE_RESERVE);
+        self.session_capacity = Some(capacity);
         // A token ID takes 39 bytes with JSON quotes and a comma.
         // Allow room for every issued token and the event header.
         self.close_record_limit = MAX_RECORD_BYTES.max(39 * ordinary_events + 1024);
         self
+    }
+
+    pub(crate) fn can_open_session(&self, replay: &ReplayState) -> bool {
+        self.session_capacity.as_ref().is_none_or(|capacity| {
+            capacity.admits(
+                replay.records.len(),
+                replay.reserved_session_events,
+                "session_open",
+            )
+        })
     }
 
     fn record_limit(&self, value: &Value) -> usize {
@@ -515,6 +561,19 @@ impl WorkJournal {
                 .any(|key| payload.contains_key(*key))
             {
                 return Err(JournalIntegrityError::block("TRANSITION_REQUIRES_LEASE_CONTEXT"));
+            }
+            if let Some(capacity) = &self.session_capacity {
+                let count = state.records.len();
+                let action = payload
+                    .get("action")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                if !capacity.admits(count, state.reserved_session_events, action) {
+                    return Err(JournalIntegrityError::block("JOURNAL_LIMIT"));
+                }
+                if count >= capacity.ordinary && matches!(action, "session_open" | "session_close") {
+                    state.reserved_session_events += 1;
+                }
             }
             return Ok(());
         }
@@ -696,6 +755,7 @@ impl WorkJournal {
             records: state.records,
             max_epoch: state.max_epoch,
             unresolved: Vec::new(),
+            reserved_session_events: state.reserved_session_events,
         })
     }
 

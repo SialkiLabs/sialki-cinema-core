@@ -5,19 +5,24 @@ Cold resume entry point. Read [AGENTS.md](../AGENTS.md) (six laws) and
 
 ## Current State (2026-12-12)
 
-Phase 1 Step 3 clearance closeout includes the final two Medium
-findings. The final read only signoff gates Step 4.
+Phase 1 Step 3 clearance closeout covers the four findings reported
+against `3a34fd8abe92da4e8842af868eb95a1f1cc4380a`.
+The final read only signoff gates Step 4.
 
-- Controller recovery accounts for outstanding token issuances in one
-  `session_close` event, including expired tokens. A boundary test
-  leaves one ordinary event available and verifies recovery, project
-  reopen and replay at the journal limit.
-- Mint and read reuse one exact revision lookup built during context
-  admission. The daemon releases its shared mutex during context I/O
-  and packet validation. Publication checks session identity, the live
-  delegated capability and approval expiry after reacquiring the lock.
-  The regression tests cover repeated evidence references, revision
-  and path mismatches, and revocation while a read is in progress.
+- At the exact ordinary ceiling, recovery drains queued `seat_revoked`
+  events, records closure and clears the prior session obligation. A
+  fault during queue removal verifies that a retry does not append a
+  second copy. The next session opens and closes, and replay rejects
+  the directory above the hard ceiling.
+- Context admission decodes each indexed record once. A counter checks
+  the raw digest of every decoded input, including records with extra
+  whitespace. Two evidence references exercise packet validation with
+  zero additional context decodes.
+- Mint reconciles the audit queue before the final expiry check. The
+  expiry regression drains a real pending audit row and verifies that
+  the denied mint writes no packet. Read checks both expiry deadlines
+  against one UTC receipt timestamp. The regression covers a new
+  delivery and a repeated request at the capability deadline.
 
 - Rust and Go check an explicit Linux filesystem allowlist on open
   descriptors. The regression tests include AFS and unknown types,
@@ -44,19 +49,44 @@ findings. The final read only signoff gates Step 4.
 
 If `cinema_project_init` returns `SESSION_UNSETTLED`, the controller
 uses the prior session ID from that response in `cinema_session_close`.
-On recovery the daemon checks the protected journal and writes one
-`session_close` event with the outstanding token IDs through the
-private audit queue, then clears the obligation. Retry project
-initialization after closure succeeds. The service makes room for a
-session to open and close even when the recovered closure fills the
-ordinary journal budget. A persisted closure that the daemon can
-already verify is settled during initialization.
+On recovery the daemon checks the protected journal, drains the
+pending revocations and writes one `session_close` event with the
+outstanding token IDs through the private audit queue. It then clears
+the obligation. Retry project initialization after closure succeeds.
+The journal reserves room for recovery and the next open and close
+even when the ordinary budget is exhausted. A persisted closure
+that the daemon can already verify is settled during initialization.
 
 This build creates the obligation table when it opens an existing private
 database. The table tracks sessions opened by this build. Journal
 baseline requirements for earlier installations still apply.
 
-### Final Medium verification
+### Verification for the four clearance findings
+
+The Sialki enterprise architecture skill and private vault revision
+`00241a5bbe243db963237df9718e6304b353197b` guided the work. The selected
+packages covered journal replay, Rust service boundaries, authorization,
+failure handling, debugging, code review, regression tests and Markdown.
+
+| Local command | Result on Windows |
+|---|---|
+| `buf lint` and `buf generate` in `proto/` | PASS. Zero tracked or untracked drift in the contract and generated paths |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` | PASS |
+| `CI=true cargo test --workspace --locked` | PASS. 328 tests, zero failures or ignores |
+| `cargo audit --deny warnings` | PASS. 171 locked dependencies checked |
+| `cargo build --locked -p sialki-kerneld` | PASS |
+| `CGO_ENABLED=0 go vet ./...` and `CGO_ENABLED=0 go build ./...` in `go/` | PASS |
+| `CGO_ENABLED=0 go build -o ../target/debug/sialki-mcp.exe ./cmd/sialki-mcp` in `go/` | PASS |
+| `CGO_ENABLED=0 go test -count=1 -v ./...` in `go/` with fresh `SIALKI_TEST_KERNEL` and `SIALKI_TEST_GATEWAY` binaries | PASS. 19 tests and 3 subtests, zero skips or cached results |
+| `git diff --check` and scan of authored prose and comments | PASS |
+
+The pure Go dependency listing showed zero packages with cgo files.
+The gateway and kernel communicate through local IPC. The oracle was
+clean at `083c7841a0a905b2de27683a9f0d8d4b87904f88` before and after
+local verification. The next step is to record three platform CI
+results for this code and then obtain read only clearance.
+
+### Prior Medium verification
 
 Base commit `c48e31219bc27023dcfd12e8a2a824b3c9f4242b`. Private skills
 catalogue revision `00241a5bbe243db963237df9718e6304b353197b`. The work
@@ -82,7 +112,7 @@ IPC. The boundary fixture lowers the journal capacity and fills it to one
 event below the ordinary limit. A separate regression verifies replay of
 a closure larger than the ordinary byte limit.
 
-### Final Medium CI results
+### Prior Medium CI results
 
 Code commit `e6d6b3f425ba969cf6d14730526612e43b2f0138` passed every
 step of the three platform workflow.

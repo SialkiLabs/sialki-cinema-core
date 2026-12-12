@@ -57,11 +57,14 @@ revocations to the protected journal. If closure is still missing after
 queue recovery, the controller must close the prior session. The daemon
 uses the verified journal to account for any remaining token issuances.
 Recovered closure lists outstanding token IDs in a single
-`session_close` record, including expired tokens. The service reserves
-space above the ordinary journal limit for a session to open and close.
-It checks available space before creating a new closure obligation. A
-closure record can hold the token IDs from a full journal within its
-own byte limit.
+`session_close` record, including expired tokens. At the ordinary limit
+of N events, the journal reserves up to N entries for queued
+`seat_revoked` events and three event slots for recovery closure, the
+next session open and its close. Append and replay enforce the same
+capacity rules. The hard ceiling is 2N + 3 events, with two files per
+event. Session open checks that its close will fit before recording an
+obligation. A closure record has its own byte limit and can hold the
+token IDs from a full ordinary journal.
 
 The daemon keeps private state separate from the project workspace.
 Provision it with `sialki-kerneld --provision-state <absolute-path>`
@@ -87,15 +90,17 @@ protected head.
 The delivery record identifies the exact projection bytes served by the
 kernel. Mint and read require a complete operator pinned decision context
 and an effective human approval for the exact parent story revision
-under I-10. The live UTC clock enforces approval expiry at both operations.
-Context admission prepares one revision lookup from the decoded indexed
-records. Optional evidence must resolve to the exact admitted revision
-and name its contained content path. The daemon releases the service
-mutex while it reads and validates the context and packet. Before
-publishing a packet or delivery it rechecks the project root, session,
-delegated capability and approval expiry. Finding submission needs a
-host confinement signature from an operator approved external key,
-bound to the delivery record.
+under I-10. Admission decodes each indexed record once, including JSON
+whose bytes differ from RFC 8785 canonical form. It uses those values
+for canonicalization, approval checks and the revision lookup. Optional
+evidence must resolve to the exact admitted revision and name its
+contained content path. The daemon releases the service mutex while it
+reads and validates the context and packet. Publication rechecks the
+project root and session under the mutex. Mint reconciles the audit
+queue before checking capability and approval expiry. Read uses the
+same UTC instant to check both deadlines and timestamp a new delivery.
+Finding submission needs a host confinement signature from an operator
+approved external key, bound to the delivery record.
 An accepted finding consumes its delivery. The Go gateway validates the
 original JSON arguments against the published MCP tool schema before
 decoding them as Protobuf JSON. Integer arguments are evaluated exactly

@@ -48,8 +48,7 @@ pub struct DecisionTime {
 }
 
 impl DecisionTime {
-    pub(crate) fn now_utc() -> Self {
-        let now = time::OffsetDateTime::now_utc();
+    pub(crate) fn from_utc(now: time::OffsetDateTime) -> Self {
         Self {
             year: u32::try_from(now.year()).unwrap_or(0),
             month: now.month() as u32,
@@ -120,9 +119,22 @@ pub fn decision_time(value: &str) -> Result<DecisionTime, String> {
     })
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static RECORD_DECODES: std::cell::RefCell<Option<Vec<String>>> = const {
+        std::cell::RefCell::new(None)
+    };
+}
+
 fn json_object(raw: &[u8]) -> Result<Value, String> {
     let text = std::str::from_utf8(raw)
         .map_err(|_| "Indexed records must be UTF-8 JSON".to_string())?;
+    #[cfg(test)]
+    RECORD_DECODES.with_borrow_mut(|decodes| {
+        if let Some(decodes) = decodes {
+            decodes.push(sha256_bytes(raw));
+        }
+    });
     let value = parse_ijson(text)?;
     if !value.is_object() {
         return Err("Indexed records must be JSON objects".to_string());
@@ -130,34 +142,53 @@ fn json_object(raw: &[u8]) -> Result<Value, String> {
     Ok(value)
 }
 
+fn normalize_integers(value: &mut Value) -> Result<(), AdmitError> {
+    match value {
+        Value::Number(number) if number.is_f64() => {
+            let float = number.as_f64().ok_or(AdmitError::Invalid)?;
+            // RFC 8785 writes integral values below 10^21 without an exponent.
+            if float.fract() == 0.0 && float.abs() < 1e21 {
+                if float.abs() > 9_007_199_254_740_991.0 {
+                    return Err(AdmitError::Invalid);
+                }
+                *number = (float as i64).into();
+            }
+        }
+        Value::Array(values) => values.iter_mut().try_for_each(normalize_integers)?,
+        Value::Object(fields) => fields.values_mut().try_for_each(normalize_integers)?,
+        _ => {}
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone)]
 pub struct TrustedEvidence {
     pub canonical_bytes: Vec<u8>,
     pub raw_sha256: String,
+    record: Value,
 }
 
 impl TrustedEvidence {
     pub fn record(&self) -> Value {
-        json_object(&self.canonical_bytes)
-            .expect("admitted evidence bytes are canonical I-JSON")
+        self.record.clone()
     }
 }
 
 #[derive(Debug)]
 pub struct DecisionContext {
-    canonical_bytes: Vec<u8>,
+    data: Value,
     raw_sha256: String,
     indexed_records: Vec<(String, Value)>,
     revisions: HashMap<Vec<String>, Option<usize>>,
     trusted_evidence: Vec<(String, TrustedEvidence)>,
     index_authenticated: bool,
     contained_content: BTreeMap<String, Vec<u8>>,
+    contained_json: BTreeMap<String, Value>,
 }
 
 impl DecisionContext {
     pub fn data(&self) -> Value {
-        json_object(&self.canonical_bytes)
-            .expect("admitted context bytes are canonical I-JSON")
+        self.data.clone()
     }
 
     pub fn raw_sha256(&self) -> &str {
@@ -169,7 +200,7 @@ impl DecisionContext {
     }
 
     pub fn graph_complete(&self) -> bool {
-        self.index_authenticated && self.data()["graph_complete"] == json!(true)
+        self.index_authenticated && self.data["graph_complete"] == json!(true)
     }
 
     pub fn evidence(&self, evidence_id: &str) -> Option<&TrustedEvidence> {
@@ -233,7 +264,11 @@ impl DecisionContext {
     }
 
     pub fn content_record(&self, pointer: &Value) -> Option<Value> {
-        json_object(self.content_bytes(pointer)?).ok()
+        let path = self.revision(pointer)?["content_path"].as_str()?;
+        self.contained_json
+            .get(path)
+            .cloned()
+            .or_else(|| json_object(self.contained_content.get(path)?).ok())
     }
 }
 
@@ -362,7 +397,7 @@ fn admit(
         return Err(AdmitError::Invalid);
     }
     let raw_context = read_contained_bytes(path, root, MAX_CONTAINED_BYTES)?;
-    let data = json_object(&raw_context).map_err(|_| AdmitError::Invalid)?;
+    let mut data = json_object(&raw_context).map_err(|_| AdmitError::Invalid)?;
     if !schemas
         .validate(&data, "work-journal", Some("decision_context"))
         .is_empty()
@@ -378,6 +413,7 @@ fn admit(
     let mut records = Vec::new();
     let mut revisions = HashMap::new();
     let mut contents: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    let mut contained_json = BTreeMap::new();
     let mut total_bytes = raw_context.len();
     let mut admitted: Vec<(String, TrustedEvidence)> = Vec::new();
 
@@ -390,7 +426,7 @@ fn admit(
         if sha256_bytes(&raw) != entry["content_sha256"].as_str().unwrap_or("") {
             return Err(AdmitError::Invalid);
         }
-        let record = json_object(&raw).map_err(|_| AdmitError::Invalid)?;
+        let mut record = json_object(&raw).map_err(|_| AdmitError::Invalid)?;
         if record["project_id"].as_str() != Some(root.project_id()) {
             return Err(AdmitError::Invalid);
         }
@@ -425,7 +461,9 @@ fn admit(
             {
                 return Err(AdmitError::Invalid);
             }
-            if record["media_type"] == json!("application/json") {
+            if record["media_type"] == json!("application/json")
+                && !contained_json.contains_key(content_path)
+            {
                 let payload = json_object(content).map_err(|_| AdmitError::Invalid)?;
                 if let Some((payload_schema, payload_definition)) = payload
                     .get("record_type")
@@ -440,6 +478,7 @@ fn admit(
                         return Err(AdmitError::Invalid);
                     }
                 }
+                contained_json.insert(content_path.to_string(), payload);
             }
         }
         if total_bytes > MAX_CONTAINED_BYTES {
@@ -470,8 +509,10 @@ fn admit(
         if !identities.insert(identity) {
             return Err(AdmitError::Invalid);
         }
+        let is_evidence = tag == Some("runtime_evidence");
         let canonical = canonicalize(&record).map_err(|_| AdmitError::Invalid)?;
-        if tag == Some("runtime_evidence") {
+        normalize_integers(&mut record)?;
+        if is_evidence {
             let mut body = record.as_object().ok_or(AdmitError::Invalid)?.clone();
             body.remove("content_sha256");
             if sha256_canonical(&Value::Object(body)).map_err(|_| AdmitError::Invalid)?
@@ -504,18 +545,13 @@ fn admit(
                 admitted.push((
                     record["evidence_id"].as_str().ok_or(AdmitError::Invalid)?.to_string(),
                     TrustedEvidence {
-                        canonical_bytes: canonical.as_bytes().to_vec(),
+                        canonical_bytes: canonical.into_bytes(),
                         raw_sha256: sha256_bytes(&raw),
+                        record: record.clone(),
                     },
                 ));
             }
         }
-        // Preserve the canonical number representation exposed to gates.
-        let record = if canonical.as_bytes() == raw {
-            record
-        } else {
-            json_object(canonical.as_bytes()).map_err(|_| AdmitError::Invalid)?
-        };
         if let Some(key) = revision_key(&record) {
             revisions
                 .entry(key)
@@ -531,15 +567,16 @@ fn admit(
         .as_array()
         .ok_or(AdmitError::Invalid)?
         .contains(&context_pin);
+    canonicalize(&data).map_err(|_| AdmitError::Invalid)?;
+    normalize_integers(&mut data)?;
     Ok(DecisionContext {
-        canonical_bytes: canonicalize(&data)
-            .map_err(|_| AdmitError::Invalid)?
-            .into_bytes(),
+        data,
         raw_sha256,
         indexed_records: records,
         revisions,
         trusted_evidence: admitted,
         index_authenticated,
         contained_content: contents,
+        contained_json,
     })
 }

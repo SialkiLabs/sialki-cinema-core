@@ -242,8 +242,6 @@ impl Service {
     }
 
     fn journal(&self, project: &str) -> Outcome<WorkJournal> {
-        // Service journals contain one event and one receipt per append.
-        // Reserve room for a session to open and close at the normal limit.
         WorkJournal::new(
             Path::new("journal"),
             &self.project_root(project)?,
@@ -262,7 +260,10 @@ impl Service {
     }
 
     fn active_claims(&self, token: &SeatTokenClaims) -> Outcome<()> {
-        let current = now();
+        self.active_claims_at(token, now())
+    }
+
+    fn active_claims_at(&self, token: &SeatTokenClaims, current: i64) -> Outcome<()> {
         if current < token.issued_at_unix
             || current >= token.expires_at_unix
             || self.issued.get(&token.token_id) != Some(token)

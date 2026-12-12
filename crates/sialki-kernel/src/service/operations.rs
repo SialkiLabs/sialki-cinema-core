@@ -67,7 +67,12 @@ impl Service {
                     .finish_session(&req.project_id, &prior)
                     .map_err(|_| storage())?;
             }
-            self.check_journal_capacity(&replay, "session_open")?;
+            if !journal.can_open_session(&replay) {
+                return Err(problem(
+                    "JOURNAL_LIMIT",
+                    "The project journal has no room for this event",
+                ));
+            }
             let id = self.new_id("SES")?;
             self.ledger
                 .begin_session(&req.project_id, &id)

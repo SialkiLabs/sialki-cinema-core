@@ -410,45 +410,57 @@ fn lost_queue_insert_keeps_prior_session_blocked_across_launches() {
 }
 
 #[test]
-fn recovery_closes_with_one_event_left_at_the_normal_limit() {
+fn recovery_drains_pending_revocations_at_the_ordinary_limit() {
     let (fixture, mut service, session) = setup();
-    let revoked = issued(&mut service, &session);
-    call(&mut service, revoke(&session, &revoked), None).unwrap();
-    let mut expired = Vec::new();
-    for _ in 0..2 {
-        let Reply::SeatIssue(result) = call(
-            &mut service,
-            Operation::SeatIssue(issue(&session, 1, SeatRole::Writer)),
-            None,
-        )
-        .unwrap() else {
-            panic!("expected seat result");
-        };
-        expired.push(result.claims.unwrap());
-    }
+    let revoked = [issued(&mut service, &session), issued(&mut service, &session)];
     let live = issued(&mut service, &session);
-    std::thread::sleep(std::time::Duration::from_secs(1));
-    assert!(expired.iter().all(|token| token.expires_at_unix <= now()));
+    let expired = "TOK-00000000000000000000000000000000";
+    service.record(PROJECT, &json!({
+        "action": "seat_issued", "session_id": session, "token_id": expired, "expires_at_unix": 1
+    })).unwrap();
     let journal = service.journal(PROJECT).unwrap();
-    let normal_limit = service.replay(PROJECT, &journal).unwrap().records.len() + 1;
-    let mut expected: Vec<_> = expired
-        .iter()
-        .chain([&live])
-        .map(|token| &token.token_id)
-        .collect();
+    let ordinary_limit = service.replay(PROJECT, &journal).unwrap().records.len();
+    service.journal_event_limit = ordinary_limit;
+    assert_eq!(
+        service.record(PROJECT, &json!({"action": "ordinary"})).unwrap_err().code,
+        "JOURNAL_LIMIT"
+    );
+    for token in &revoked {
+        queue_revocation(&mut service, &session, token);
+    }
+    let mut expected = [expired, live.token_id.as_str()];
     expected.sort_unstable();
     drop(service);
 
     let mut restarted =
         Service::open(&fixture.workspace, &fixture.private, [38; 32], PROOF).unwrap();
-    restarted.journal_event_limit = normal_limit;
-    assert_eq!(init(&mut restarted).unwrap_err().code, "SESSION_UNSETTLED");
+    restarted.journal_event_limit = ordinary_limit;
+    let journal = restarted.journal(PROJECT).unwrap();
+    assert_eq!(restarted.replay(PROJECT, &journal).unwrap().records.len(), ordinary_limit);
+    assert_eq!(restarted.ledger.pending_audit(PROJECT).unwrap().len(), revoked.len());
+    let fault = rusqlite::Connection::open(fixture.private.join(crate::state::LEDGER_FILE)).unwrap();
+    fault.execute_batch(
+        "CREATE TRIGGER fail_audit_clear BEFORE DELETE ON protected_pending_audit
+         BEGIN SELECT RAISE(ABORT, 'test storage fault'); END;",
+    ).unwrap();
+    assert_eq!(
+        call(&mut restarted, close_request(&session), None).unwrap_err().code,
+        "AUDIT_WRITE_FAILED"
+    );
+    assert_eq!(restarted.replay(PROJECT, &journal).unwrap().records.len(), ordinary_limit + 1);
+    assert_eq!(restarted.ledger.unsettled_session(PROJECT).unwrap().as_deref(), Some(session.as_str()));
+    fault.execute_batch("DROP TRIGGER fail_audit_clear").unwrap();
     call(&mut restarted, close_request(&session), None).unwrap();
     assert_eq!(restarted.ledger.unsettled_session(PROJECT).unwrap(), None);
     assert!(restarted.ledger.pending_audit(PROJECT).unwrap().is_empty());
-    let journal = restarted.journal(PROJECT).unwrap();
     let closed = restarted.replay(PROJECT, &journal).unwrap();
-    assert_eq!(closed.records.len(), normal_limit);
+    assert_eq!(closed.records.len(), ordinary_limit + revoked.len() + 1);
+    for (record, token) in closed.records[ordinary_limit..].iter().zip(&revoked) {
+        assert_eq!(
+            record.payload(),
+            json!({"action": "seat_revoked", "session_id": session, "token_id": token.token_id})
+        );
+    }
     assert_eq!(
         closed.records.last().unwrap().payload(),
         json!({"action": "session_close", "session_id": session, "revoked_tokens": expected})
@@ -461,6 +473,23 @@ fn recovery_closes_with_one_event_left_at_the_normal_limit() {
     assert_eq!(init(&mut restarted).unwrap_err().code, "JOURNAL_LIMIT");
     assert_eq!(restarted.ledger.unsettled_session(PROJECT).unwrap(), None);
     assert!(provenance(&mut restarted).is_ok());
+
+    let settled = restarted.replay(PROJECT, &journal).unwrap();
+    assert_eq!(settled.records.len(), ordinary_limit + revoked.len() + 3);
+    let hard_ceiling = 2 * ordinary_limit + 3;
+    for sequence in (settled.records.len() + 1)..=hard_ceiling {
+        fs::write(journal.event_path(sequence as i64).unwrap(), []).unwrap();
+        fs::write(journal.receipt_path(sequence as i64).unwrap(), []).unwrap();
+    }
+    fs::write(journal.event_path(hard_ceiling as i64 + 1).unwrap(), []).unwrap();
+    assert_eq!(journal.replay().unwrap_err().reason, "JOURNAL_LIMIT");
+    assert_eq!(provenance(&mut restarted).unwrap_err().code, "JOURNAL_BLOCKED");
+}
+
+fn queue_revocation(service: &mut Service, session: &str, token: &SeatTokenClaims) {
+    service.issued.remove(&token.token_id).unwrap();
+    let payload = json!({"action": "seat_revoked", "session_id": session, "token_id": token.token_id});
+    service.ledger.queue_audit(PROJECT, &canonicalize(&payload).unwrap()).unwrap();
 }
 
 fn write_packet_context(fixture: &StateFixture) -> Value {
@@ -475,7 +504,7 @@ fn write_packet_context(fixture: &StateFixture) -> Value {
         "schema_version": "1.1.0", "format": "feature", "kind": "story_contract",
         "content_path": "parent.json", "media_type": "application/json", "lifecycle_state": "DRAFT",
         "dependencies": [], "created_at": at,
-        "creator": {"seat": 0, "model": "Kimi-K3.1-Pro", "provider": "qoder_hosted",
+        "creator": {"seat": 0.0, "model": "Kimi-K3.1-Pro", "provider": "qoder_hosted",
             "correlation_group": "moonshot-kimi", "run_id": "RUN-01", "host": "qoder_desktop", "skills": []},
         "provenance": [], "rights_refs": [], "approval_refs": ["APR-01"],
         "data_classification": "INTERNAL", "permitted_providers": ["local_only"],
@@ -506,8 +535,14 @@ fn write_packet_context(fixture: &StateFixture) -> Value {
         fs::write(path, raw.as_bytes()).unwrap();
         sha256_bytes(raw.as_bytes())
     };
+    let write_indexed = |name: &str, value: Value| {
+        let raw = serde_json::to_vec_pretty(&value).unwrap();
+        assert_ne!(raw, canonicalize(&value).unwrap().into_bytes());
+        fs::write(project.join(name), &raw).unwrap();
+        sha256_bytes(&raw)
+    };
     fs::write(project.join("parent.json"), parent).unwrap();
-    let evidence_sha = write(&project.join("proof.json"), evidence);
+    let evidence_sha = write_indexed("proof.json", evidence);
     fs::create_dir(project.join(".cinema-council")).unwrap();
     let context_sha = write(
         &project.join(".cinema-council/context.json"),
@@ -515,8 +550,8 @@ fn write_packet_context(fixture: &StateFixture) -> Value {
             "schema_version": "1.1.0", "project_id": PROJECT, "decision_at": at, "check_stage": "ADMISSION",
             "operation": "validate", "holder_run_id": null, "current_fencing_token": null, "graph_complete": true,
             "records": [
-                {"path": "parent-envelope.json", "content_sha256": write(&project.join("parent-envelope.json"), envelope)},
-                {"path": "approval.json", "content_sha256": write(&project.join("approval.json"), approval)},
+                {"path": "parent-envelope.json", "content_sha256": write_indexed("parent-envelope.json", envelope)},
+                {"path": "approval.json", "content_sha256": write_indexed("approval.json", approval)},
                 {"path": "proof.json", "content_sha256": evidence_sha},
             ],
             "requested_purpose": "local_authoring", "requested_medium": "text", "requested_provider": "local_only",
@@ -542,23 +577,12 @@ fn write_packet_context(fixture: &StateFixture) -> Value {
     revision
 }
 
-#[test]
-fn packet_read_validation_allows_revocation_and_rechecks_before_delivery() {
-    use std::sync::mpsc::channel;
-    use std::time::Duration;
-
-    let (fixture, mut service, session) = setup();
-    let revision = write_packet_context(&fixture);
-    let context = service.admitted_context(PROJECT).unwrap().unwrap();
-    let record = context.revision(&revision).unwrap();
-    assert!(std::ptr::eq(record, context.revision(&revision).unwrap()));
-    assert_eq!(record["content_path"], "parent.json");
-
+fn packet_mint_request(service: &mut Service, revision: &Value) -> (PacketMintRequest, String) {
     let source = include_bytes!(
         "../../../../testdata/golden-083c784/03_DETERMINISTIC_HOOKS/tests/fixtures/fountain/preflight_clean.fountain"
     );
     let Reply::DraftSubmit(draft) = call(
-        &mut service,
+        service,
         Operation::DraftSubmit(SubmitDraftRequest {
             project_id: PROJECT.into(),
             format: DraftFormat::Fountain as i32,
@@ -570,6 +594,12 @@ fn packet_read_validation_allows_revocation_and_rechecks_before_delivery() {
     .unwrap() else {
         panic!("expected draft");
     };
+    let evidence = ["EVD-FIRST", "EVD-SECOND"].map(|evidence_id| json!({
+        "evidence_id": evidence_id, "revision": revision,
+        "span": {"path": "parent.json", "start_line": 1, "end_line": 1,
+            "scene_id": null, "start_page": null, "end_page": null},
+        "reason_for_inclusion": "Parent contract reference",
+    }));
     let projection = json!({
         "format": "feature",
         "locked_parent_contract": {"revision": revision, "lock_approval_id": "APR-01", "lock_type": "story_contract_lock"},
@@ -577,25 +607,42 @@ fn packet_read_validation_allows_revocation_and_rechecks_before_delivery() {
             "criterion_id": "QCH-01", "test_question": "Does the scene hold its promise?", "failure_threshold": "Any broken promise",
         }]},
         "redacted_source": std::str::from_utf8(source).unwrap(),
+        "evidence": evidence,
     });
-    let Reply::PacketMint(packet) = call(
-        &mut service,
-        Operation::PacketMint(PacketMintRequest {
+    (
+        PacketMintRequest {
             project_id: PROJECT.into(),
             draft_id: draft.draft_id,
             projection_json: serde_json::to_vec(&projection).unwrap(),
-        }),
+        },
+        draft.draft_sha256,
+    )
+}
+
+fn mint_test_packet(service: &mut Service, mint: PacketMintRequest) -> PacketMintResult {
+    let Reply::PacketMint(packet) = call(
+        service,
+        Operation::PacketMint(mint),
         None,
     )
     .unwrap() else {
         panic!("expected minted packet");
     };
+    packet
+}
+
+fn authorize_packet_read(
+    service: &mut Service,
+    session: &str,
+    packet: PacketMintResult,
+    draft_sha256: String,
+) -> (Operation, SeatTokenClaims) {
     let Reply::SeatIssue(critic) = call(
-        &mut service,
+        service,
         Operation::SeatIssue(SeatIssueRequest {
             packet_id: packet.packet_id.clone(),
-            draft_sha256: draft.draft_sha256,
-            ..issue(&session, 300, SeatRole::Critic)
+            draft_sha256,
+            ..issue(session, 300, SeatRole::Critic)
         }),
         None,
     )
@@ -607,6 +654,140 @@ fn packet_read_validation_allows_revocation_and_rechecks_before_delivery() {
         project_id: PROJECT.into(),
         packet_id: packet.packet_id,
     });
+    (read, critic)
+}
+
+#[test]
+fn packet_evidence_reuses_the_single_decode_of_each_indexed_record() {
+    use crate::gates::{blind::mint_findings, context::RECORD_DECODES};
+
+    let (fixture, mut service, _) = setup();
+    let revision = write_packet_context(&fixture);
+    let (mint, _) = packet_mint_request(&mut service, &revision);
+    let minted = mint_test_packet(&mut service, mint);
+    let (_, raw) = service.packet(PROJECT, &minted.packet_id).unwrap();
+    let packet = decode_json(&raw).unwrap();
+    assert_eq!(packet["packet"]["evidence"].as_array().unwrap().len(), 2);
+
+    let project = fixture.workspace.join("projects").join(PROJECT);
+    let mut expected: Vec<_> = [
+        ".cinema-council/context.json",
+        "parent-envelope.json",
+        "parent.json",
+        "approval.json",
+        "proof.json",
+    ]
+    .map(|path| sha256_bytes(&fs::read(project.join(path)).unwrap()))
+    .into();
+    expected.push(sha256_bytes(
+        &fs::read(fixture.private.join(crate::state::TRUST_INDEX_FILE)).unwrap(),
+    ));
+    expected.sort_unstable();
+
+    RECORD_DECODES.set(Some(Vec::new()));
+    let context = service.admitted_context(PROJECT).unwrap().unwrap();
+    let mut actual = RECORD_DECODES.replace(Some(Vec::new())).unwrap();
+    actual.sort_unstable();
+    assert_eq!(actual, expected);
+    assert_eq!(context.revision(&revision).unwrap()["creator"]["seat"].as_u64(), Some(0));
+
+    assert!(mint_findings(&packet["packet"], Some(&context)).0.is_empty());
+    assert!(RECORD_DECODES.take().unwrap().is_empty());
+}
+
+#[test]
+fn mint_denies_capability_that_expires_during_audit_reconciliation() {
+    use time::OffsetDateTime;
+
+    let (fixture, mut service, session) = setup();
+    let revision = write_packet_context(&fixture);
+    let (mint, draft_sha256) = packet_mint_request(&mut service, &revision);
+    let Reply::SeatIssue(chair) = call(
+        &mut service,
+        Operation::SeatIssue(SeatIssueRequest {
+            draft_sha256,
+            ..issue(&session, 300, SeatRole::Chair)
+        }),
+        None,
+    ).unwrap() else {
+        panic!("expected chair token");
+    };
+    let chair = chair.claims.unwrap();
+    let revoked = issued(&mut service, &session);
+    let Dispatch::Packet(work) = service.dispatch(request(Operation::PacketMint(mint), Some(chair.clone()))).unwrap() else {
+        panic!("expected packet work");
+    };
+    let checked = work.validate().unwrap();
+    queue_revocation(&mut service, &session, &revoked);
+    assert_eq!(service.ledger.pending_audit(PROJECT).unwrap().len(), 1);
+
+    let error = service.finish_packet_with(checked, |service| {
+        let drained = service.ledger.pending_audit(PROJECT).unwrap().is_empty();
+        let seconds = chair.expires_at_unix - i64::from(!drained);
+        OffsetDateTime::from_unix_timestamp(seconds).unwrap()
+    }).unwrap_err();
+    assert_eq!(error.code, "CAPABILITY_DENIED");
+    assert!(service.ledger.pending_audit(PROJECT).unwrap().is_empty());
+    let journal = service.journal(PROJECT).unwrap();
+    let replay = service.replay(PROJECT, &journal).unwrap();
+    assert_eq!(replay.records.last().unwrap().payload()["token_id"], revoked.token_id);
+
+    let db = rusqlite::Connection::open(fixture.private.join(crate::state::LEDGER_FILE)).unwrap();
+    let packets: i64 = db.query_row(
+        "SELECT COUNT(*) FROM artifacts WHERE project_id = ?1 AND kind = 'blind_packet'",
+        [PROJECT],
+        |row| row.get(0),
+    ).unwrap();
+    assert_eq!(packets, 0);
+}
+
+#[test]
+fn read_denies_capability_expired_at_the_delivery_timestamp() {
+    use time::{Duration, OffsetDateTime};
+
+    let (fixture, mut service, session) = setup();
+    let revision = write_packet_context(&fixture);
+    let (mint, draft_sha256) = packet_mint_request(&mut service, &revision);
+    let packet = mint_test_packet(&mut service, mint);
+    let (read, critic) = authorize_packet_read(&mut service, &session, packet, draft_sha256);
+    let checked = |service: &mut Service| {
+        let Dispatch::Packet(work) = service.dispatch(request(read.clone(), Some(critic.clone()))).unwrap() else {
+            panic!("expected packet work");
+        };
+        work.validate().unwrap()
+    };
+    let expiry = OffsetDateTime::from_unix_timestamp(critic.expires_at_unix).unwrap();
+    let work = checked(&mut service);
+    assert_eq!(
+        service.finish_packet_with(work, |_| expiry).unwrap_err().code,
+        "CAPABILITY_DENIED"
+    );
+    assert!(service.deliveries.is_empty());
+
+    let work = checked(&mut service);
+    let Reply::PacketRead(result) = service.finish_packet_with(work, |_| expiry - Duration::NANOSECOND).unwrap() else {
+        panic!("expected delivery before expiry");
+    };
+    assert_eq!(result.delivery.unwrap().delivered_at_unix, critic.expires_at_unix - 1);
+
+    let work = checked(&mut service);
+    assert_eq!(
+        service.finish_packet_with(work, |_| expiry).unwrap_err().code,
+        "CAPABILITY_DENIED"
+    );
+    assert_eq!(service.deliveries.len(), 1);
+}
+
+#[test]
+fn packet_read_validation_allows_revocation_and_rechecks_before_delivery() {
+    use std::sync::mpsc::channel;
+    use std::time::Duration;
+
+    let (fixture, mut service, session) = setup();
+    let revision = write_packet_context(&fixture);
+    let (mint, draft_sha256) = packet_mint_request(&mut service, &revision);
+    let packet = mint_test_packet(&mut service, mint);
+    let (read, critic) = authorize_packet_read(&mut service, &session, packet, draft_sha256);
 
     let other = "PRJ-UNRELATED";
     let Reply::ProjectInit(other_project) = call(

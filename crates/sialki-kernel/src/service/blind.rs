@@ -449,21 +449,30 @@ impl Service {
     }
 
     pub(super) fn finish_packet(&mut self, packet: CheckedPacket) -> Outcome<Reply> {
+        self.finish_packet_with(packet, |_| OffsetDateTime::now_utc())
+    }
+
+    pub(super) fn finish_packet_with(
+        &mut self,
+        packet: CheckedPacket,
+        clock: impl FnOnce(&Self) -> OffsetDateTime,
+    ) -> Outcome<Reply> {
         let project = packet.root.project_id();
         self.private.verify().map_err(|_| storage())?;
         open_contained_directory(Path::new("."), &packet.root, false)
             .map_err(|_| storage())?
             .ok_or_else(storage)?;
         self.check_session(project, &packet.session)?;
-        if let Some(token) = &packet.token {
-            self.active_claims(token)?;
-        }
         if !packet.read {
             self.reconcile_audit(project)?;
         }
+        let now = clock(self);
+        if let Some(token) = &packet.token {
+            self.active_claims_at(token, now.unix_timestamp())?;
+        }
         if packet
             .expiry
-            .is_some_and(|until| DecisionTime::now_utc() >= until)
+            .is_some_and(|until| DecisionTime::from_utc(now) >= until)
         {
             return Err(packet_blocked());
         }
@@ -476,7 +485,7 @@ impl Service {
                     sha256: &packet.sha,
                     content: &packet.bytes,
                     text: "",
-                    created_at_unix: now(),
+                    created_at_unix: now.unix_timestamp(),
                 })
                 .map_err(|_| storage())?;
             return Ok(Reply::PacketMint(PacketMintResult {
@@ -495,7 +504,7 @@ impl Service {
                 packet_id: token.packet_id.clone(),
                 packet_sha256: packet.sha,
                 delivery_id: self.new_id("READ")?,
-                delivered_at_unix: now(),
+                delivered_at_unix: now.unix_timestamp(),
                 byte_count: packet.bytes.len() as u64,
             };
             self.deliveries

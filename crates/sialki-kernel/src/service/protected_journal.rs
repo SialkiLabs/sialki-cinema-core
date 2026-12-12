@@ -27,18 +27,6 @@ fn service_chain(replay: ReplayState) -> Option<ReplayState> {
 }
 
 impl Service {
-    pub(super) fn check_journal_capacity(&self, replay: &ReplayState, action: &str) -> Outcome<()> {
-        let reserve = match action {
-            "session_open" => 1,
-            "session_close" => 2,
-            _ => 0,
-        };
-        if replay.records.len() >= self.journal_event_limit + reserve {
-            return Err(problem("JOURNAL_LIMIT", "The project journal has no room for this event"));
-        }
-        Ok(())
-    }
-
     pub(super) fn replay(&self, project: &str, journal: &WorkJournal) -> Outcome<ReplayState> {
         self.private.verify().map_err(|_| storage())?;
         let protected = self.ledger.journal_head(project).map_err(|_| storage())?;
@@ -95,7 +83,6 @@ impl Service {
         replay: &ReplayState,
         payload: &Value,
     ) -> Outcome<JournalRecord> {
-        self.check_journal_capacity(replay, payload["action"].as_str().unwrap_or_default())?;
         let (sequence, previous) = head(replay);
         let entry = journal
             .commit_prepared(
@@ -110,7 +97,16 @@ impl Service {
                         .map_err(|_| JournalIntegrityError::block("PROTECTED_HEAD_WRITE_FAILED"))
                 },
             )
-            .map_err(|_| storage())?;
+            .map_err(|error| {
+                if error.reason == "JOURNAL_LIMIT" {
+                    problem(
+                        "JOURNAL_LIMIT",
+                        "The project journal has no room for this event",
+                    )
+                } else {
+                    storage()
+                }
+            })?;
         self.ledger
             .settle_journal(project, &entry.event_sha256, true)
             .map_err(|_| storage())?;
