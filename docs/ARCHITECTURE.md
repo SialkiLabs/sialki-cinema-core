@@ -91,9 +91,12 @@ protected head.
 The delivery record identifies the exact projection bytes served by the
 kernel. Mint and read require a complete operator pinned decision context
 and an effective human approval for the exact parent story revision
-under I-10. Admission decodes each indexed record once, including JSON
-whose bytes differ from RFC 8785 canonical form. It uses those values
-for canonicalization, approval checks and the revision lookup. Optional
+under I-10. Admission shares one JSON parse cache between indexed records
+and JSON envelope content, keyed by the SHA-256 of the contained bytes.
+Each use still applies its own validation and byte accounting. The same
+approval decodes once in either index order, including when its raw bytes
+differ from RFC 8785 canonical form. Admission uses the parsed values for
+canonicalization, approval checks and the revision lookup. Optional
 evidence must resolve to the exact admitted revision and name its
 contained content path. The daemon releases the service mutex while it
 reads and validates the context and packet. Publication rechecks the
@@ -138,6 +141,15 @@ each passed 328 Rust tests. The pure Go and race suites each passed
 19 tests and 3 subtests on Windows and macOS, and 20 tests and 3
 subtests on Ubuntu. The logs show zero Go cache hits or skips.
 [CI run 48907711541](https://github.com/SialkiLabs/sialki-cinema-core/actions/runs/48907711541)
+
+The remaining issue in Finding 2 from the signoff at `f97bc21` was fixed in
+`ebba93fc3099ec1ff692b2f7cb5ba445e402496a`. Windows, Ubuntu and macOS
+each passed 328 Rust tests, including the regression for both index
+orders and zero additional decodes during packet evidence validation.
+The pure Go and race suites each passed 19 tests and 3 subtests on Windows
+and macOS, and 20 tests and 3 subtests on Ubuntu. The logs show zero ignored
+Rust tests, zero Go skips and zero cached Go results.
+[CI run 48911054026](https://github.com/SialkiLabs/sialki-cinema-core/actions/runs/48911054026)
 
 ### ADR-05: Locked Desktop and Reserved Crates
 Phase 3 desktop is stable Tauri v2.13.x only (never Tauri v3 alpha) with

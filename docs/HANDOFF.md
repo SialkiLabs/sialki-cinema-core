@@ -7,17 +7,18 @@ Cold resume entry point. Read [AGENTS.md](../AGENTS.md) (six laws) and
 
 Phase 1 Step 3 clearance closeout covers the four findings reported
 against `3a34fd8abe92da4e8842af868eb95a1f1cc4380a`.
-The final read only signoff gates Step 4.
+The remaining issue in Finding 2 from the signoff at `f97bc21` has been
+fixed and verified. The final read only signoff for that item gates Step 4.
 
 - At the exact ordinary ceiling, recovery drains queued `seat_revoked`
   events, records closure and clears the prior session obligation. A
   fault during queue removal verifies that a retry does not append a
   second copy. The next session opens and closes, and replay rejects
   the directory above the hard ceiling.
-- Context admission decodes each indexed record once. A counter checks
-  the raw digest of every decoded input, including records with extra
-  whitespace. Two evidence references exercise packet validation with
-  zero additional context decodes.
+- Context admission shares one cache for indexed JSON and JSON envelope
+  content. The decode counter checks an approval used in both roles in
+  each index order. The approval decodes once by raw digest, and the two
+  packet evidence references add zero decodes during validation.
 - Mint reconciles the audit queue before the final expiry check. The
   expiry regression drains a real pending audit row and verifies that
   the denied mint writes no packet. Read checks both expiry deadlines
@@ -44,6 +45,43 @@ The final read only signoff gates Step 4.
 - FDX admission rejects predefined entity references outside the root.
   MCP accepts exact integral decimal and exponent forms and rejects
   fractions, strings, null and values outside the allowed range.
+
+### Finding 2 verification
+
+The expanded regression counted two decodes for `approval.json` at
+`f97bc21`. It passed in both index orders after the shared cache fix.
+The Sialki enterprise architecture skill and private vault revision
+`00241a5bbe243db963237df9718e6304b353197b` guided the work. Vault packages
+included `rust-backend-service`, `backend-contract-security-tests` and its
+regression matrix, `reviewing-code`, `writing-commit-messages` and
+`verifying-markdown-formatting`.
+
+| Local command | Result on Windows |
+|---|---|
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` | PASS |
+| `cargo build --locked -p sialki-kerneld` | PASS |
+| `CI=true cargo test --workspace --locked` | PASS. 328 tests, zero failures or ignores |
+| `CGO_ENABLED=0 go build -o "$env:SIALKI_TEST_GATEWAY" ./cmd/sialki-mcp` in `go/` | PASS |
+| `CGO_ENABLED=0 go vet ./...` in `go/` | PASS |
+| `CGO_ENABLED=0 go test -count=1 -v ./...` in `go/` with fresh `SIALKI_TEST_KERNEL` and `SIALKI_TEST_GATEWAY` binaries | PASS. 19 tests and 3 subtests, zero skips or cached results |
+| `CGO_ENABLED=0 go list -deps -f '{{if .CgoFiles}}{{.ImportPath}}{{end}}' ./...` in `go/` | PASS. Zero packages with cgo files |
+| `git diff --check` and scan of added prose and comments | PASS |
+
+The oracle was clean at `083c7841a0a905b2de27683a9f0d8d4b87904f88`
+before and after verification.
+
+Commit `ebba93fc3099ec1ff692b2f7cb5ba445e402496a` passed
+[CI run 48911054026](https://github.com/SialkiLabs/sialki-cinema-core/actions/runs/48911054026).
+
+| Platform | CI job | Rust tests | Pure Go tests and subtests | Go race tests and subtests |
+|---|---:|---:|---:|---:|
+| `windows-latest` | `150426220877` | 328 | 19 + 3 | 19 + 3 |
+| `ubuntu-latest` | `150426220895` | 328 | 20 + 3 | 20 + 3 |
+| `macos-latest` | `150426220485` | 328 | 19 + 3 | 19 + 3 |
+
+Each job ran the expanded regression and showed zero ignored Rust tests,
+zero Go skips and zero cached Go results. The next step is the founder's
+read only signoff for Finding 2 on `main`.
 
 ### Session recovery
 
