@@ -7,8 +7,10 @@ require (
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/pelletier/go-toml/v2 v2.2.4
 	github.com/tailscale/hujson v0.0.0-20261208193648-91791f591629
+	go.etcd.io/bbolt v1.4.3
 	go.yaml.in/yaml/v3 v3.0.4
 	golang.org/x/sys v0.41.0
+	golang.org/x/time v0.15.0
 	google.golang.org/protobuf v1.36.12
 )
 
@@ -19,5 +21,4 @@ require (
 	github.com/yosida95/uritemplate/v3 v3.0.2 // indirect
 	golang.org/x/oauth2 v0.35.0 // indirect
 	golang.org/x/sync v0.20.0 // indirect
-	golang.org/x/time v0.15.0 // indirect
 )

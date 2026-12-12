@@ -368,9 +368,87 @@ Go results.
 
 ## Privacy Modes
 
-- SOVEREIGN: everything local, zero network egress. Default.
-- HYBRID: local kernel; cloud inference only with explicit consent.
-- LITE: cloud first with a minimal local cache.
+SOVEREIGN is the default. The gateway rejects cloud configuration before
+opening it. Local HTTP and its stdio bridge remain restricted to loopback.
+Only an operator launch with `--privacy-mode HYBRID` or `--privacy-mode LITE`
+and `--cloud-config` selects the remote path. Both modes use stdio. HYBRID
+keeps the local kernel and restricts project arguments to the configured
+project. LITE starts without the kernel. A tool cannot change the mode.
+
+### Phase 2 Step 2 relay
+
+The only permitted remote operation is `cinema_mode_list` with empty
+arguments. LITE exposes just this tool. HYBRID keeps the other eleven local.
+Both hops build a fresh MCP client request, discard incoming headers and
+metadata, disable redirects and environment proxies, and validate the
+structured result as `ModeListResult`. No draft, local proof, seat token,
+signing key or state path belongs on either hop. Inference and storage of
+remote project content remain outside this contract.
+
+Keep both JSON files private, outside the workspace, with access limited
+to their respective operators. Configuration loads at startup. Replace
+credentials and restart to rotate or revoke them. Use independent random
+32 byte bearer values encoded as 64 lowercase hex characters.
+
+* The gateway file contains `Tenant`, `Project`, `Mode`, `Endpoint` (the relay
+  HTTPS URL ending in `/mcp`) and `Token`. HYBRID also requires `PublicKey`
+  and a `Consent` object with Unix seconds `Expires` and `Signature`. Encode
+  the Ed25519 public key and signature in standard base64. Keep the private
+  key offline. Sign the following seven UTF8 lines with LF separators and
+  no terminal newline. Substitute the configured identifiers and decimal
+  expiry for the three bracketed fields.
+
+```text
+sialki/v1
+[Tenant]
+[Project]
+HYBRID
+cinema_mode_list
+metadata
+[Expires]
+```
+
+* Run `sialki-cloud --config` with a file containing `Relay`, `Billing`
+  and `Ledger` (a private local bbolt file path). Set `Relay.Origin` to
+  the exact HTTPS browser origin. Each entry in `Relay.Credentials`
+  binds `Tenant`, `Project`, `Mode`, the operator `PublicKey` for HYBRID,
+  the Dodo `Subscription` ID, RFC3339 `Expires`, boolean `Revoked`,
+  `Digest` (lowercase SHA-256 hex of the ASCII bearer) and `Upstream`.
+  The latter contains the trusted MCP HTTPS `Endpoint` ending in `/mcp`
+  and a separate `Token`. Provision the subscription binding from a
+  verified purchase. A subscription cannot span tenants.
+* POST `/mcp` uses stateless Streamable HTTP version `2026-07-28`,
+  bearer authorization, `Sialki-Project`, `Sialki-Mode` and, for HYBRID,
+  `Sialki-Consent` as decimal expiry, a dot and lowercase signature hex.
+  The server checks access again before each upstream POST. It accepts
+  JSON, limits MCP bodies to 64 KiB and allows ten requests per second
+  per tenant with a burst of 30. GET `/healthz` reports process readiness.
+  Terminate TLS at the trusted proxy. The default listener is
+  `127.0.0.1:8787`. Use `--trusted-tls-termination` with `--http` only on
+  a network restricted to that proxy. Forwarded headers confer no trust.
+
+### Dodo subscription ledger
+
+Configure `Billing.Business` and `Billing.Secret` for one business and one
+environment per ledger. Optional `Previous` requires the actual RFC3339
+`RotatedAt` and expires after 24 hours. POST `/webhooks/dodo` verifies
+Standard Webhooks HMAC-SHA256 over the exact delivery before parsing
+JSON. The body limit is 256 KiB and clock tolerance is 300 seconds in
+either direction. See [Dodo webhooks](https://docs.dodopayments.com/developer-resources/webhooks).
+
+A single writer commits the delivery ID, body digest, payment links and
+subscription change in one bbolt transaction. Identical retries return
+200. Conflicting reuse fails. Event time orders changes and denial wins
+ties. Only active or renewed subscriptions with active status and a
+billing or expiry deadline grant access. The earlier deadline applies.
+Hold, cancellation, expiry, subscription failure, payment failure, refund
+and dispute opening revoke access. Successful payments link payment IDs
+without granting access. Subscribe to payment events from inception.
+A refund or dispute without a subscription ID needs this link. If it
+arrives first the ledger retains the denial until the mapping arrives.
+Reconcile missing payment history before enabling existing subscriptions.
+Monitor disk space and retain the ledger across restarts. Do not run
+multiple replicas with independent ledgers.
 
 ## Four Phase Roadmap
 

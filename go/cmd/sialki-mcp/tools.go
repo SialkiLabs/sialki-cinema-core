@@ -26,6 +26,11 @@ type kernelCaller interface {
 var outputJSON = protojson.MarshalOptions{UseProtoNames: true, EmitDefaultValues: true}
 
 func newServer(kernel kernelCaller) *mcp.Server {
+	return scopedServer(kernel, "")
+}
+
+// Only the operator can select the process mode. A tool cannot opt into cloud access.
+func scopedServer(kernel kernelCaller, hybridProject string) *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{Name: "sialki-cinema", Version: version}, nil)
 	envelopeFields := (&pb.KernelRequest{}).ProtoReflect().Descriptor().Fields()
 	for _, tool := range catalog.Tools {
@@ -36,6 +41,17 @@ func newServer(kernel kernelCaller) *mcp.Server {
 				request, err := decodeToolArguments(operation, call.Params.Arguments)
 				if err != nil {
 					return toolFailure("INVALID_ARGUMENT", err.Error()), nil
+				}
+				body := request.ProtoReflect().Get(operation).Message()
+				allowed := pb.PrivacyMode_PRIVACY_MODE_SOVEREIGN
+				if hybridProject != "" {
+					allowed = pb.PrivacyMode_PRIVACY_MODE_HYBRID
+					if field := body.Descriptor().Fields().ByName("project_id"); field != nil && body.Get(field).String() != hybridProject {
+						return toolFailure("CONSENT_SCOPE_MISMATCH", "Project outside operator scope."), nil
+					}
+				}
+				if field := body.Descriptor().Fields().ByName("privacy_mode"); field != nil && body.Has(field) && pb.PrivacyMode(body.Get(field).Enum()) != allowed {
+					return toolFailure("CONSENT_SCOPE_MISMATCH", "Mode outside operator scope."), nil
 				}
 				payload, failure := callKernel(ctx, kernel, operation.Name(), request)
 				if failure != nil {

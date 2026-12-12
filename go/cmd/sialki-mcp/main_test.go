@@ -215,3 +215,24 @@ func TestMalformedToolArgumentsNeverReachKernel(t *testing.T) {
 		}
 	}
 }
+func TestToolCannotSelectCloud(t *testing.T) {
+	kernel := callKernelFunc(func(context.Context, *pb.KernelRequest) (*pb.KernelResponse, error) {
+		t.Error("unexpected dispatch")
+		return nil, nil
+	})
+	for _, project := range []string{"", "PRJ-X"} {
+		c, s := mcp.NewInMemoryTransports()
+		if _, err := scopedServer(kernel, project).Connect(t.Context(), s, nil); err != nil {
+			t.Fatal(err)
+		}
+		session, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil).Connect(t.Context(), c, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "cinema_project_init", Arguments: map[string]string{"project_id": "PRJ-Y", "privacy_mode": "PRIVACY_MODE_HYBRID"}})
+		session.Close()
+		if err != nil || !result.IsError || !strings.Contains(result.Content[0].(*mcp.TextContent).Text, "CONSENT_SCOPE_MISMATCH") {
+			t.Fatalf("%v %v", result, err)
+		}
+	}
+}

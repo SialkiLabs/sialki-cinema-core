@@ -82,12 +82,14 @@ jobs:
             cd go
             go build -trimpath -o "../target/release/sialki-mcp$suffix" ./cmd/sialki-mcp
             go build -trimpath -o "../target/release/sialki$suffix" ./cmd/sialki
+            go build -trimpath -o "../target/release/sialki-cloud$suffix" ./cmd/sialki-cloud
           )
           {
             printf 'SIALKI_TEST_GATEWAY=%s\n' "$GITHUB_WORKSPACE/target/release/sialki-mcp$suffix"
             printf 'SIALKI_TEST_RELEASE_GATEWAY=%s\n' "$GITHUB_WORKSPACE/target/release/sialki-mcp$suffix"
             printf 'SIALKI_TEST_KERNEL=%s\n' "$GITHUB_WORKSPACE/$kernel_dir/sialki-kerneld$suffix"
             printf 'SIALKI_TEST_CLI=%s\n' "$GITHUB_WORKSPACE/target/release/sialki$suffix"
+            printf 'SIALKI_TEST_CLOUD=%s\n' "$GITHUB_WORKSPACE/target/release/sialki-cloud$suffix"
           } >> "$GITHUB_ENV"
 
       - name: Go tests and process integration (pure Go)
@@ -95,7 +97,7 @@ jobs:
         env:
           CGO_ENABLED: "0"
         run: |
-          : "${SIALKI_TEST_KERNEL:?required}" "${SIALKI_TEST_GATEWAY:?required}" "${SIALKI_TEST_CLI:?required}"
+          : "${SIALKI_TEST_KERNEL:?required}" "${SIALKI_TEST_GATEWAY:?required}" "${SIALKI_TEST_CLI:?required}" "${SIALKI_TEST_CLOUD:?required}"
           go test -count=1 -v ./...
 
       # The Go race runtime requires cgo. Production
@@ -109,5 +111,5 @@ jobs:
           if [[ "$RUNNER_OS" == "Windows" ]]; then suffix=".exe"; fi
           go build -race -o "../target/debug/sialki-mcp-race$suffix" ./cmd/sialki-mcp
           export SIALKI_TEST_GATEWAY="$GITHUB_WORKSPACE/target/debug/sialki-mcp-race$suffix"
-          : "${SIALKI_TEST_KERNEL:?required}" "${SIALKI_TEST_GATEWAY:?required}" "${SIALKI_TEST_CLI:?required}"
+          : "${SIALKI_TEST_KERNEL:?required}" "${SIALKI_TEST_GATEWAY:?required}" "${SIALKI_TEST_CLI:?required}" "${SIALKI_TEST_CLOUD:?required}"
           go test -race -count=1 -v ./...

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/sialki-labs/sialki-cinema-core/go/internal/cloud"
 	"github.com/sialki-labs/sialki-cinema-core/go/internal/ipc"
 )
 
@@ -83,6 +84,8 @@ func serve(ctx context.Context, args []string) (status int, runErr error) {
 	proofFile := flags.String("controller-proof-file", "", "publish this launch's 32 byte controller proof to a new owner only file")
 	controlEndpoint := flags.String("control-endpoint-file", "", "publish an owner only IPC descriptor for operator commands")
 	attachEndpoint := flags.String("attach-endpoint-file", "", "connect to an existing kernel through its owner only IPC descriptor")
+	mode := flags.String("privacy-mode", "SOVEREIGN", "SOVEREIGN, HYBRID or LITE")
+	config := flags.String("cloud-config", "", "private relay configuration for stdio")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0, nil
@@ -92,8 +95,41 @@ func serve(ctx context.Context, args []string) (status int, runErr error) {
 	if flags.NArg() != 0 {
 		return 2, errors.New("Unexpected positional arguments.")
 	}
+	var gateway cloud.Gateway
+	if *mode == "SOVEREIGN" {
+		if *config != "" {
+			return 2, errors.New("SOVEREIGN refuses cloud configuration")
+		}
+	} else {
+		if (*mode != "HYBRID" && *mode != "LITE") || *config == "" || *httpAddr != "" || *bridgeURL != "" {
+			return 2, errors.New("cloud modes require explicit stdio configuration")
+		}
+		if err := cloud.ReadConfig(*config, &gateway); err != nil {
+			return 2, err
+		}
+		if err := gateway.Validate(*mode); err != nil {
+			return 2, err
+		}
+	}
 	if *printVersion {
 		fmt.Println("sialki-mcp " + version)
+		return 0, nil
+	}
+	if *mode == "LITE" {
+		conflict := false
+		flags.Visit(func(f *flag.Flag) {
+			if f.Name != "privacy-mode" && f.Name != "cloud-config" {
+				conflict = true
+			}
+		})
+		if conflict {
+			return 2, errors.New("LITE cannot configure a kernel")
+		}
+		server := mcp.NewServer(&mcp.Implementation{Name: "sialki-cinema", Version: version}, nil)
+		gateway.Register(server)
+		if err := server.Run(ctx, &mcp.StdioTransport{MaxLineLength: maxMCPRequestBytes}); err != nil && ctx.Err() == nil {
+			return 1, err
+		}
 		return 0, nil
 	}
 	if *bridgeURL != "" {
@@ -151,7 +187,10 @@ func serve(ctx context.Context, args []string) (status int, runErr error) {
 		}
 	}
 
-	server := newServer(client)
+	server := scopedServer(client, gateway.Project)
+	if *mode == "HYBRID" {
+		gateway.Register(server)
+	}
 	if listener == nil {
 		if err := server.Run(ctx, &mcp.StdioTransport{MaxLineLength: maxMCPRequestBytes}); err != nil && ctx.Err() == nil {
 			return 1, err

@@ -22,6 +22,19 @@ import (
 func TestReleaseBinaryDependencies(t *testing.T) {
 	gateway, kernel, repo := buildTestProcesses(t)
 	connect := connectTestBinary(t, repo)
+	cloud := os.Getenv("SIALKI_TEST_CLOUD")
+	if cloud == "" {
+		cloud = filepath.Join(t.TempDir(), "sialki-cloud")
+		if runtime.GOOS == "windows" {
+			cloud += ".exe"
+		}
+		cmd := exec.CommandContext(t.Context(), "go", "build", "-trimpath", "-o", cloud, "./cmd/sialki-cloud")
+		cmd.Dir = filepath.Join(repo, "go")
+		cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("build cloud: %v %s", err, out)
+		}
+	}
 	if runtime.GOOS == "windows" && os.Getenv("SIALKI_TEST_KERNEL") == "" {
 		command := exec.CommandContext(t.Context(), "cargo", "build-kernel-release-windows")
 		command.Dir = repo
@@ -38,7 +51,7 @@ func TestReleaseBinaryDependencies(t *testing.T) {
 		name string
 		path string
 		pure bool
-	}{{"sialki-kerneld", kernel, false}, {"sialki-mcp", gateway, true}, {"sialki", connect, true}} {
+	}{{"sialki-kerneld", kernel, false}, {"sialki-mcp", gateway, true}, {"sialki", connect, true}, {"sialki-cloud", cloud, true}} {
 		t.Run(binary.name, func(t *testing.T) {
 			if binary.pure {
 				info, err := buildinfo.ReadFile(binary.path)

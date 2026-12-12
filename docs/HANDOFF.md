@@ -3,6 +3,49 @@
 Cold resume entry point. Read [AGENTS.md](../AGENTS.md) (six laws) and
 [ARCHITECTURE.md](ARCHITECTURE.md) first.
 
+## Phase 2 Step 2 | Remote relay and entitlements
+
+Base `720726e`. The Go gateway defaults to SOVEREIGN. Explicit HYBRID
+and LITE launches can relay only `cinema_mode_list`. See Privacy Modes in
+[ARCHITECTURE.md](ARCHITECTURE.md) for the credential contract, signed
+consent, TLS boundary and Dodo ledger recovery requirements. CI builds
+and inspects the cloud release alongside the other three binaries.
+No protobuf changes, live payment events, deployment, inference, desktop
+or CRDT work. The next gate is the read only security audit.
+
+Windows verification used the default TEMP and `CARGO_INCREMENTAL=0`.
+From `proto/`, `buf lint` and `buf generate` passed. From the root,
+`git status --porcelain --untracked-files=all -- proto crates/sialki-proto/src/gen go/gen`
+returned no drift. The following passed with `CI=true`:
+
+```text
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+cargo audit --deny warnings
+cargo build-kernel-release-windows
+```
+
+Rust passed 358 tests with zero ignored. From `go/` with `CGO_ENABLED=0`:
+
+```text
+go mod tidy
+go vet ./...
+go build ./...
+go list -deps -f '{{if .CgoFiles}}{{.ImportPath}}{{end}}' ./...
+go build -trimpath -o ../target/release/sialki.exe ./cmd/sialki
+go build -trimpath -o ../target/release/sialki-mcp.exe ./cmd/sialki-mcp
+go build -trimpath -o ../target/release/sialki-cloud.exe ./cmd/sialki-cloud
+go test -count=1 -v ./...
+```
+
+Set `SIALKI_TEST_KERNEL` to the release daemon under
+`target/x86_64-pc-windows-msvc/release` and `SIALKI_TEST_CLI`,
+`SIALKI_TEST_GATEWAY`, `SIALKI_TEST_RELEASE_GATEWAY` and `SIALKI_TEST_CLOUD`
+to the matching absolute release paths. No cgo packages were listed.
+All 124 tests and subtests passed with no skips or cached results. Each
+Go release imported only `kernel32.dll`. Race tests run in CI. The
+oracle was clean at `083c784`.
+
 ## Phase 2 Step 1 | PDF export hardening
 
 The implementation at `19f292d` follows `653ec13`. It embeds Typst 0.15.1
@@ -1085,7 +1128,9 @@ freeze outranks the dash law for fixtures.
 
 ## Next Concrete Step
 
-Wait for the founder to authorize the first Phase 2 task.
+Pause for the Phase 2 Step 2 read only security audit. Review the
+relay allowlist, operator key custody, entitlement ordering, payment
+correlation and proxy isolation before authorizing further work.
 Live blind host confinement requires approval and provisioning of an
 external attester. Until that evidence is available, finding submission
 fails closed. The deferred dispatch, production plan, closure, standalone
