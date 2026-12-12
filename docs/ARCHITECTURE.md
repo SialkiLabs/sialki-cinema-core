@@ -58,13 +58,14 @@ queue recovery, the controller must close the prior session. The daemon
 uses the verified journal to account for any remaining token issuances.
 Recovered closure lists outstanding token IDs in a single
 `session_close` record, including expired tokens. At the ordinary limit
-of N events, the journal reserves up to N entries for queued
+of N events, the journal reserves up to N event slots for queued
 `seat_revoked` events and three event slots for recovery closure, the
 next session open and its close. Append and replay enforce the same
-capacity rules. The hard ceiling is 2N + 3 events, with two files per
-event. Session open checks that its close will fit before recording an
-obligation. A closure record has its own byte limit and can hold the
-token IDs from a full ordinary journal.
+capacity rules. The hard ceiling is 2N + 3 events, which is 300,003
+events at the service limit of 150,000 ordinary events. Each event uses
+two files. Session open checks that its close will fit before recording
+an obligation. A closure record has its own byte limit and can hold
+the token IDs from a full ordinary journal.
 
 The daemon keeps private state separate from the project workspace.
 Provision it with `sialki-kerneld --provision-state <absolute-path>`
@@ -130,6 +131,13 @@ each passed 325 Rust tests. The pure Go and race suites each passed 19
 tests and 3 subtests on Windows and macOS, and 20 tests and 3 subtests
 on Ubuntu. The logs show zero cached Go results and zero test skips.
 [CI run 48872968692](https://github.com/SialkiLabs/sialki-cinema-core/actions/runs/48872968692)
+
+The four clearance findings against `3a34fd8` were closed in
+`de46bce13578e25920cee11d9a0fda8b050f7611`. Windows, Ubuntu and macOS
+each passed 328 Rust tests. The pure Go and race suites each passed
+19 tests and 3 subtests on Windows and macOS, and 20 tests and 3
+subtests on Ubuntu. The logs show zero Go cache hits or skips.
+[CI run 48907711541](https://github.com/SialkiLabs/sialki-cinema-core/actions/runs/48907711541)
 
 ### ADR-05: Locked Desktop and Reserved Crates
 Phase 3 desktop is stable Tauri v2.13.x only (never Tauri v3 alpha) with

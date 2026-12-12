@@ -83,8 +83,21 @@ failure handling, debugging, code review, regression tests and Markdown.
 The pure Go dependency listing showed zero packages with cgo files.
 The gateway and kernel communicate through local IPC. The oracle was
 clean at `083c7841a0a905b2de27683a9f0d8d4b87904f88` before and after
-local verification. The next step is to record three platform CI
-results for this code and then obtain read only clearance.
+local verification.
+
+Commit `de46bce13578e25920cee11d9a0fda8b050f7611` passed
+[CI run 48907711541](https://github.com/SialkiLabs/sialki-cinema-core/actions/runs/48907711541).
+
+| Platform | CI job | Rust tests | Pure Go tests and subtests | Go race tests and subtests |
+|---|---:|---:|---:|---:|
+| `windows-latest` | `150414822089` | 328 | 19 + 3 | 19 + 3 |
+| `ubuntu-latest` | `150414821252` | 328 | 20 + 3 | 20 + 3 |
+| `macos-latest` | `150414821587` | 328 | 19 + 3 | 19 + 3 |
+
+Every runner showed zero ignored Rust tests, zero Go skips and zero
+cached Go test results. Both Go modes exercised the gateway and daemon
+process tests. The next step is the founder's read only clearance
+review of `main` before Step 4.
 
 ### Prior Medium verification
 
