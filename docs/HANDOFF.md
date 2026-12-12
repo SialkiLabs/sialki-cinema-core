@@ -3,6 +3,125 @@
 Cold resume entry point. Read [AGENTS.md](../AGENTS.md) (six laws) and
 [ARCHITECTURE.md](ARCHITECTURE.md) first.
 
+## Phase 3 Step 2 | Local verification on 2026-12-13
+
+Base `74c6e5f7f4ae4bd163ed1aeecaa00c99460fb0c3`.
+Implementation `ffce4aaf27d8fd47f98c9ec93db9800d9be0491e`.
+
+The workspace locks Tauri 2.13.0, tauri-build 2.8.0, tauri-runtime 2.13.1,
+tauri-runtime-wry 2.13.0, Wry 0.58.2 and Loro 1.19.1. The npm lock
+pins @tauri-apps/api 2.13.0, React and React DOM 19.3.1, TypeScript
+6.0.3, Vite 8.4.2, Vitest 4.1.12, Testing Library React 16.3.3
+and @bufbuild/protobuf 2.17.0.
+
+Step 2 is on local main. The independent read only audit is next.
+No push, hosted CI, Phase 4 work or security clearance in this session.
+
+Build the UI before checking or testing the Rust workspace. Open
+`target/debug/sialki-desktop.exe` after building it. Close Studio
+before rebuilding or testing because Windows locks the executable.
+The app starts offline with a new document. Export a snapshot to
+keep history before closing or replacing it. Use trusted data only.
+The new contract and commands cover title and block edits, validation,
+manual sync, history previews and PDF, Fountain and FDX export.
+See [ARCHITECTURE.md](ARCHITECTURE.md) for command limits and trust.
+
+Windows results at the implementation revision
+
+| Check | Observed result |
+|---|---|
+| Disk at entry | 18,319,687,680 bytes free on C, 17.06 GiB |
+| npm ci, strict types, Vite | Passed, zero npm vulnerabilities, 86 modules |
+| Vitest | 5 passed, 0 skipped |
+| Buf lint and generation | Passed, no drift in Rust, Go or TypeScript |
+| Clippy, desktop check and debug build | Passed with the production bundle |
+| Workspace | 386 passed, 0 ignored, including 3 desktop unit and 5 integration tests |
+| CRDT without default features | 14 passed, 0 ignored |
+| Cargo audit | Passed, 687 dependencies, 1641 advisories loaded, yanked checks enabled, unchanged ignores |
+| Windows release kernel | Passed with static CRT |
+| Pure Go | Vet and build passed, empty cgo list, 147 passed including subtests, 0 skipped, 0 cached |
+| DLL checks | Passed for sialki-kerneld, sialki-mcp, sialki and sialki-cloud |
+| Git and Law 5 | No new prose dash violations or whitespace errors after the generator rule |
+
+The native Windows smoke test showed SOVEREIGN, a numeric peer and
+an I-16 result. Applying one block with a scene heading and action
+updated the outline. PDF export showed one page, a Blob link and
+digest `13fc92b4442799b2638657fb1dc5c394ffa44a7005876af3469a6e5c344e4425`.
+No file save, traffic capture, frame timing, device testing, macOS,
+Linux, iOS, signing or store review was performed. The UI has safe
+area padding and a narrow layout. Native mobile behavior is unverified.
+
+The first Go run failed TestLifecycle on private file verification
+at billing_test.go:127. The uncached rerun passed all 147 with the
+same binaries and no Go logic changes. A further clean build of all
+four executables at `ffce4aa` also passed all 147. The cause of
+the first failure remains unresolved.
+An early desktop check lacked the Vite assets and exposed a digest
+format error. The shell now uses the kernel hash helper. Two UI test
+failures led to distinct control labels and dialog error handling.
+A workspace rerun hit a locked executable during native inspection.
+Closing the test window allowed the complete suite to pass.
+
+Buf emitted protoc-gen-es 2.17.0 with a final blank separator.
+Only the generated cinema_pb.ts has the Git blank line at EOF
+exception. Regeneration remains byte exact. The Tauri manifest uses
+the stable 2.8.0 build helper paired with 2.13.0. An unversioned
+metadata query cached a prerelease helper during discovery. It is
+absent from the workspace dependency graph.
+
+Reproduction commands from the repository root in PowerShell
+
+```powershell
+Get-PSDrive C
+$env:CARGO_INCREMENTAL = '0'
+$env:CI = 'true'
+$env:CGO_ENABLED = '0'
+Push-Location proto
+buf lint
+buf generate
+Pop-Location
+git diff --exit-code -- proto crates/sialki-proto/src/gen go/gen packages/ui/src/gen
+git ls-files --others --exclude-standard -- proto crates/sialki-proto/src/gen go/gen packages/ui/src/gen
+Push-Location packages/ui
+npm ci
+npm run typecheck
+npm run test
+npm run build
+Pop-Location
+cargo audit --deny warnings
+git diff --exit-code 74c6e5f -- .cargo/audit.toml
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo check -p sialki-desktop --locked
+cargo build -p sialki-desktop --locked
+cargo test --locked -p sialki-crdt --no-default-features
+cargo test --workspace --locked
+cargo build-kernel-release-windows
+$root=$pwd.Path
+$env:SIALKI_TEST_KERNEL = Join-Path $root 'target/x86_64-pc-windows-msvc/release/sialki-kerneld.exe'
+$env:SIALKI_TEST_CLI = Join-Path $root 'target/release/sialki.exe'
+$env:SIALKI_TEST_GATEWAY = Join-Path $root 'target/release/sialki-mcp.exe'
+$env:SIALKI_TEST_RELEASE_GATEWAY = $env:SIALKI_TEST_GATEWAY
+$env:SIALKI_TEST_CLOUD = Join-Path $root 'target/release/sialki-cloud.exe'
+Push-Location go
+go vet ./...
+go build ./...
+go list -deps -f '{{if .CgoFiles}}{{.ImportPath}}{{end}}' ./...
+go build -trimpath -o $env:SIALKI_TEST_CLI ./cmd/sialki
+go build -trimpath -o $env:SIALKI_TEST_GATEWAY ./cmd/sialki-mcp
+go build -trimpath -o $env:SIALKI_TEST_CLOUD ./cmd/sialki-cloud
+go test -count=1 -v ./...
+Pop-Location
+git diff --check
+git diff --cached --check
+git diff --check 74c6e5f HEAD
+git diff -U0 74c6e5f -- docs apps packages/ui/src crates proto | Where-Object { $_ -match '^\+.*[\u2013\u2014]|^\+.*[A-Za-z]-[A-Za-z]' }
+git --no-optional-locks -C ../_SIALKI-CINEMA-ENGINE status --porcelain
+git -C ../_SIALKI-CINEMA-ENGINE rev-parse HEAD
+```
+
+The oracle remained clean at `083c7841a0a905b2de27683a9f0d8d4b87904f88`.
+Audit from `74c6e5f` through the local tip. The owner controls the push.
+
 ## Phase 3 Step 1 | Offline collaboration and studio
 
 Base `d400fd51bd9cccbe3f225bade8ddf07aebc75d08`.
@@ -1355,8 +1474,8 @@ freeze outranks the dash law for fixtures.
 
 ## Next Concrete Step
 
-The owner can push local `main` and check the hosted CI results.
-Phase 3 Step 1 has local clearance. Step 2 remains unstarted.
+Run the independent read only Phase 3 Step 2 security audit before
+any push. Leave local `main` with the owner. Phase 4 has not started.
 Live blind host confinement requires approval and provisioning of an
 external attester. Until that evidence is available, finding submission
 fails closed. The deferred dispatch, production plan, closure, standalone

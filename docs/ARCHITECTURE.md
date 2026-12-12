@@ -17,9 +17,10 @@ dependencies at runtime. Approved by the founder on 2026-12-10.
 ### ADR-02: Contract First with Buf v2
 `proto/sialki/cinema/v1/cinema.proto` is the single source of truth.
 `task proto` runs `buf lint` (STANDARD) and `buf generate` (remote BSR
-plugins: neoeinstein-prost for Rust, protocolbuffers/go for Go). Generated
-code is committed under `crates/sialki-proto/src/gen/` and `go/gen/`; CI
-regenerates and fails on any drift.
+plugins include neoeinstein-prost for Rust, protocolbuffers/go for Go
+and bufbuild/es for TypeScript). Generated code is committed under
+`crates/sialki-proto/src/gen/`, `go/gen/` and `packages/ui/src/gen/`.
+CI regenerates all three and fails on drift.
 
 ### ADR-03: Golden Oracle Immutability and Clean Room Porting
 `_SIALKI-CINEMA-ENGINE` at commit `083c7841a0a905b2de27683a9f0d8d4b87904f88`
@@ -157,7 +158,67 @@ Phase 3 desktop is stable Tauri v2.13.x only (never Tauri v3 alpha) with
 shared React 19 + TypeScript in `packages/ui`. `crates/sialki-pdf` holds the
 Phase 2 embedded Typst 0.15.1 renderer and produces deterministic screenplay
 PDF bytes without any runtime dependency. Phase 3 Step 1 adds
-`crates/sialki-crdt`. The Tauri 2.13.0 shell and UI remain in Step 2.
+`crates/sialki-crdt`. Step 2 adds the Tauri shell and shared Studio UI.
+
+### Phase 3 Step 2 | Desktop Studio
+
+Base `74c6e5f7f4ae4bd163ed1aeecaa00c99460fb0c3`.
+Implementation `ffce4aaf27d8fd47f98c9ec93db9800d9be0491e`.
+
+The workspace locks Tauri 2.13.0, tauri-build 2.8.0, tauri-runtime 2.13.1,
+tauri-runtime-wry 2.13.0, Wry 0.58.2 and Loro 1.19.1. The npm lock
+pins @tauri-apps/api 2.13.0, React and React DOM 19.3.1, TypeScript
+6.0.3, Vite 8.4.2, Vitest 4.1.12, Testing Library React 16.3.3
+and @bufbuild/protobuf 2.17.0.
+
+Build `packages/ui/dist` before the Rust workspace. Tauri embeds the
+Vite output directly. The shell uses the system WebView. It has no
+development server, remote content, payment surface, shell plugin,
+filesystem plugin, HTTP plugin or daemon connection. A local window
+named `main` gets exactly 16 command permissions. Navigation accepts
+only the local entry page. New windows are denied. The CSP denies
+connections, objects, base changes and framing. The only native adapter
+is `packages/ui/src/bridge.ts`. Its test double lives outside the bundle.
+
+The Rust command name selects the operation. The adapter serializes
+StudioRequest and decodes StudioResponse with generated Protobuf
+bindings over base64. Decimal peer strings retain full precision.
+Errors expose only a fixed code and safe message. A single permit
+rejects overlapping operations before dispatch. The blocking pool owns
+decoding, execution and response encoding. The outer command limit
+is 8 MiB of base64. Decoding rejects repeated scalar fields and more
+than 256 history IDs. The CRDT limits below still apply. The permit
+does not limit WebView allocations before command dispatch.
+
+AppState holds a session with an Arc of Studio. A fresh session,
+Fountain load or snapshot restore assigns a random writer ID. Mutations
+check the active peer and vector digest before applying. Blocks use
+stable container IDs. Update replaces the block text by Unicode scalar
+count. Delete uses the same staged admission as insert and move.
+The editor keeps an explicit draft until Apply. Validation refreshes
+after a successful commit. Preview shows the committed projection.
+The outline pages through 80 blocks at a time.
+
+A session lives in memory only. Save a snapshot before closing.
+Restore replaces the whole session. To exchange changes, copy the
+receiver vector to the writer, export updates, then merge them on
+the receiver. Use trusted peers and a shared script lineage only.
+The envelope does not authenticate the writer or bind project identity.
+History preview checks raw IDs without changing the live document.
+
+Studio routes script checks through the kernel. GateViolation now
+carries the first available evidence span with line and line_end.
+Zero means no located evidence. Both fields enter the report hash,
+so report digests can change from the prior contract. Fountain and
+FDX exports require I-16. The existing bounded PDF worker returns
+the actual Typst page count with the bytes. Export creates a Blob
+download and shows its SHA-256 digest.
+
+Windows verification passed 386 workspace tests including eight
+desktop tests, 14 CRDT tests without default features, five UI tests
+and 147 Go tests and subtests including all four DLL checks. See
+[HANDOFF.md](HANDOFF.md) for the local evidence and limits. Independent
+security clearance and hosted checks remain pending.
 
 ### Phase 3 Step 1 | Offline studio
 
