@@ -147,6 +147,157 @@ fn unchanged(d: &mut Document, bytes: &[u8], expected: CrdtError) {
     );
 }
 
+fn reject_both_forms(raw: &LoroDoc, live: &mut Document) {
+    raw.commit();
+    let update = raw.export(ExportMode::updates(&live.vector())).unwrap();
+    unchanged(
+        live,
+        &wire::seal(wire::UPDATE, &update).unwrap(),
+        InvalidDocument,
+    );
+    let snapshot = raw.export(ExportMode::Snapshot).unwrap();
+    assert!(matches!(
+        Document::restore(9, &wire::seal(wire::SNAPSHOT, &snapshot).unwrap()),
+        Err(InvalidDocument)
+    ));
+}
+
+#[test]
+fn body_cannot_become_metadata() {
+    let mut d = Document::new(1).unwrap();
+    let before = d.snapshot().unwrap();
+    for source in [
+        "Title: Example\n\nAction.",
+        "\u{feff}\n \t\nAuthor: Someone",
+        &format!("{}: Long key", "A".repeat(65)),
+    ] {
+        assert_eq!(
+            d.commit(&[Insert { index: 0, source }]),
+            Err(InvalidDocument)
+        );
+        assert_eq!(d.snapshot().unwrap(), before);
+    }
+    assert_eq!(
+        d.commit(&[Title {
+            key: "Title",
+            value: " Lost whitespace "
+        }]),
+        Err(InvalidDocument)
+    );
+    d.commit(&[Insert {
+        index: 0,
+        source: "!Title: Example\n\nAction.",
+    }])
+    .unwrap();
+    let before = d.snapshot().unwrap();
+    let id = d.block_id(0).unwrap();
+    assert_eq!(
+        d.commit(&[Splice {
+            id,
+            at: 0,
+            delete: 1,
+            insert: ""
+        }]),
+        Err(InvalidDocument)
+    );
+    assert_eq!(d.snapshot().unwrap(), before);
+    // The explicit separator makes the same text safe inside the body.
+    d.commit(&[
+        Title {
+            key: "Title",
+            value: "Lake 🌊",
+        },
+        Insert {
+            index: 0,
+            source: "Title: Example",
+        },
+    ])
+    .unwrap();
+    assert!(d
+        .fountain()
+        .starts_with("Title: Lake 🌊\n\nTitle: Example\n"));
+}
+
+#[test]
+fn remote_body_cannot_become_metadata() {
+    let mut live = Document::new(1).unwrap();
+    live.commit(&[Insert {
+        index: 0,
+        source: "Action.",
+    }])
+    .unwrap();
+    let raw = live.doc.fork();
+    raw.set_peer_id(2).unwrap();
+    raw.get_movable_list("blocks")
+        .insert_container(0, LoroText::new())
+        .unwrap()
+        .insert(0, "Title: Example\n")
+        .unwrap();
+    reject_both_forms(&raw, &mut live);
+}
+
+#[test]
+fn imported_titles_must_be_mergeable_text() {
+    let mut live = seed();
+    for kind in 0..3 {
+        let raw = live.doc.fork();
+        raw.set_peer_id(2).unwrap();
+        let titles = raw.get_map("title");
+        match kind {
+            0 => titles.insert("Author", "Sam").unwrap(),
+            1 => {
+                titles
+                    .insert_container("Author", LoroText::new())
+                    .unwrap()
+                    .insert(0, "Sam")
+                    .unwrap();
+            }
+            _ => {
+                titles.ensure_mergeable_list("Author").unwrap();
+            }
+        }
+        reject_both_forms(&raw, &mut live);
+    }
+}
+
+#[test]
+fn checkout_requires_distinct_causally_minimal_ids() {
+    let base = seed();
+    let ancestor = base.frontiers().iter().next().unwrap();
+    let mut left = base.fork(2).unwrap();
+    left.commit(&[Insert {
+        index: 0,
+        source: "Rain.",
+    }])
+    .unwrap();
+    let descendant = left.frontiers().iter().next().unwrap();
+    let before = left.snapshot().unwrap();
+    assert_eq!(
+        left.checkout_ids(&[ancestor, ancestor]),
+        Err(InvalidFrontiers)
+    );
+    let mut redundant = left.frontiers();
+    redundant.push(ancestor);
+    assert_eq!(left.checkout(&redundant), Err(InvalidFrontiers));
+    assert_eq!(
+        left.checkout_ids(&[descendant, ancestor]),
+        Err(InvalidFrontiers)
+    );
+    assert_eq!(left.checkout_ids(&[ancestor]).unwrap(), base.fountain());
+    assert_eq!(left.snapshot().unwrap(), before);
+    let mut right = base.fork(3).unwrap();
+    right
+        .commit(&[Insert {
+            index: 0,
+            source: "Sun.",
+        }])
+        .unwrap();
+    left.merge(&right).unwrap();
+    let heads: Vec<_> = left.frontiers().iter().collect();
+    assert_eq!(heads.len(), 2);
+    assert_eq!(left.checkout_ids(&heads).unwrap(), left.fountain());
+}
+
 #[test]
 fn rejects_wire_damage_without_mutation() {
     let mut d = seed();

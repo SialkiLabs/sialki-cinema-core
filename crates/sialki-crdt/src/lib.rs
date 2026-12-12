@@ -11,7 +11,7 @@ use loro::{
     Container, ContainerTrait, ContainerType, EncodedBlobMode, ExportMode, LoroDoc, LoroText,
     LoroValue, TextDelta, ValueOrContainer,
 };
-pub use loro::{ContainerID, Frontiers, VersionVector};
+pub use loro::{ContainerID, Frontiers, VersionVector, ID};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 pub use wire::{decode_vector, encode_vector, MAX_BLOB};
 use CrdtError::*;
@@ -79,13 +79,15 @@ fn field(s: &str) -> Result<()> {
     Ok(())
 }
 
-fn title_key(key: &str) -> Result<()> {
-    if key.len() > 64
-        || !key.starts_with(|c: char| c.is_ascii_alphabetic())
-        || !key
+fn fountain_key(key: &str) -> bool {
+    key.starts_with(|c: char| c.is_ascii_alphabetic())
+        && key
             .bytes()
             .all(|c| c.is_ascii_alphanumeric() || b" _-".contains(&c))
-    {
+}
+
+fn title_key(key: &str) -> Result<()> {
+    if key.len() > 64 || !fountain_key(key) {
         return Err(InvalidDocument);
     }
     Ok(())
@@ -147,8 +149,12 @@ fn project(doc: &LoroDoc) -> Result<String> {
     let mut out = String::new();
     for key in keys {
         title_key(&key)?;
-        let value = plain(text(titles.get(&key))?)?;
-        if value.contains('\n') {
+        let child = text(titles.get(&key))?;
+        if child.id() != ContainerID::new_mergeable(&titles.id(), &key, ContainerType::Text) {
+            return Err(InvalidDocument);
+        }
+        let value = plain(child)?;
+        if value.contains('\n') || value.trim() != value {
             return Err(InvalidDocument);
         }
         out.push_str(&key);
@@ -159,6 +165,7 @@ fn project(doc: &LoroDoc) -> Result<String> {
     if !out.is_empty() {
         out.push('\n');
     }
+    let body_start = out.len();
     for index in 0..blocks.len() {
         let source = plain(text(blocks.get(index))?)?;
         if out.len() + source.len() + 1 > MAX_BLOB {
@@ -170,6 +177,20 @@ fn project(doc: &LoroDoc) -> Result<String> {
     if out.lines().count() > MAX_ELEMENTS + MAX_TITLES + 1 {
         return Err(ElementLimit);
     }
+    // Fountain skips a leading BOM and blank lines before scanning for metadata.
+    // Its key grammar has no length limit, even when the CRDT key limit is 64.
+    if body_start == 0
+        && out
+            .trim_start_matches('\u{feff}')
+            .lines()
+            .find(|line| !line.trim().is_empty())
+            .and_then(|line| line.split_once(':'))
+            .is_some_and(|(key, _)| fountain_key(key))
+    {
+        return Err(InvalidDocument);
+    }
+    #[cfg(feature = "studio")]
+    studio::verify_projection(&out, titles.len(), body_start)?;
     Ok(out)
 }
 
@@ -396,6 +417,21 @@ impl Document {
         })
     }
 
+    /// Validate raw IDs before Loro can coalesce repeated peers.
+    pub fn checkout_ids(&self, ids: &[ID]) -> Result<String> {
+        if ids.len() > self.vector().len() {
+            return Err(InvalidFrontiers);
+        }
+        let mut at = Frontiers::default();
+        for &id in ids {
+            at.push(id);
+        }
+        if at.len() != ids.len() {
+            return Err(InvalidFrontiers);
+        }
+        self.checkout(&at)
+    }
+
     pub fn checkout(&self, at: &Frontiers) -> Result<String> {
         let vv = self.vector();
         if at.len() > vv.len()
@@ -407,6 +443,13 @@ impl Document {
         }
         isolated(|| {
             let view = self.doc.fork();
+            if view
+                .try_minimize_frontiers(at)
+                .map_err(|_| InvalidFrontiers)?
+                != *at
+            {
+                return Err(InvalidFrontiers);
+            }
             view.checkout(at).map_err(|_| InvalidFrontiers)?;
             project(&view)
         })

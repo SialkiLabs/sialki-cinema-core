@@ -9,38 +9,109 @@ use sialki_kernel::gates::{
     runner::{run_script_bytes, RunnerOutput},
 };
 use std::sync::{
-    mpsc::{sync_channel, SyncSender, TrySendError},
-    Mutex, OnceLock,
+    mpsc::{sync_channel, Receiver, SyncSender, TrySendError},
+    Mutex,
 };
+use std::thread::{self, JoinHandle, ThreadId};
+
+/// Each title occupies exactly one line. Compare the parser spans and text
+/// against the canonical map projection before admitting any body elements.
+pub(super) fn verify_projection(source: &str, titles: usize, body_start: usize) -> Result<()> {
+    let parsed = parse_fountain(source.as_bytes()).map_err(|_| InvalidDocument)?;
+    let mut offset = 0;
+    for (i, element) in parsed.elements.iter().enumerate() {
+        if i < titles {
+            if element.kind != Kind::Title
+                || element.line_start != i + 1
+                || element.line_end != i + 1
+                || element.byte_start != offset
+                || source.get(offset..element.byte_end) != Some(element.text.as_str())
+            {
+                return Err(InvalidDocument);
+            }
+            offset = element.byte_end + 1;
+        } else if element.kind == Kind::Title || element.byte_start < body_start {
+            return Err(InvalidDocument);
+        }
+    }
+    if parsed.elements.len() < titles || offset + usize::from(titles > 0) != body_start {
+        return Err(InvalidDocument);
+    }
+    Ok(())
+}
 
 struct Job {
     source: String,
     reply: SyncSender<Result<Vec<u8>>>,
 }
 
-fn renderer() -> Result<&'static SyncSender<Job>> {
-    static WORKER: OnceLock<Option<SyncSender<Job>>> = OnceLock::new();
-    WORKER
-        .get_or_init(|| {
-            let (tx, rx) = sync_channel::<Job>(1);
-            std::thread::Builder::new()
-                .name("studio-pdf".into())
-                .stack_size(4 * 1024 * 1024)
-                .spawn(move || {
-                    for job in rx {
-                        let result = std::panic::catch_unwind(|| {
-                            sialki_kernel::service::render_studio_pdf(job.source.as_bytes())
-                                .map_err(|e| Render(e.code))
-                        })
-                        .unwrap_or(Err(Worker));
-                        let _ = job.reply.send(result);
-                    }
+struct PdfWorker {
+    tx: SyncSender<Job>,
+    handle: JoinHandle<()>,
+}
+
+struct Renderer(Mutex<Option<PdfWorker>>);
+
+static RENDERER: Renderer = Renderer(Mutex::new(None));
+
+fn spawn_worker(rx: Receiver<Job>) -> std::io::Result<JoinHandle<()>> {
+    thread::Builder::new()
+        .name("studio-pdf".into())
+        .stack_size(4 * 1024 * 1024)
+        .spawn(move || {
+            for job in rx {
+                let result = std::panic::catch_unwind(|| {
+                    sialki_kernel::service::render_studio_pdf(job.source.as_bytes())
+                        .map_err(|e| Render(e.code))
                 })
-                .ok()?;
-            Some(tx)
+                .unwrap_or(Err(Worker));
+                let _ = job.reply.send(result);
+            }
         })
-        .as_ref()
-        .ok_or(Worker)
+}
+
+impl Renderer {
+    // The worker never takes this mutex. Reap it before allowing a replacement.
+    fn retire(slot: &mut Option<PdfWorker>) {
+        if let Some(PdfWorker { tx, handle }) = slot.take() {
+            drop(tx);
+            let _ = handle.join();
+        }
+    }
+
+    fn submit(
+        &self,
+        job: Job,
+        spawn: impl FnOnce(Receiver<Job>) -> std::io::Result<JoinHandle<()>>,
+    ) -> Result<ThreadId> {
+        let mut slot = self.0.lock().map_err(|_| Worker)?;
+        if slot.is_none() {
+            let (tx, rx) = sync_channel(1);
+            let handle = spawn(rx).map_err(|_| Worker)?;
+            *slot = Some(PdfWorker { tx, handle });
+        }
+        let worker = slot.as_ref().ok_or(Worker)?;
+        match worker.tx.try_send(job) {
+            Ok(()) => Ok(worker.handle.thread().id()),
+            Err(TrySendError::Full(_)) => Err(Busy),
+            Err(TrySendError::Disconnected(_)) => {
+                Self::retire(&mut slot);
+                Err(Worker)
+            }
+        }
+    }
+
+    fn receive(&self, id: ThreadId, rx: Receiver<Result<Vec<u8>>>) -> Result<Vec<u8>> {
+        if let Ok(result) = rx.recv() {
+            return result;
+        }
+        let mut slot = self.0.lock().map_err(|_| Worker)?;
+        // A delayed failure from an older request must leave a replacement alive.
+        if slot.as_ref().is_some_and(|w| w.handle.thread().id() == id) {
+            Self::retire(&mut slot);
+        }
+        Err(Worker)
+    }
 }
 
 pub struct Studio(Mutex<Document>);
@@ -132,15 +203,103 @@ impl Studio {
 
     pub fn pdf(&self) -> Result<Vec<u8>> {
         let (reply, rx) = sync_channel(1);
-        renderer()?
-            .try_send(Job {
+        let id = RENDERER.submit(
+            Job {
                 source: self.fountain()?,
                 reply,
+            },
+            spawn_worker,
+        )?;
+        RENDERER.receive(id, rx)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request() -> (Job, Receiver<Result<Vec<u8>>>) {
+        let (reply, rx) = sync_channel(1);
+        (
+            Job {
+                source: String::new(),
+                reply,
+            },
+            rx,
+        )
+    }
+
+    fn echo(rx: Receiver<Job>) -> std::io::Result<JoinHandle<()>> {
+        thread::Builder::new().spawn(move || {
+            for job in rx {
+                job.reply.send(Ok(job.source.into_bytes())).unwrap();
+            }
+        })
+    }
+
+    #[test]
+    fn transient_spawn_failure_allows_retry() {
+        let renderer = Renderer(Mutex::new(None));
+        assert_eq!(
+            renderer.submit(request().0, |_| Err(std::io::Error::other("spawn failed"))),
+            Err(Worker)
+        );
+        let (job, rx) = request();
+        let id = renderer.submit(job, echo).unwrap();
+        assert_eq!(renderer.receive(id, rx), Ok(vec![]));
+    }
+
+    #[test]
+    fn disconnected_worker_is_reaped_before_replacement() {
+        let renderer = Renderer(Mutex::new(None));
+        let (done, exited) = sync_channel(1);
+        let (job, lost) = request();
+        let old = renderer
+            .submit(job, |rx| {
+                thread::Builder::new().spawn(move || {
+                    drop(rx.recv().unwrap());
+                    drop(rx);
+                    done.send(()).unwrap();
+                })
             })
-            .map_err(|e| match e {
-                TrySendError::Full(_) => Busy,
-                TrySendError::Disconnected(_) => Worker,
-            })?;
-        rx.recv().map_err(|_| Worker)?
+            .unwrap();
+        exited.recv().unwrap();
+        assert_eq!(renderer.submit(request().0, echo), Err(Worker));
+        let (job, rx) = request();
+        let new = renderer.submit(job, echo).unwrap();
+        assert_ne!(old, new);
+        assert_eq!(renderer.receive(old, lost), Err(Worker));
+        assert_eq!(renderer.receive(new, rx), Ok(vec![]));
+        let (job, rx) = request();
+        assert_eq!(renderer.submit(job, echo), Ok(new));
+        assert_eq!(renderer.receive(new, rx), Ok(vec![]));
+    }
+
+    #[test]
+    fn one_active_one_queued_and_lost_replies_allow_retry() {
+        let renderer = Renderer(Mutex::new(None));
+        let (started, running) = sync_channel(1);
+        let (stop, wait) = sync_channel(1);
+        let (job, first) = request();
+        let id = renderer
+            .submit(job, |rx| {
+                thread::Builder::new().spawn(move || {
+                    let _active = rx.recv().unwrap();
+                    started.send(()).unwrap();
+                    wait.recv().unwrap();
+                })
+            })
+            .unwrap();
+        running.recv().unwrap();
+        let (job, second) = request();
+        assert_eq!(renderer.submit(job, echo), Ok(id));
+        assert_eq!(renderer.submit(request().0, echo), Err(Busy));
+        stop.send(()).unwrap();
+        assert_eq!(renderer.receive(id, first), Err(Worker));
+        let (job, rx) = request();
+        let new = renderer.submit(job, echo).unwrap();
+        assert_ne!(new, id);
+        assert_eq!(renderer.receive(id, second), Err(Worker));
+        assert_eq!(renderer.receive(new, rx), Ok(vec![]));
     }
 }
