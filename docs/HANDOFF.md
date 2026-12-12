@@ -46,6 +46,20 @@ All 124 tests and subtests passed with no skips or cached results. Each
 Go release imported only `kernel32.dll`. Race tests run in CI. The
 oracle was clean at `083c784`.
 
+Implementation `d66e6089cda082253551f815cbeaa67fc329962e` passed
+[CI run 49009001734](https://github.com/SialkiLabs/sialki-cinema-core/actions/runs/49009001734).
+Verified with `gh run watch 49009001734 --exit-status --interval 30`
+and `gh run view 49009001734 --log`. Both `go test -count=1 -v ./...`
+and `go test -race -count=1 -v ./...` passed the release dependency
+checks for all four binaries on each runner. The logs showed zero Rust
+ignores, Go skips or cached Go results.
+
+| Runner | Rust | Pure Go | Go race |
+|---|---:|---:|---:|
+| Windows | 358 | 124 | 124 |
+| Ubuntu | 358 | 123 | 123 |
+| macOS | 358 | 127 | 127 |
+
 ## Phase 2 Step 1 | PDF export hardening
 
 The implementation at `19f292d` follows `653ec13`. It embeds Typst 0.15.1
