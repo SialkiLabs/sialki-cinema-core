@@ -10,7 +10,7 @@ import (
 )
 
 var full = errors.New("billing ledger capacity reached")
-var deadlines = []byte("retention-v1")
+var deadlines = []byte("retention")
 
 type policy struct {
 	prefix   string
@@ -21,7 +21,7 @@ type policy struct {
 var policies = []policy{
 	{"event/", 100000, 24*time.Hour + 10*time.Minute},
 	{"payment/", 250000, 400 * 24 * time.Hour},
-	{"pending/", 50000, 400 * 24 * time.Hour},
+	{"pending/", 50000, 0},
 	{"sub/", 100000, 0},
 }
 
@@ -119,25 +119,14 @@ func (w writer) prune() error {
 	return nil
 }
 
-// Give legacy entries a complete retention interval on first upgrade.
-func (w writer) initialize() error {
-	if w.Bucket.Bucket(deadlines) != nil {
-		return nil
-	}
-	meta, err := w.CreateBucket(deadlines)
+func createIndexes(b *bolt.Bucket) error {
+	meta, err := b.CreateBucket(deadlines)
 	if err != nil {
 		return err
 	}
 	for _, p := range policies {
-		prefix := []byte(p.prefix)
-		if _, err := meta.CreateBucket(prefix); err != nil {
+		if _, err := meta.CreateBucket([]byte(p.prefix)); err != nil {
 			return err
-		}
-		c := w.Cursor()
-		for k, _ := c.Seek(prefix); bytes.HasPrefix(k, prefix); k, _ = c.Next() {
-			if err := w.track(p, k, false); err != nil {
-				return err
-			}
 		}
 	}
 	return nil

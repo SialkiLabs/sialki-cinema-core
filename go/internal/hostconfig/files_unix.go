@@ -29,7 +29,7 @@ func trustedDirectory(dir *os.Root, info os.FileInfo, final bool) bool {
 }
 
 func privateDirectory(dir *os.Root, info os.FileInfo) bool {
-	return info.Mode().Perm() == 0o700 && checkDirectoryACL(dir, true)
+	return info.Mode() == os.ModeDir|0o700 && checkDirectoryACL(dir, true)
 }
 
 func regularConfig(_ *os.File, info os.FileInfo) bool {
@@ -40,7 +40,7 @@ func regularConfig(_ *os.File, info os.FileInfo) bool {
 func trustedConfig(file *os.File, info os.FileInfo) bool {
 	stat := info.Sys().(*syscall.Stat_t)
 	return stat.Uid == uint32(os.Geteuid()) && info.Mode().Perm()&0o022 == 0 &&
-		checkFileACL(file, false)
+		checkFileACL(file, true)
 }
 
 func openConfig(dir *os.Root, name string) (*os.File, error) {
@@ -52,8 +52,9 @@ func createPrivate(dir *os.Root, name string) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !checkFileACL(file, true) {
-		return nil, errors.Join(errors.New("private configuration file would inherit an ACL grant"),
+	info, err := file.Stat()
+	if err != nil || !regularConfig(file, info) || !privateFile(file, info) {
+		return nil, errors.Join(errors.New("unsafe private configuration mode, owner or ACL"), err,
 			file.Close(), dir.Remove(name))
 	}
 	return file, nil
@@ -85,8 +86,9 @@ func syncDirectory(dir *os.Root) error {
 	defer file.Close()
 	return file.Sync()
 }
+
 func privateFile(f *os.File, info os.FileInfo) bool {
-	return info.Mode() == 0600 && info.Sys().(*syscall.Stat_t).Uid == uint32(os.Geteuid()) && checkFileACL(f, true)
+	return info.Mode() == 0o600 && info.Sys().(*syscall.Stat_t).Uid == uint32(os.Geteuid()) && checkFileACL(f, true)
 }
 func openLedger(dir *os.Root, name string, create bool) (*os.File, error) {
 	flags := os.O_RDWR | unix.O_NOFOLLOW | unix.O_NONBLOCK

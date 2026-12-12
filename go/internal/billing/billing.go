@@ -25,7 +25,12 @@ const MaxBody = 256 << 10
 
 var idPattern = regexp.MustCompile("^[A-Za-z0-9_-]{1,160}$")
 var invalid = errors.New("invalid billing data")
-var ledger = []byte("billing-v1")
+var ledger = []byte("billing-v2")
+var metadata = []byte("metadata")
+var schemaVersion = []byte("schema_version")
+
+// ErrReconciliation is safe to display without exposing the ledger path.
+var ErrReconciliation = errors.New("billing requires schema version 2: reconcile authoritative Dodo Payments history into a fresh v2 ledger before starting the relay")
 
 type Config struct {
 	Business, Secret, Previous string
@@ -59,9 +64,18 @@ func Open(path string, c Config) (*Store, error) {
 		}
 		s.keys = append(s.keys, key)
 	}
-	file, err := hostconfig.OpenPrivate(path, "", true)
+	file, created, err := hostconfig.OpenPrivateLedger(path)
 	if err != nil {
 		return nil, err
+	}
+	// bbolt initializes any empty file. Only our exclusive create may do so.
+	info, err := file.Stat()
+	if err != nil || created != (info.Size() == 0) {
+		_ = file.Close()
+		if err != nil {
+			return nil, err
+		}
+		return nil, ErrReconciliation
 	}
 	// Hand bbolt the checked handle without a second path lookup.
 	db, err := bolt.Open(path, 0600, &bolt.Options{
@@ -73,24 +87,58 @@ func Open(path string, c Config) (*Store, error) {
 		return nil, err
 	}
 	s.db = db
-	err = db.Update(func(tx *bolt.Tx) error {
-		b, err := tx.CreateBucketIfNotExists(ledger)
-		if err != nil {
-			return err
-		}
-		if v := b.Get([]byte("business")); v != nil && string(v) != c.Business {
-			return invalid
-		}
-		if err := (writer{b, time.Now()}).initialize(); err != nil {
-			return err
-		}
-		return b.Put([]byte("business"), []byte(c.Business))
-	})
+	if created {
+		err = db.Update(func(tx *bolt.Tx) error { return initialize(tx, c.Business) })
+	} else {
+		err = db.View(func(tx *bolt.Tx) error { return validateLedger(tx, c.Business) })
+	}
 	if err != nil {
 		db.Close()
 		return nil, err
 	}
 	return s, nil
+}
+
+func initialize(tx *bolt.Tx, business string) error {
+	if k, _ := tx.Cursor().First(); k != nil {
+		return ErrReconciliation
+	}
+	meta, err := tx.CreateBucket(metadata)
+	if err != nil {
+		return err
+	}
+	if err := meta.Put(schemaVersion, []byte("2")); err != nil {
+		return err
+	}
+	if err := meta.Put([]byte("business"), []byte(business)); err != nil {
+		return err
+	}
+	b, err := tx.CreateBucket(ledger)
+	if err != nil {
+		return err
+	}
+	return createIndexes(b)
+}
+
+func validateLedger(tx *bolt.Tx, business string) error {
+	meta := tx.Bucket(metadata)
+	if meta == nil || string(meta.Get(schemaVersion)) != "2" {
+		return ErrReconciliation
+	}
+	if string(meta.Get([]byte("business"))) != business {
+		return invalid
+	}
+	b := tx.Bucket(ledger)
+	if b == nil || b.Bucket(deadlines) == nil {
+		return ErrReconciliation
+	}
+	for _, p := range policies {
+		idx := b.Bucket(deadlines).Bucket([]byte(p.prefix))
+		if idx == nil || idx.Sequence() > p.limit {
+			return ErrReconciliation
+		}
+	}
+	return nil
 }
 
 func (s *Store) Close() error { return s.db.Close() }

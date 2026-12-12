@@ -50,6 +50,9 @@ func checkFileACL(file *os.File, private bool) bool {
 	if count > 128 || size != headerSize+int(count)*aceSize {
 		return false
 	}
+	if private {
+		return count == 0
+	}
 	// These XNU vnode rights can mutate data, delete entries, or change security.
 	const mutation = (1 << 2) | (1 << 4) | (1 << 5) | (1 << 6) |
 		(1 << 8) | (1 << 10) | (1 << 12) | (1 << 13) | (0xf << 21)
@@ -58,7 +61,7 @@ func checkFileACL(file *os.File, private bool) bool {
 		rights := binary.NativeEndian.Uint32(data[offset+20 : offset+24])
 		switch flags & 0xf {
 		case 1:
-			if private || rights&mutation != 0 {
+			if rights&mutation != 0 {
 				return false
 			}
 		case 2:

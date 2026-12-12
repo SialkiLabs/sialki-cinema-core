@@ -1,14 +1,18 @@
 package billing
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
-	"github.com/sialki-labs/sialki-cinema-core/go/internal/hostconfig"
-	bolt "go.etcd.io/bbolt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/sialki-labs/sialki-cinema-core/go/internal/hostconfig"
+	bolt "go.etcd.io/bbolt"
 )
 
 func TestRenewalCorrelation(t *testing.T) {
@@ -114,9 +118,73 @@ func TestCapacityRollback(t *testing.T) {
 		})
 	}
 }
+func TestPendingDenialsSurviveAgeAndCapacity(t *testing.T) {
+	path := filepath.Join(privateDir(t), "db")
+	s := openTest(t, path)
+	at := time.Now().Add(-401 * 24 * time.Hour)
+	denied, err := at.MarshalBinary()
+	if err != nil {
+		t.Fatal(err)
+	}
+	update(t, s, func(b *bolt.Bucket) error {
+		w := writer{b, at}
+		if err := transition(w, "sub", at.Add(-time.Minute), time.Now().Add(time.Hour)); err != nil {
+			return err
+		}
+		for i := range 50000 {
+			if err := w.write(fmt.Appendf(nil, "pending/pay%05d", i), denied); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s = openTest(t, path)
+	overflow := payload("refund.succeeded", time.Now(), "")
+	deliver(t, s, request("overflow", overflow, key, 0), 503)
+	update(t, s, func(b *bolt.Bucket) error {
+		if b.Get([]byte("event/overflow")) != nil || b.Get([]byte("pending/pay")) != nil {
+			t.Fatal("overflow committed")
+		}
+		return nil
+	})
+	if !s.Active("sub") {
+		t.Fatal("unlinked refund changed access")
+	}
+	link := strings.Replace(payload("payment.succeeded", at, "sub"), `"pay"`, `"pay00000"`, 1)
+	deliver(t, s, request("link", link, key, 0), 200)
+	if s.Active("sub") {
+		t.Fatal("old refund failed to revoke access")
+	}
+	deliver(t, s, request("overflow", overflow, key, 0), 200)
+	update(t, s, func(b *bolt.Bucket) error {
+		if b.Get([]byte("pending/pay00000")) != nil || b.Get([]byte("pending/pay")) == nil ||
+			b.Bucket(deadlines).Bucket([]byte("pending/")).Sequence() != 50000 {
+			t.Fatal("reconciliation must release exactly one slot")
+		}
+		return nil
+	})
+}
+
+func requireV2(t *testing.T, s *Store) {
+	t.Helper()
+	if err := s.db.View(func(tx *bolt.Tx) error {
+		m := tx.Bucket([]byte("metadata"))
+		if m == nil || string(m.Get([]byte("schema_version"))) != "2" {
+			return errors.New("missing v2 marker")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestLiveSnapshot(t *testing.T) {
 	dir := privateDir(t)
 	s := openTest(t, filepath.Join(dir, "db"))
+	requireV2(t, s)
 	at := time.Now().Add(-time.Minute)
 	raw := payload("subscription.renewed", at, "sub")
 	deliver(t, s, request("renew", raw, key, 300), 200)
@@ -130,6 +198,7 @@ func TestLiveSnapshot(t *testing.T) {
 		t.Fatal(err, closeErr)
 	}
 	copyStore := openTest(t, path)
+	requireV2(t, copyStore)
 	deliver(t, copyStore, request("renew", raw, key, 0), 200)
 	deny := payload("refund.succeeded", at, "")
 	deliver(t, copyStore, request("renew", deny, key, 0), 400)
@@ -141,37 +210,103 @@ func TestLiveSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	reopened := openTest(t, path)
+	requireV2(t, reopened)
 	deliver(t, reopened, request("late", raw, key, 0), 200)
 	if reopened.Active("sub") || !s.Active("sub") {
 		t.Fatal("snapshot ordering or isolation")
 	}
 }
-func TestUpgradeAndConcurrentPause(t *testing.T) {
-	path := filepath.Join(privateDir(t), "legacy")
+func TestRefuseUnreconciledLedgers(t *testing.T) {
+	for _, version := range []string{"empty", "unversioned", "1", "3", "missing index"} {
+		t.Run(version, func(t *testing.T) {
+			path := filepath.Join(privateDir(t), "db")
+			if version == "empty" {
+				f, err := hostconfig.OpenPrivate(path, "", true)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := f.Close(); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				s := openTest(t, path)
+				deliver(t, s, request("active", payload("subscription.active", time.Now(), "sub"), key, 0), 200)
+				update(t, s, func(b *bolt.Bucket) error {
+					tx := b.Tx()
+					switch version {
+					case "missing index":
+						return b.DeleteBucket(deadlines)
+					case "unversioned":
+						old, err := tx.CreateBucket([]byte("billing-v1"))
+						if err != nil {
+							return err
+						}
+						if err := old.Put([]byte("business"), []byte("bus")); err != nil {
+							return err
+						}
+						for _, k := range []string{"sub/sub", "event/active"} {
+							if err := old.Put([]byte(k), bytes.Clone(b.Get([]byte(k)))); err != nil {
+								return err
+							}
+						}
+						if err := tx.DeleteBucket(ledger); err != nil {
+							return err
+						}
+						return tx.DeleteBucket(metadata)
+					default:
+						return tx.Bucket(metadata).Put(schemaVersion, []byte(version))
+					}
+				})
+				if err := s.Close(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			store, err := Open(path, Config{Business: "bus", Secret: encoded(key)})
+			if store != nil {
+				store.Close()
+				t.Fatal("unsafe ledger opened")
+			}
+			if !errors.Is(err, ErrReconciliation) || !strings.Contains(err.Error(), "Dodo Payments") {
+				t.Fatalf("expected reconciliation instructions, got %v", err)
+			}
+			if after, err := os.ReadFile(path); err != nil || !bytes.Equal(before, after) {
+				t.Fatal("refused ledger was modified", err)
+			}
+		})
+	}
+}
+
+func TestV2RestartAndConcurrentPause(t *testing.T) {
+	path := filepath.Join(privateDir(t), "db")
 	s := openTest(t, path)
+	requireV2(t, s)
 	at := time.Now().Add(-time.Minute)
 	raw := payload("subscription.active", at, "sub")
-	deliver(t, s, request("legacy", raw, key, 0), 200)
-	update(t, s, func(b *bolt.Bucket) error { return b.DeleteBucket(deadlines) })
+	deliver(t, s, request("first", raw, key, 0), 200)
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	upgraded := openTest(t, path)
-	deliver(t, upgraded, request("legacy", payload("subscription.paused", at, "sub"), key, 0), 400)
-	if !upgraded.Active("sub") {
+	s = openTest(t, path)
+	requireV2(t, s)
+	deliver(t, s, request("first", payload("subscription.paused", at, "sub"), key, 0), 400)
+	if !s.Active("sub") {
 		t.Fatal("lost grant")
 	}
 	var group sync.WaitGroup
 	for _, kind := range []string{"paused", "unpaused"} {
 		group.Go(func() {
-			deliver(t, upgraded, request(kind, payload("subscription."+kind, at.Add(time.Second), "sub"), key, 0), 200)
+			deliver(t, s, request(kind, payload("subscription."+kind, at.Add(time.Second), "sub"), key, 0), 200)
 		})
 	}
 	group.Wait()
-	if upgraded.Active("sub") {
+	if s.Active("sub") {
 		t.Fatal("denial lost")
 	}
-	update(t, upgraded, func(b *bolt.Bucket) error {
+	update(t, s, func(b *bolt.Bucket) error {
 		for i, p := range policies {
 			if b.Bucket(deadlines).Bucket([]byte(p.prefix)).Sequence() != []uint64{3, 1, 0, 1}[i] {
 				t.Fatal(p.prefix)

@@ -44,6 +44,9 @@ func run(ctx context.Context) error {
 		return errors.New("invalid listener or configuration")
 	}
 	store, err := billing.Open(cfg.Ledger, cfg.Billing)
+	if errors.Is(err, billing.ErrReconciliation) {
+		return billing.ErrReconciliation
+	}
 	if err != nil {
 		return errors.New("billing unavailable")
 	}
