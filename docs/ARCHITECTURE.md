@@ -1,9 +1,8 @@
 # SIALKI Cinema Core Architecture
 
 Phase 1 Step 3 was cleared at `563763c`.
-Phase 1 Step 4 clearance fixes are in `ea696cc`. See
-[HANDOFF.md](HANDOFF.md) for the verification record and read only
-signoff gate.
+Phase 1 Step 4 clearance fixes are in `ea696cc` and `a666fc3`.
+See [HANDOFF.md](HANDOFF.md) for the verification record.
 
 ## ADR Summary
 
@@ -190,9 +189,11 @@ and `seat-revoke` use the private control endpoint.
 operator state paths must be absolute and disjoint. Provision the
 private state with `sialki-kerneld --provision-state <path>` before
 connecting a host. The installer checks permissions on existing
-ancestors and compares directory identities. For a missing workspace
-suffix, it compares the remaining path components and folds case on
-macOS and Windows. By default the executables are
+ancestors and compares directory identities. Below a shared directory,
+it rejects either remaining path if it is a component prefix of the
+other. For missing workspace paths on macOS and Windows, the comparison
+folds case even on volumes that distinguish `STATE` from `state`.
+By default the executables are
 resolved beside `sialki` and `sialki-mcp`. Use `--gateway` and `--kernel`
 for another layout.
 
@@ -230,7 +231,9 @@ settings, and `--remove` or `--uninstall` to remove the cinema entry.
 `--config-path` selects an isolated file for one host. The writers
 refuse malformed documents and redirected paths. OpenCode distinguishes
 a server named `servers` from a nested server map and refuses ambiguous
-layouts. Codex edits the managed TOML byte spans and rejects constructs
+layouts. An absent `mcp` key allows V2 creation. An empty `mcp` object
+provides no evidence of the layout, so the installer refuses the edit.
+Codex edits the managed TOML byte spans and rejects constructs
 that require rewriting unrelated content. Repeating a completed operation
 leaves the resulting file untouched.
 
@@ -250,6 +253,9 @@ their usual flags. The Windows import check allows the operating system
 synchronization API set `api-ms-win-core-synch-l1-2-0.dll`. It enumerates
 DLL names from both the regular and delay import descriptors, including
 DLLs referenced only by ordinal, and rejects names outside the allowlist.
+Before reading either table, the check verifies that the entire declared
+range fits the mapped section and that the last byte exists in the file.
+An early terminator cannot hide a truncated directory.
 
 Windows host configuration tests use the temporary directory when it
 passes the production directory checks and try the user profile when it
@@ -260,7 +266,16 @@ and verifies that configuration is refused before any file is written.
 Process tests read each generated config, negotiate MCP `2026-07-28`,
 discover the 12 tools and run a project session against the real daemon.
 
-The six clearance fixes landed in `ea696cc`. The native matrix in
+The final Step 4 changes from `b3bb809950cc79fc28d2c3b3413dc37781bbee22`
+through `a666fc3479e2c38a6e5bae18eedef3966d4d3e5d` passed
+[CI run 48974202745](https://github.com/SialkiLabs/sialki-cinema-core/actions/runs/48974202745).
+Each platform passed 328 Rust tests. In each of the pure Go and race
+suites, Windows passed 43 tests and 53 subtests, Ubuntu passed 42 and 53,
+and macOS passed 43 and 56. Every suite exercised all 16 host and
+transport combinations. No Rust tests were ignored, no Go tests were
+skipped and no Go test results came from cache.
+
+The initial clearance fixes landed in `ea696cc`. The native matrix in
 [CI run 48971515867](https://github.com/SialkiLabs/sialki-cinema-core/actions/runs/48971515867)
 passed on Windows, Ubuntu and macOS. Each platform exercised all 16
 host and transport combinations in both Go suites. The logs confirm

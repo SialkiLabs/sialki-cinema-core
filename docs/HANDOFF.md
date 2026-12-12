@@ -5,6 +5,69 @@ Cold resume entry point. Read [AGENTS.md](../AGENTS.md) (six laws) and
 
 ## Current State (2026-12-12)
 
+The final Phase 1 Step 4 changes on `main` are in
+`a666fc3479e2c38a6e5bae18eedef3966d4d3e5d`, based on
+`b3bb809950cc79fc28d2c3b3413dc37781bbee22`. The scope is limited to
+three residual findings and their regression tests.
+
+* **2. State separation.** Compare the suffixes below a verified shared
+  directory in both directions. The test supplies the unresolved
+  components directly so filesystem case handling cannot mask a failure.
+* **4. OpenCode.** An existing empty `mcp` object stops dry run and apply
+  without changing the file or creating a backup. A missing key permits
+  V2 creation and preserves unrelated settings.
+* **6. Windows imports.** Validate the full regular and delay directory
+  ranges against mapped and available file data before reading descriptors.
+  Synthetic images exercise the release allowlist separately for each
+  prohibited DLL and cover early terminators and exact section boundaries.
+
+### Local verification on Windows
+
+The run used the default `TEMP`, `CI=true` and `CGO_ENABLED=0`. The
+commands below ran from the repository root unless a directory is given.
+
+| Command | Observed result |
+|---|---|
+| `buf lint` and `buf generate` in `proto/`, then `git status --porcelain --untracked-files=all -- proto crates/sialki-proto/src/gen go/gen` | Passed with zero tracked or untracked drift |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` | Passed |
+| `CI=true cargo test --workspace --locked` | 328 passed, zero failures or ignores |
+| `cargo build-kernel-release-windows` | Passed with static CRT |
+| `go vet ./...` and `go build ./...` in `go/` | Passed |
+| `go list -deps -f '{{if .CgoFiles}}{{.ImportPath}}{{end}}' ./...` in `go/` | Zero packages with cgo files |
+| `go build -trimpath -o "$env:SIALKI_TEST_GATEWAY" ./cmd/sialki-mcp` and `go build -trimpath -o "$env:SIALKI_TEST_CLI" ./cmd/sialki` in `go/` | Passed. Each Go binary imported only `kernel32.dll` |
+| `go test -count=1 -v ./...` in `go/` | 43 tests and 53 subtests passed, all 16 host and transport cases ran, zero skips or cached results |
+
+`SIALKI_TEST_KERNEL` pointed to
+`target/x86_64-pc-windows-msvc/release/sialki-kerneld.exe`.
+`SIALKI_TEST_GATEWAY` and `SIALKI_TEST_RELEASE_GATEWAY` both pointed to
+`target/release/sialki-mcp.exe`. `SIALKI_TEST_CLI` pointed to
+`target/release/sialki.exe`. All four values used absolute paths.
+
+### Final Phase 1 Step 4 CI verification
+
+[CI run 48974202745](https://github.com/SialkiLabs/sialki-cinema-core/actions/runs/48974202745)
+passed on `main` for `a666fc3479e2c38a6e5bae18eedef3966d4d3e5d`.
+Each job passed Buf lint, the generated code drift check, Clippy, Rust
+tests, pure Go vet and build, release packaging and both Go test modes.
+
+| Platform | CI job | Rust tests | Pure Go tests and subtests | Go race tests and subtests |
+|---|---:|---:|---:|---:|
+| `windows-latest` | `150631722589` | 328 | 43 + 53 | 43 + 53 |
+| `ubuntu-latest` | `150631722789` | 328 | 42 + 53 | 42 + 53 |
+| `macos-latest` | `150631722776` | 328 | 43 + 56 | 43 + 56 |
+
+Each job ran `go test -count=1 -v ./...` and
+`go test -race -count=1 -v ./...`. Each suite passed all 16 host and
+transport combinations and the four focused regression tests for
+suffix comparison, OpenCode layout, DLL rejection and PE bounds.
+The logs contain zero Rust ignores, Go skips or cached Go results.
+Only the race suite uses cgo. The oracle remained clean at
+`083c7841a0a905b2de27683a9f0d8d4b87904f88`.
+
+All six Step 4 findings are closed. Phase 2 has not started.
+
+## Earlier Phase 1 Step 4 clearance (2026-12-12)
+
 Phase 1 Step 4 clearance covers the six audit blockers reported
 against `ae88566486b48a79d20f74353fceece5b4442090`. The installer
 checks settings permissions, keeps private backups, validates workspace
@@ -56,7 +119,7 @@ The Windows regressions exercised the settings DACL and both PE import
 tables. The macOS regressions exercised both writable ACL refusal
 and refusal of inherited read grants on private files.
 
-Phase 2 waits for the founder's final read only signoff on `main`.
+The subsequent review of `ae88566..b3bb809` reopened findings 2, 4 and 6.
 
 ## Initial Phase 1 Step 4 verification (2026-12-12)
 
@@ -915,8 +978,7 @@ freeze outranks the dash law for fixtures.
 
 ## Next Concrete Step
 
-Review the Step 4 clearance diff on `main` and record the founder's
-final read only signoff before starting Phase 2.
+Wait for the founder to authorize the first Phase 2 task.
 Live blind host confinement requires approval and provisioning of an
 external attester. Until that evidence is available, finding submission
 fails closed. The deferred dispatch, production plan, closure, standalone
