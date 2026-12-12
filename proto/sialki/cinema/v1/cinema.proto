@@ -90,6 +90,7 @@ message GateViolation {
   string message = 3;
   uint32 line = 4;
   uint32 column = 5;
+  uint32 line_end = 6;
 }
 
 // Aggregated deterministic gate report. report_sha256 is the RFC 8785
@@ -423,3 +424,47 @@ message SeatRevokeResult {}
 message PingRequest {}
 
 message PingResult {}
+
+// Local Studio commands use decimal peer IDs to preserve all 64 bits.
+message StudioPoint {
+  string peer = 1;
+  int32 counter = 2;
+}
+
+message StudioBlock {
+  string id = 1;
+  string source = 2;
+}
+
+message StudioDocument {
+  map<string, string> titles = 1;
+  repeated StudioBlock blocks = 2;
+  string fountain = 3;
+  string peer = 4;
+  PrivacyMode privacy = 5;
+  uint32 source_bytes = 6;
+  uint32 block_count = 7;
+  string vector_sha256 = 8;
+  string vector_base64 = 9;
+}
+
+message StudioRequest {
+  string revision = 1;
+  string source = 2;
+  string key = 3;
+  string id = 4;
+  uint32 index = 5;
+  string envelope_base64 = 6;
+  repeated StudioPoint points = 7;
+  string format = 8;
+}
+
+message StudioResponse {
+  StudioDocument document = 1;
+  GateReport report = 2;
+  repeated StudioPoint points = 3;
+  string preview = 4;
+  string artifact_base64 = 5;
+  string sha256 = 6;
+  uint32 page_count = 7;
+}

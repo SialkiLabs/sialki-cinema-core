@@ -40,9 +40,11 @@ pub(super) fn verify_projection(source: &str, titles: usize, body_start: usize) 
     Ok(())
 }
 
+type PrintResult = Result<(Vec<u8>, usize)>;
+
 struct Job {
     source: String,
-    reply: SyncSender<Result<Vec<u8>>>,
+    reply: SyncSender<PrintResult>,
 }
 
 struct PdfWorker {
@@ -61,7 +63,7 @@ fn spawn_worker(rx: Receiver<Job>) -> std::io::Result<JoinHandle<()>> {
         .spawn(move || {
             for job in rx {
                 let result = std::panic::catch_unwind(|| {
-                    sialki_kernel::service::render_studio_pdf(job.source.as_bytes())
+                    sialki_kernel::service::studio_print(job.source.as_bytes())
                         .map_err(|e| Render(e.code))
                 })
                 .unwrap_or(Err(Worker));
@@ -101,7 +103,7 @@ impl Renderer {
         }
     }
 
-    fn receive(&self, id: ThreadId, rx: Receiver<Result<Vec<u8>>>) -> Result<Vec<u8>> {
+    fn receive(&self, id: ThreadId, rx: Receiver<PrintResult>) -> PrintResult {
         if let Ok(result) = rx.recv() {
             return result;
         }
@@ -201,7 +203,16 @@ impl Studio {
         Ok((ast, report))
     }
 
+    pub fn view<T>(&self, read: impl FnOnce(&Document) -> Result<T>) -> Result<T> {
+        let doc = self.0.lock().map_err(|_| Worker)?;
+        read(&doc)
+    }
+
     pub fn pdf(&self) -> Result<Vec<u8>> {
+        self.print().map(|(pdf, _)| pdf)
+    }
+
+    pub fn print(&self) -> PrintResult {
         let (reply, rx) = sync_channel(1);
         let id = RENDERER.submit(
             Job {
@@ -218,7 +229,7 @@ impl Studio {
 mod tests {
     use super::*;
 
-    fn request() -> (Job, Receiver<Result<Vec<u8>>>) {
+    fn request() -> (Job, Receiver<PrintResult>) {
         let (reply, rx) = sync_channel(1);
         (
             Job {
@@ -232,7 +243,7 @@ mod tests {
     fn echo(rx: Receiver<Job>) -> std::io::Result<JoinHandle<()>> {
         thread::Builder::new().spawn(move || {
             for job in rx {
-                job.reply.send(Ok(job.source.into_bytes())).unwrap();
+                job.reply.send(Ok((job.source.into_bytes(), 1))).unwrap();
             }
         })
     }
@@ -246,7 +257,7 @@ mod tests {
         );
         let (job, rx) = request();
         let id = renderer.submit(job, echo).unwrap();
-        assert_eq!(renderer.receive(id, rx), Ok(vec![]));
+        assert_eq!(renderer.receive(id, rx), Ok((vec![], 1)));
     }
 
     #[test]
@@ -269,10 +280,10 @@ mod tests {
         let new = renderer.submit(job, echo).unwrap();
         assert_ne!(old, new);
         assert_eq!(renderer.receive(old, lost), Err(Worker));
-        assert_eq!(renderer.receive(new, rx), Ok(vec![]));
+        assert_eq!(renderer.receive(new, rx), Ok((vec![], 1)));
         let (job, rx) = request();
         assert_eq!(renderer.submit(job, echo), Ok(new));
-        assert_eq!(renderer.receive(new, rx), Ok(vec![]));
+        assert_eq!(renderer.receive(new, rx), Ok((vec![], 1)));
     }
 
     #[test]
@@ -300,6 +311,6 @@ mod tests {
         let new = renderer.submit(job, echo).unwrap();
         assert_ne!(new, id);
         assert_eq!(renderer.receive(id, second), Err(Worker));
-        assert_eq!(renderer.receive(new, rx), Ok(vec![]));
+        assert_eq!(renderer.receive(new, rx), Ok((vec![], 1)));
     }
 }

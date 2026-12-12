@@ -57,6 +57,9 @@ pub enum Edit<'a> {
         index: usize,
         source: &'a str,
     },
+    Delete {
+        id: ContainerID,
+    },
     Move {
         id: ContainerID,
         to: usize,
@@ -235,6 +238,7 @@ fn apply(doc: &LoroDoc, edit: Edit<'_>) -> Result<()> {
                 .map_err(|_| Codec)?;
             t.insert(0, source).map_err(|_| Codec)?;
         }
+        Edit::Delete { id } => blocks.delete(locate(id)?, 1).map_err(|_| Codec)?,
         Edit::Move { id, to } => {
             if to >= blocks.len() {
                 return Err(InvalidPosition);
@@ -320,6 +324,31 @@ impl Document {
     pub fn frontiers(&self) -> Frontiers {
         self.doc.oplog_frontiers()
     }
+    pub fn peer(&self) -> u64 {
+        self.doc.peer_id()
+    }
+
+    pub fn blocks(&self) -> Result<Vec<(ContainerID, String)>> {
+        let list = self.doc.get_movable_list("blocks");
+        (0..list.len())
+            .map(|i| {
+                let t = text(list.get(i))?;
+                Ok((t.id(), plain(t)?))
+            })
+            .collect()
+    }
+
+    pub fn titles(&self) -> Result<std::collections::HashMap<String, String>> {
+        let map = self.doc.get_map("title");
+        map.keys()
+            .map(|key| {
+                let key = key.to_string();
+                let value = plain(text(map.get(&key))?)?;
+                Ok((key, value))
+            })
+            .collect()
+    }
+
     pub fn block_id(&self, index: usize) -> Result<ContainerID> {
         let list = self.doc.get_movable_list("blocks");
         if index >= list.len() {
@@ -342,7 +371,7 @@ impl Document {
                     Edit::Title { value, .. } => value.len(),
                     Edit::Insert { source, .. } => source.len(),
                     Edit::Splice { insert, .. } => insert.len(),
-                    Edit::Move { .. } => 0,
+                    Edit::Move { .. } | Edit::Delete { .. } => 0,
                 };
                 budget = budget.checked_sub(size).ok_or(BlobLimit)?;
                 apply(&stage, edit.clone())?;

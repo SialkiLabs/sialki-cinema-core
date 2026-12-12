@@ -11,5 +11,8 @@ plugins:
   - remote: buf.build/protocolbuffers/go
     out: ../go/gen
     opt: paths=source_relative
+  - remote: buf.build/bufbuild/es
+    out: ../packages/ui/src/gen
+    opt: target=ts
 inputs:
   - directory: .

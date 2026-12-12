@@ -15,7 +15,7 @@ pub(super) fn convert(raw: &[u8], source: &str, target: &str) -> Outcome<Vec<u8>
         return Err(capacity());
     }
     if target == "pdf" {
-        return render_pdf(raw, source);
+        return render_pdf(raw, source).map(|(bytes, _)| bytes);
     }
     let parsed = parse(raw, source)?;
     let artifact = if source == target {
@@ -83,7 +83,10 @@ fn capacity() -> sialki_proto::v1::KernelError {
 /// and explicit breaks, and it bounds the artifact at the PDF capacity instead
 /// of the draft capacity. Warn findings stay admissible because a stored draft
 /// may carry advisory camera notes.
-fn render_pdf(raw: &[u8], source: &str) -> Outcome<Vec<u8>> {
+pub(super) fn render_pdf(raw: &[u8], source: &str) -> Outcome<(Vec<u8>, usize)> {
+    if raw.len() > MAX_DRAFT_BYTES {
+        return Err(capacity());
+    }
     let parsed = parse(raw, source)?;
     if parsed
         .elements
@@ -106,7 +109,9 @@ fn render_pdf(raw: &[u8], source: &str) -> Outcome<Vec<u8>> {
     {
         return Err(problem("I-16", "The screenplay report did not pass"));
     }
-    sialki_pdf::render(&screenplay).map_err(|error| problem(error.code(), &error.to_string()))
+    sialki_pdf::render_inspected(&screenplay)
+        .map(|r| (r.pdf, r.page_count))
+        .map_err(|error| problem(error.code(), &error.to_string()))
 }
 
 fn print_screenplay(elements: &[SpannedElement]) -> Outcome<sialki_pdf::Screenplay> {

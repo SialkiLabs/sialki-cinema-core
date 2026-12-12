@@ -1,0 +1,18 @@
+[package]
+name = "sialki-desktop"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+tauri = { version = "=2.13.0", default-features = false, features = ["wry"] }
+sialki-crdt = { path = "../../../crates/sialki-crdt" }
+sialki-proto.workspace = true
+serde_json.workspace = true
+sialki-kernel.workspace = true
+prost.workspace = true
+getrandom = "0.4"
+base64 = "0.22"
+
+[build-dependencies]
+tauri-build = "=2.8.0"

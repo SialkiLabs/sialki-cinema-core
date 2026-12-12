@@ -44,6 +44,8 @@ pub struct GateViolation {
     pub line: u32,
     #[prost(uint32, tag="5")]
     pub column: u32,
+    #[prost(uint32, tag="6")]
+    pub line_end: u32,
 }
 /// Aggregated deterministic gate report. report_sha256 is the RFC 8785
 /// canonical JSON hash of the report body excluding the hash field itself.
@@ -534,6 +536,78 @@ pub struct PingRequest {
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct PingResult {
+}
+/// Local Studio commands use decimal peer IDs to preserve all 64 bits.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct StudioPoint {
+    #[prost(string, tag="1")]
+    pub peer: ::prost::alloc::string::String,
+    #[prost(int32, tag="2")]
+    pub counter: i32,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct StudioBlock {
+    #[prost(string, tag="1")]
+    pub id: ::prost::alloc::string::String,
+    #[prost(string, tag="2")]
+    pub source: ::prost::alloc::string::String,
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct StudioDocument {
+    #[prost(map="string, string", tag="1")]
+    pub titles: ::std::collections::HashMap<::prost::alloc::string::String, ::prost::alloc::string::String>,
+    #[prost(message, repeated, tag="2")]
+    pub blocks: ::prost::alloc::vec::Vec<StudioBlock>,
+    #[prost(string, tag="3")]
+    pub fountain: ::prost::alloc::string::String,
+    #[prost(string, tag="4")]
+    pub peer: ::prost::alloc::string::String,
+    #[prost(enumeration="PrivacyMode", tag="5")]
+    pub privacy: i32,
+    #[prost(uint32, tag="6")]
+    pub source_bytes: u32,
+    #[prost(uint32, tag="7")]
+    pub block_count: u32,
+    #[prost(string, tag="8")]
+    pub vector_sha256: ::prost::alloc::string::String,
+    #[prost(string, tag="9")]
+    pub vector_base64: ::prost::alloc::string::String,
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct StudioRequest {
+    #[prost(string, tag="1")]
+    pub revision: ::prost::alloc::string::String,
+    #[prost(string, tag="2")]
+    pub source: ::prost::alloc::string::String,
+    #[prost(string, tag="3")]
+    pub key: ::prost::alloc::string::String,
+    #[prost(string, tag="4")]
+    pub id: ::prost::alloc::string::String,
+    #[prost(uint32, tag="5")]
+    pub index: u32,
+    #[prost(string, tag="6")]
+    pub envelope_base64: ::prost::alloc::string::String,
+    #[prost(message, repeated, tag="7")]
+    pub points: ::prost::alloc::vec::Vec<StudioPoint>,
+    #[prost(string, tag="8")]
+    pub format: ::prost::alloc::string::String,
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct StudioResponse {
+    #[prost(message, optional, tag="1")]
+    pub document: ::core::option::Option<StudioDocument>,
+    #[prost(message, optional, tag="2")]
+    pub report: ::core::option::Option<GateReport>,
+    #[prost(message, repeated, tag="3")]
+    pub points: ::prost::alloc::vec::Vec<StudioPoint>,
+    #[prost(string, tag="4")]
+    pub preview: ::prost::alloc::string::String,
+    #[prost(string, tag="5")]
+    pub artifact_base64: ::prost::alloc::string::String,
+    #[prost(string, tag="6")]
+    pub sha256: ::prost::alloc::string::String,
+    #[prost(uint32, tag="7")]
+    pub page_count: u32,
 }
 /// Seat roles of the cinema council. Mirrors the golden oracle seat model
 /// (Seat 0 chair through Seat 4 preproduction) without copying oracle code.

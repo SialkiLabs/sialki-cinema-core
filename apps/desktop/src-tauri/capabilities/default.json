@@ -1,0 +1,26 @@
+{
+  "identifier": "default",
+  "description": "Studio commands for the local main window",
+  "windows": [
+    "main"
+  ],
+  "local": true,
+  "permissions": [
+    "allow-studio-status",
+    "allow-studio-load-fountain",
+    "allow-studio-get-document",
+    "allow-studio-upsert-title",
+    "allow-studio-insert-block",
+    "allow-studio-update-block",
+    "allow-studio-move-block",
+    "allow-studio-delete-block",
+    "allow-studio-validate",
+    "allow-studio-sync-export-snapshot",
+    "allow-studio-sync-export-updates",
+    "allow-studio-sync-import",
+    "allow-studio-history-frontiers",
+    "allow-studio-history-checkout",
+    "allow-studio-export-pdf",
+    "allow-studio-export-interchange"
+  ]
+}

@@ -33,6 +33,18 @@ pub fn render_studio_pdf(fountain: &[u8]) -> Result<Vec<u8>, KernelError> {
     interchange::convert(fountain, "fountain", "pdf")
 }
 
+pub fn studio_print(fountain: &[u8]) -> Outcome<(Vec<u8>, usize)> {
+    interchange::render_pdf(fountain, "fountain")
+}
+
+pub fn studio_export(fountain: &[u8], fdx: bool) -> Outcome<Vec<u8>> {
+    interchange::convert(fountain, "fountain", if fdx { "fdx" } else { "fountain" })
+}
+
+pub fn studio_report(output: crate::gates::runner::RunnerOutput) -> Outcome<GateReport> {
+    gate_report(output.checks, &output.candidate.content_sha256)
+}
+
 enum Dispatch {
     Complete(Box<Reply>),
     Packet(Box<blind::PacketWork>),
@@ -158,7 +170,18 @@ fn gate_report(checks: Vec<Finding>, sha: &str) -> Outcome<GateReport> {
             Status::Warn => CheckStatus::Warn,
             Status::Untested => CheckStatus::Untested,
         };
+        let (line, line_end) = item
+            .evidence
+            .iter()
+            .find_map(|s| {
+                let (span, _) = s.strip_prefix('L')?.split_once('@')?;
+                let (a, b) = span.split_once("-L")?;
+                Some((a.parse().ok()?, b.parse().ok()?))
+            })
+            .unwrap_or_default();
         report.checks.push(GateViolation {
+            line,
+            line_end,
             rule_id: item.rule,
             status: status as i32,
             message: item.message,
@@ -176,7 +199,7 @@ fn gate_report(checks: Vec<Finding>, sha: &str) -> Outcome<GateReport> {
         "exit_code": report.exit_code, "process_exit_code": report.process_exit_code,
         "checks": report.checks.iter().map(|row| json!({
             "rule_id": row.rule_id, "status": row.status, "message": row.message,
-            "line": row.line, "column": row.column
+            "line": row.line, "line_end": row.line_end, "column": row.column
         })).collect::<Vec<_>>(),
         "failure_count": report.failure_count, "blocked_count": report.blocked_count,
         "schema_version": report.schema_version, "engine_version": report.engine_version,

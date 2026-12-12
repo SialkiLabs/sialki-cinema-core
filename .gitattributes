@@ -9,3 +9,5 @@ testdata/golden-083c784/** -text
 *.jpg binary
 *.pdf binary
 *.fdx binary
+# protoc-gen-es emits a final separator after the service descriptor.
+packages/ui/src/gen/sialki/cinema/v1/cinema_pb.ts whitespace=-blank-at-eof
