@@ -30,11 +30,36 @@ func redirected(info os.FileInfo) bool {
 func syncDirectory(*os.Root) error { return nil }
 
 func trustedDirectory(dir *os.Root, _ os.FileInfo, final bool) bool {
+	mask := windows.ACCESS_MASK(changePermissions | deleteChild)
+	if final {
+		mask |= modifyContents
+	}
+	return checkDirectoryDACL(dir, mask, !final)
+}
+
+func privateDirectory(dir *os.Root, _ os.FileInfo) bool {
+	return checkDirectoryDACL(dir, changePermissions|deleteChild|
+		windows.FILE_GENERIC_READ|windows.FILE_GENERIC_WRITE|windows.FILE_GENERIC_EXECUTE|
+		windows.GENERIC_READ|windows.GENERIC_WRITE|windows.GENERIC_EXECUTE, false)
+}
+
+const (
+	deleteChild       = 0x40
+	changePermissions = windows.DELETE | windows.WRITE_DAC | windows.WRITE_OWNER | windows.GENERIC_ALL
+	modifyContents    = windows.FILE_WRITE_DATA | windows.FILE_APPEND_DATA | windows.FILE_WRITE_EA |
+		windows.FILE_WRITE_ATTRIBUTES | windows.GENERIC_WRITE
+)
+
+func checkDirectoryDACL(dir *os.Root, mask windows.ACCESS_MASK, ancestor bool) bool {
 	file, err := dir.Open(".")
 	if err != nil {
 		return false
 	}
 	defer file.Close()
+	return trustedDACL(file, mask, ancestor)
+}
+
+func trustedDACL(file *os.File, mask windows.ACCESS_MASK, ancestor bool) bool {
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
 		return false
@@ -47,8 +72,10 @@ func trustedDirectory(dir *os.Root, _ os.FileInfo, final bool) bool {
 			return true
 		}
 		switch sid.String() {
-		case "S-1-5-18", "S-1-5-32-544", "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464":
+		case "S-1-5-18", "S-1-5-32-544":
 			return true
+		case "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464":
+			return ancestor
 		}
 		return false
 	}
@@ -64,11 +91,6 @@ func trustedDirectory(dir *os.Root, _ os.FileInfo, final bool) bool {
 	acl, _, err := sd.DACL()
 	if err != nil || acl == nil {
 		return false
-	}
-	const fileDeleteChild = 0x40
-	mask := windows.ACCESS_MASK(windows.DELETE | windows.WRITE_DAC | windows.WRITE_OWNER | fileDeleteChild | windows.GENERIC_ALL)
-	if final {
-		mask |= windows.FILE_WRITE_DATA | windows.FILE_APPEND_DATA | windows.GENERIC_WRITE
 	}
 	for i := uint32(0); i < uint32(acl.AceCount); i++ {
 		var ace *windows.ACCESS_ALLOWED_ACE
@@ -86,11 +108,15 @@ func trustedDirectory(dir *os.Root, _ os.FileInfo, final bool) bool {
 	return true
 }
 
+func trustedConfig(file *os.File, _ os.FileInfo) bool {
+	return trustedDACL(file, changePermissions|modifyContents, false)
+}
+
 func regularConfig(file *os.File, info os.FileInfo) bool {
 	var handleInfo windows.ByHandleFileInformation
 	return info.Mode().IsRegular() &&
 		windows.GetFileInformationByHandle(windows.Handle(file.Fd()), &handleInfo) == nil &&
-		handleInfo.NumberOfLinks == 1
+		handleInfo.NumberOfLinks == 1 && handleInfo.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT == 0
 }
 
 func openConfig(dir *os.Root, name string) (*os.File, error) {

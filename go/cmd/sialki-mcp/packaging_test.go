@@ -1,10 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"debug/buildinfo"
 	"debug/elf"
 	"debug/macho"
 	"debug/pe"
+	"encoding/binary"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -71,20 +74,7 @@ func binaryLibraries(path string) ([]string, error) {
 			return nil, err
 		}
 		defer file.Close()
-		symbols, err := file.ImportedSymbols()
-		if err != nil {
-			return nil, err
-		}
-		var libs []string
-		for _, symbol := range symbols {
-			_, lib, ok := strings.Cut(symbol, ":")
-			if !ok || lib == "" {
-				return nil, fmt.Errorf("invalid Windows import %q", symbol)
-			}
-			libs = append(libs, strings.ToLower(lib))
-		}
-		slices.Sort(libs)
-		return slices.Compact(libs), nil
+		return windowsImports(file)
 	case "darwin":
 		file, err := macho.Open(path)
 		if err != nil {
@@ -99,6 +89,142 @@ func binaryLibraries(path string) ([]string, error) {
 		}
 		defer file.Close()
 		return file.ImportedLibraries()
+	}
+}
+
+// Read the DLL names from both descriptor tables. The thunk contents do
+// not affect the dependency, including when every import uses an ordinal.
+func windowsImports(file *pe.File) ([]string, error) {
+	var directories [16]pe.DataDirectory
+	var count uint32
+	var imageBase uint64
+	switch header := file.OptionalHeader.(type) {
+	case *pe.OptionalHeader32:
+		directories, count, imageBase = header.DataDirectory, header.NumberOfRvaAndSizes, uint64(header.ImageBase)
+	case *pe.OptionalHeader64:
+		directories, count, imageBase = header.DataDirectory, header.NumberOfRvaAndSizes, header.ImageBase
+	default:
+		return nil, errors.New("Windows image has no PE optional header")
+	}
+	var libs []string
+	for _, table := range []struct {
+		index      uint32
+		width      uint32
+		nameOffset int
+		delay      bool
+	}{{1, 20, 12, false}, {13, 32, 4, true}} {
+		if count <= table.index {
+			continue
+		}
+		dir := directories[table.index]
+		if dir == (pe.DataDirectory{}) {
+			continue
+		}
+		if dir.VirtualAddress == 0 || uint64(dir.VirtualAddress)+uint64(dir.Size) > 1<<32 {
+			return nil, fmt.Errorf("invalid PE import directory %d range", table.index)
+		}
+		var descriptor, terminator [32]byte
+		terminated := false
+		for n := uint32(0); n < min(dir.Size/table.width, 4096); n++ {
+			record := descriptor[:table.width]
+			if err := readImageRVA(file, dir.VirtualAddress+n*table.width, record); err != nil {
+				return nil, err
+			}
+			if bytes.Equal(record, terminator[:table.width]) {
+				terminated = true
+				break
+			}
+			name := binary.LittleEndian.Uint32(record[table.nameOffset:])
+			if table.delay {
+				switch binary.LittleEndian.Uint32(record) {
+				case 0:
+					if uint64(name) <= imageBase {
+						return nil, errors.New("invalid PE delay import name address")
+					}
+					name = uint32(uint64(name) - imageBase)
+				case 1:
+				default:
+					return nil, errors.New("invalid PE delay import attributes")
+				}
+			}
+			lib, err := readImportName(file, name)
+			if err != nil {
+				return nil, err
+			}
+			libs = append(libs, strings.ToLower(lib))
+		}
+		if !terminated {
+			return nil, fmt.Errorf("unterminated PE import directory %d", table.index)
+		}
+	}
+	slices.Sort(libs)
+	return slices.Compact(libs), nil
+}
+
+func imageSection(file *pe.File, rva uint32) (*pe.Section, uint32) {
+	for _, section := range file.Sections {
+		if rva >= section.VirtualAddress && rva-section.VirtualAddress < section.Size {
+			return section, rva - section.VirtualAddress
+		}
+	}
+	return nil, 0
+}
+
+func readImageRVA(file *pe.File, rva uint32, data []byte) error {
+	section, offset := imageSection(file, rva)
+	if section == nil || uint64(len(data)) > uint64(section.Size-offset) {
+		return fmt.Errorf("unmapped PE import descriptor at RVA %#x", rva)
+	}
+	_, err := section.ReadAt(data, int64(offset))
+	return err
+}
+
+func readImportName(file *pe.File, rva uint32) (string, error) {
+	section, offset := imageSection(file, rva)
+	if rva == 0 || section == nil {
+		return "", fmt.Errorf("unmapped PE import name at RVA %#x", rva)
+	}
+	var raw [256]byte
+	data := raw[:min(uint32(len(raw)), section.Size-offset)]
+	if _, err := section.ReadAt(data, int64(offset)); err != nil {
+		return "", err
+	}
+	end := bytes.IndexByte(data, 0)
+	if end <= 0 {
+		return "", fmt.Errorf("invalid PE import name at RVA %#x", rva)
+	}
+	return string(data[:end]), nil
+}
+
+func TestWindowsImportsIncludeOrdinalAndDelayDescriptors(t *testing.T) {
+	const rva = 0x1000
+	data := make([]byte, 512)
+	// A regular descriptor references a thunk that imports only ordinal 17.
+	binary.LittleEndian.PutUint32(data[0:], rva+128)
+	binary.LittleEndian.PutUint32(data[12:], rva+192)
+	binary.LittleEndian.PutUint32(data[16:], rva+128)
+	binary.LittleEndian.PutUint64(data[128:], 1<<63|17)
+	copy(data[192:], "OrdinalOnly.dll")
+	// A delay descriptor references a separate DLL and uses RVA addressing.
+	binary.LittleEndian.PutUint32(data[48:], 1)
+	binary.LittleEndian.PutUint32(data[52:], rva+224)
+	binary.LittleEndian.PutUint32(data[64:], rva+144)
+	binary.LittleEndian.PutUint64(data[144:], 1<<63|21)
+	copy(data[224:], "DelayedCRT.dll")
+	header := &pe.OptionalHeader64{NumberOfRvaAndSizes: 16}
+	header.DataDirectory[1] = pe.DataDirectory{VirtualAddress: rva, Size: 40}
+	header.DataDirectory[13] = pe.DataDirectory{VirtualAddress: rva + 48, Size: 64}
+	file := &pe.File{OptionalHeader: header, Sections: []*pe.Section{{
+		SectionHeader: pe.SectionHeader{VirtualAddress: rva, Size: uint32(len(data))},
+		ReaderAt:      bytes.NewReader(data),
+	}}}
+	libs, err := windowsImports(file)
+	if err != nil || !slices.Equal(libs, []string{"delayedcrt.dll", "ordinalonly.dll"}) {
+		t.Fatalf("Windows DLL imports = %v, %v", libs, err)
+	}
+	header.DataDirectory[13].Size = 32
+	if _, err := windowsImports(file); err == nil {
+		t.Fatal("accepted a delay import table without a terminator")
 	}
 }
 

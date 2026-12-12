@@ -84,17 +84,19 @@ func editJSON(host string, data []byte, exists bool, conn connection, remove boo
 		}
 	}
 	entry := entryFor(host, conn)
-	if host == "opencode" && openCodeV2(&doc) {
-		if doc.Find(group) == nil && !remove {
-			return patchJSON(&doc, group, map[string]any{"servers": map[string]any{ServerName: entry}}, false)
+	if host == "opencode" {
+		v2, err := openCodeV2(doc.Find(group))
+		if err != nil {
+			return nil, err
 		}
-		group += "/servers"
-		if v := doc.Find(group); v != nil {
-			if _, ok := v.Value.(*hujson.Object); !ok {
-				return nil, errors.New("OpenCode server settings must be an object")
+		if v2 {
+			if doc.Find(group) == nil && !remove {
+				return patchJSON(&doc, group, map[string]any{"servers": map[string]any{ServerName: entry}}, false, !exists)
 			}
+			group += "/servers"
 		}
 	}
+	format := host != "opencode" || !exists
 	path := group + "/" + ServerName
 	existing := doc.Find(path)
 	if existing != nil {
@@ -106,10 +108,10 @@ func editJSON(host string, data []byte, exists bool, conn connection, remove boo
 		if existing == nil {
 			return data, nil
 		}
-		return patchJSON(&doc, path, nil, true)
+		return patchJSON(&doc, path, nil, true, format)
 	}
 	if doc.Find(group) == nil {
-		return patchJSON(&doc, group, map[string]any{ServerName: entry}, false)
+		return patchJSON(&doc, group, map[string]any{ServerName: entry}, false, format)
 	}
 	if existing != nil {
 		a := existing.Clone()
@@ -124,30 +126,55 @@ func editJSON(host string, data []byte, exists bool, conn connection, remove boo
 			return data, nil
 		}
 	}
-	return patchJSON(&doc, path, entry, false)
+	return patchJSON(&doc, path, entry, false, format)
 }
 
-func openCodeV2(doc *hujson.Value) bool {
-	mcp := doc.Find("/mcp")
-	if mcp == nil || doc.Find("/mcp/servers") != nil {
-		return true
+func openCodeV2(mcp *hujson.Value) (bool, error) {
+	if mcp == nil || len(mcp.Value.(*hujson.Object).Members) == 0 {
+		return true, nil
 	}
+	v1, v2 := true, true
 	for _, member := range mcp.Value.(*hujson.Object).Members {
-		if _, ok := member.Value.Value.(*hujson.Object); ok {
-			// V1 server objects are immediate children of mcp.
-			copy := member.Value
-			if copy.Find("/type") != nil {
-				return false
+		v1 = v1 && openCodeServer(&member.Value)
+		switch member.Name.Value.(hujson.Literal).String() {
+		case "servers":
+			if serverMap, ok := member.Value.Value.(*hujson.Object); ok {
+				for _, server := range serverMap.Members {
+					v2 = v2 && openCodeServer(&server.Value)
+				}
+			} else {
+				v2 = false
 			}
-		} else if literal, ok := member.Value.Value.(hujson.Literal); ok && literal.Kind() == 'f' &&
-			member.Name.Value.(hujson.Literal).String() != "enabled" {
-			return false
+		case "enabled":
+			value, ok := member.Value.Value.(hujson.Literal)
+			v2 = v2 && ok && (value.Kind() == 't' || value.Kind() == 'f')
+		default:
+			v2 = false
 		}
 	}
-	return true
+	if v1 == v2 {
+		return false, errors.New("cannot determine the OpenCode MCP settings layout")
+	}
+	return v2, nil
 }
 
-func patchJSON(doc *hujson.Value, path string, value any, remove bool) ([]byte, error) {
+func openCodeServer(value *hujson.Value) bool {
+	switch v := value.Value.(type) {
+	case hujson.Literal:
+		return v.Kind() == 'f'
+	case *hujson.Object:
+		kind := value.Find("/type")
+		if kind == nil {
+			return false
+		}
+		label, ok := kind.Value.(hujson.Literal)
+		return ok && label.Kind() == '"' && (label.String() == "local" || label.String() == "remote")
+	default:
+		return false
+	}
+}
+
+func patchJSON(doc *hujson.Value, path string, value any, remove, format bool) ([]byte, error) {
 	type operation struct {
 		Op    string `json:"op"`
 		Path  string `json:"path"`
@@ -164,7 +191,9 @@ func patchJSON(doc *hujson.Value, path string, value any, remove bool) ([]byte, 
 	if err := doc.Patch(patch); err != nil {
 		return nil, err
 	}
-	doc.Format()
+	if format {
+		doc.Format()
+	}
 	return doc.Pack(), nil
 }
 
@@ -227,7 +256,7 @@ func editTOML(data []byte, conn connection, remove bool) ([]byte, error) {
 		if reflect.DeepEqual(old, normalized) {
 			return data, nil
 		}
-		servers[ServerName] = entry
+		servers[ServerName] = normalized
 	}
 	return writeTOML(data, doc, entry, remove)
 }

@@ -2,8 +2,10 @@ package hostconfig_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -29,10 +31,13 @@ func testOptions(t *testing.T, host string) hostconfig.Options {
 	t.Helper()
 	dir := testsupport.PrivateTempDir(t)
 	root := filepath.Join(dir, "workspace")
-	if err := os.Mkdir(root, 0o700); err != nil {
-		t.Fatal(err)
+	state := filepath.Join(dir, "state")
+	for _, path := range []string{root, state} {
+		if err := os.Mkdir(path, 0o700); err != nil {
+			t.Fatal(err)
+		}
 	}
-	return hostconfig.Options{Host: host, Root: root, StateDir: filepath.Join(dir, "state"),
+	return hostconfig.Options{Host: host, Root: root, StateDir: state,
 		Gateway: filepath.Join(dir, "bin", "sialki-mcp"), Kernel: filepath.Join(dir, "bin", "sialki-kerneld"),
 		Transport: "stdio", ConfigPath: filepath.Join(dir, "settings", "config")}
 }
@@ -174,6 +179,106 @@ func TestPreserveOtherHostSettings(t *testing.T) {
 	}
 }
 
+func TestOpenCodeV1ServerNamedServers(t *testing.T) {
+	options := testOptions(t, "opencode")
+	const server = `{"type":"local", "command": ["keep-this"], "enabled": true}`
+	source := []byte("{\n // keep this comment\n \"mcp\": {\"servers\": " + server + "},\n}")
+	if err := os.Mkdir(filepath.Dir(options.ConfigPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(options.ConfigPath, source, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	managed := func(want bool) {
+		t.Helper()
+		data := readBytes(t, options.ConfigPath)
+		if !bytes.Contains(data, []byte(server)) || !bytes.Contains(data, []byte("// keep this comment")) {
+			t.Fatalf("unrelated server changed: %s", data)
+		}
+		if bytes.Contains(data, []byte(`"`+hostconfig.ServerName+`"`)) != want {
+			t.Fatalf("unexpected installation state: %s", data)
+		}
+	}
+	requireConfig(t, options, true)
+	managed(true)
+	requireConfig(t, options, false)
+	options.Transport, options.HTTP = "http", "127.0.0.1:4137"
+	requireConfig(t, options, true)
+	managed(true)
+	requireConfig(t, options, false)
+	options.Remove = true
+	requireConfig(t, options, true)
+	managed(false)
+	requireConfig(t, options, false)
+
+	// A nested map and an immediate server in the same group give conflicting layouts.
+	ambiguous, err := json.Marshal(map[string]any{"mcp": map[string]any{
+		"servers": map[string]any{"nested": map[string]string{"type": "remote"}},
+		"direct":  map[string]string{"type": "local"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(options.ConfigPath, ambiguous, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	options.Remove = false
+	if _, err := hostconfig.Configure(options); err == nil || !strings.Contains(err.Error(), "OpenCode MCP settings layout") {
+		t.Fatalf("ambiguous OpenCode settings refusal = %v", err)
+	}
+	if !bytes.Equal(ambiguous, readBytes(t, options.ConfigPath)) {
+		t.Fatal("ambiguous OpenCode settings changed")
+	}
+}
+
+func TestCodexPreservesInlineAndDottedTOML(t *testing.T) {
+	const (
+		before = "# Keep this introduction\r\ntheme  =  'studio' # keep spacing\r\n\r\n"
+		after  = "\r\n# Keep this heading\r\n[other]\r\nvalue = ['#', '}', ',']  # keep the epilogue\r\n"
+	)
+	for _, test := range []struct {
+		name, install, remove string
+	}{
+		{
+			name:    "inline",
+			install: "mcp_servers = { keep = { command = 'keep},#', args = [']'] }, sialki-cinema = { command = 'outdated' }, other = {url = 'x'}   }  # keep inline comment\r\n",
+			remove:  "mcp_servers = { keep = { command = 'keep},#', args = [']'] },  other = {url = 'x'}   }  # keep inline comment\r\n",
+		},
+		{
+			name:    "dotted",
+			install: "mcp_servers . keep . command  =  'keep' # keep this server\r\nmcp_servers . \"sialki-cinema\" . command = 'outdated' # keep this note\r\nmcp_servers.keep.args = ['#']\r\n",
+			remove:  "mcp_servers . keep . command  =  'keep' # keep this server\r\n # keep this note\r\nmcp_servers.keep.args = ['#']\r\n",
+		},
+		{
+			name:    "new inline entry",
+			install: "mcp_servers = { keep = { command = 'keep' }   }  # keep inline comment\r\n",
+			remove:  "mcp_servers = { keep = { command = 'keep' }   }  # keep inline comment\r\n",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			options := testOptions(t, "codex-cli")
+			if err := os.Mkdir(filepath.Dir(options.ConfigPath), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(options.ConfigPath, []byte(before+test.install+after), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			requireConfig(t, options, true)
+			installed := readBytes(t, options.ConfigPath)
+			if !bytes.HasPrefix(installed, []byte(before)) || !bytes.Contains(installed, []byte(after)) ||
+				!bytes.Contains(installed, []byte(hostconfig.ServerName)) || bytes.Contains(installed, []byte("outdated")) {
+				t.Fatalf("unexpected install result:\n%s", installed)
+			}
+			requireConfig(t, options, false)
+			options.Remove = true
+			requireConfig(t, options, true)
+			if got, want := string(readBytes(t, options.ConfigPath)), before+test.remove+after; got != want {
+				t.Fatalf("removed TOML = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 func TestRefuseMalformedSettingsAndLinks(t *testing.T) {
 	for _, host := range hostconfig.SupportedHosts {
 		t.Run(host, func(t *testing.T) {
@@ -266,6 +371,88 @@ func TestConfigParentAndStateAliasAreRefused(t *testing.T) {
 	options.StateDir = filepath.Join(link, "state")
 	if _, err := hostconfig.Configure(options); err == nil {
 		t.Fatal("state path crossed a linked component")
+	}
+	options.StateDir = filepath.Join(filepath.Dir(link), "state")
+	options.Root = filepath.Join(link, "future")
+	if _, err := hostconfig.Configure(options); err == nil || !strings.Contains(err.Error(), "verify workspace") {
+		t.Fatalf("workspace path crossed a linked component: %v", err)
+	}
+}
+
+func TestWorkspaceAndStateSeparation(t *testing.T) {
+	options := testOptions(t, "claude-code")
+	base := filepath.Dir(options.Root)
+	options.DryRun = true
+	inside := filepath.Join(options.Root, "state")
+	if err := os.Mkdir(inside, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, pair := range [][2]string{
+		{options.Root, options.Root},
+		{options.Root, inside},
+		{filepath.Join(options.StateDir, "future", "workspace"), options.StateDir},
+	} {
+		candidate := options
+		candidate.Root, candidate.StateDir = pair[0], pair[1]
+		if _, err := hostconfig.Configure(candidate); err == nil || !strings.Contains(err.Error(), "must be disjoint") {
+			t.Errorf("accepted overlapping paths %v: %v", pair, err)
+		}
+	}
+	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
+		candidate := options
+		candidate.Root = filepath.Join(base, "STATE", "FutureWorkspace")
+		if _, err := hostconfig.Configure(candidate); err == nil || !strings.Contains(err.Error(), "must be disjoint") {
+			t.Errorf("accepted a future workspace under the differently cased state path: %v", err)
+		}
+		candidate.Root = filepath.Join(base, "WORKSPACE")
+		candidate.StateDir = inside
+		if _, err := hostconfig.Configure(candidate); err == nil || !strings.Contains(err.Error(), "must be disjoint") {
+			t.Errorf("accepted state under a differently cased workspace path: %v", err)
+		}
+	}
+	options.Root = filepath.Join(base, "different", "future")
+	requireConfig(t, options, true)
+	options.StateDir = filepath.Join(base, "missing-state")
+	if _, err := hostconfig.Configure(options); err == nil || !strings.Contains(err.Error(), "verify state directory") {
+		t.Fatalf("accepted a missing state directory: %v", err)
+	}
+}
+
+func TestAllHostsPreflightRejectsOversizedRender(t *testing.T) {
+	options := testOptions(t, "all")
+	base := filepath.Dir(options.Root)
+	for _, env := range []string{"HOME", "USERPROFILE", "APPDATA", "XDG_CONFIG_HOME", "CODEX_HOME", "DSH_HOME"} {
+		t.Setenv(env, base)
+	}
+	options.ConfigPath = ""
+	options.Backup = true
+	earlier := filepath.Join(options.Root, ".mcp.json")
+	original := []byte("{\"unrelated\":true}\n")
+	if err := os.WriteFile(earlier, original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	later := filepath.Join(options.Root, ".cursor", "mcp.json")
+	if err := os.Mkdir(filepath.Dir(later), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const prefix, suffix = `{"pad":"`, `"}`
+	large := []byte(prefix + strings.Repeat("x", (4<<20)-len(prefix)-len(suffix)) + suffix)
+	if err := os.WriteFile(later, large, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, dry := range []bool{true, false} {
+		options.DryRun = dry
+		results, err := hostconfig.Configure(options)
+		if err == nil || !strings.Contains(err.Error(), "cursor (") || !strings.Contains(err.Error(), "would exceed 4 MiB") || len(results) != 0 {
+			t.Fatalf("dry run %t: Configure = %v, %v", dry, results, err)
+		}
+		if !bytes.Equal(original, readBytes(t, earlier)) || !bytes.Equal(large, readBytes(t, later)) {
+			t.Fatalf("dry run %t: settings changed after preflight refusal", dry)
+		}
+		entries, err := os.ReadDir(options.Root)
+		if err != nil || len(entries) != 2 {
+			t.Fatalf("dry run %t: unexpected paths after preflight refusal: %v, %v", dry, entries, err)
+		}
 	}
 }
 

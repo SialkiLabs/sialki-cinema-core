@@ -5,6 +5,42 @@ Cold resume entry point. Read [AGENTS.md](../AGENTS.md) (six laws) and
 
 ## Current State (2026-12-12)
 
+Phase 1 Step 4 clearance covers the six audit blockers reported
+against `ae88566486b48a79d20f74353fceece5b4442090`. The installer
+checks settings permissions, keeps private backups, validates workspace
+and state separation, and checks rendered sizes before applying
+`--host all`. The Claude Desktop bridge limits response bytes, time
+and discovery work and cancels startup when stdin closes. OpenCode
+and Codex preserve unrelated settings, and the Windows release gate
+checks the regular and delay import tables.
+
+The clearance uses the Sialki enterprise architecture skill and private
+vault revision `00241a5bbe243db963237df9718e6304b353197b`. The vault
+guidance covered Go services and cancellation, MCP, code review,
+security regressions, GitHub Actions, and Markdown.
+
+| Local command | Result on Windows |
+|---|---|
+| `buf lint` and `buf generate` in `proto/`, then `git status --porcelain --untracked-files=all -- proto crates/sialki-proto/src/gen go/gen` | PASS. Zero tracked or untracked drift |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` | PASS |
+| `CI=true cargo test --workspace --locked` | PASS. 328 tests, zero failures or ignores |
+| `cargo build-kernel-release-windows` | PASS. Static CRT release daemon |
+| `CGO_ENABLED=0 go vet ./...` and `CGO_ENABLED=0 go build ./...` in `go/` | PASS |
+| `CGO_ENABLED=0 go build -trimpath -o <binary>` for `./cmd/sialki-mcp` and `./cmd/sialki` in `go/` | PASS |
+| `CGO_ENABLED=0 go list -deps -f '{{if .CgoFiles}}{{.ImportPath}}{{end}}' ./...` in `go/` | PASS. Zero packages with cgo files |
+| `CGO_ENABLED=0 go test -count=1 -v ./...` in `go/` | PASS. 40 tests and 53 subtests, zero skips or cached results |
+
+The Go test suite used the release daemon, gateway and CLI via
+`SIALKI_TEST_KERNEL`, `SIALKI_TEST_GATEWAY`, `SIALKI_TEST_RELEASE_GATEWAY`
+and `SIALKI_TEST_CLI`. All 16 host and transport combinations ran.
+The Windows DLL gate saw five allowed libraries in the daemon and only
+`kernel32.dll` in each Go executable. The oracle was clean at
+`083c7841a0a905b2de27683a9f0d8d4b87904f88`.
+
+CI evidence for the clearance revision is pending.
+
+## Initial Phase 1 Step 4 verification (2026-12-12)
+
 Phase 1 Step 4 resumes from `563763c32b68a84bccec826211d946e14c38478e`.
 `sialki connect` supports eight hosts over stdio and Streamable HTTP.
 The process tests read each generated configuration and exercise all
@@ -68,7 +104,8 @@ ignores, Go skips or cached Go results. Buf generation showed zero
 tracked or untracked drift. The oracle was clean at
 `083c7841a0a905b2de27683a9f0d8d4b87904f88` before and after verification.
 
-The next step is the founder's final read only Step 4 signoff on `main`.
+The subsequent read only clearance audit identified six blockers at
+`ae88566`. The current clearance record appears above.
 
 ## Phase 1 Step 3 closeout (2026-12-12)
 
@@ -859,9 +896,8 @@ freeze outranks the dash law for fixtures.
 
 ## Next Concrete Step
 
-The founder read only clearance audit of the verified Step 3 diff is
-next. Step 4 waits for that audit. It covers `sialki connect` host
-configuration writers and smoke tests across hosts.
+Verify the Step 4 clearance revision on Windows, Ubuntu and macOS,
+then pause for the founder's final read only signoff before Phase 2.
 Live blind host confinement requires approval and provisioning of an
 external attester. Until that evidence is available, finding submission
 fails closed. The deferred dispatch, production plan, closure, standalone

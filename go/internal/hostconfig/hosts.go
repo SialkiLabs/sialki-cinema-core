@@ -92,12 +92,14 @@ func LaunchArgs(options Options) []string {
 
 func validatePaths(options *Options) error {
 	var err error
+	var workspace directoryLocation
 	if options.Root != "" || !options.Remove {
 		options.Root, err = absolutePath("--root", options.Root)
 		if err != nil {
 			return err
 		}
-		if err := verifyLocation(options.Root); err != nil {
+		workspace, err = verifyLocation(options.Root, false)
+		if err != nil {
 			return fmt.Errorf("verify workspace: %w", err)
 		}
 	}
@@ -106,22 +108,12 @@ func validatePaths(options *Options) error {
 		if err != nil {
 			return err
 		}
-		if options.Root != "" {
-			if relative, err := filepath.Rel(options.Root, options.StateDir); err == nil && filepath.IsLocal(relative) {
-				return errors.New("--state-dir must be outside --root")
-			}
-		}
-		if err := verifyLocation(options.StateDir); err != nil {
+		state, err := verifyLocation(options.StateDir, true)
+		if err != nil {
 			return fmt.Errorf("verify state directory: %w", err)
 		}
-		if options.Root != "" {
-			inside, err := locationWithin(options.Root, options.StateDir)
-			if err != nil {
-				return fmt.Errorf("verify state directory separation: %w", err)
-			}
-			if inside {
-				return errors.New("--state-dir must be outside --root")
-			}
+		if options.Root != "" && (locationWithin(workspace, state) || locationWithin(state, workspace)) {
+			return errors.New("--root and --state-dir must be disjoint")
 		}
 	}
 	if options.Remove {

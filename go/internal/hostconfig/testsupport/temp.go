@@ -68,12 +68,9 @@ func checkPrivateDirectory(dir string) error {
 	probe := "sialki-fixture-" + rand.Text()
 	_, err := hostconfig.Configure(hostconfig.Options{
 		Host:       "claude-code",
-		Root:       dir,
-		StateDir:   filepath.Join(filepath.Dir(dir), probe),
-		Gateway:    filepath.Join(dir, "sialki-mcp.exe"),
-		Kernel:     filepath.Join(dir, "sialki-kerneld.exe"),
 		ConfigPath: filepath.Join(dir, probe+".json"),
 		Transport:  "stdio",
+		Remove:     true,
 		DryRun:     true,
 	})
 	return err

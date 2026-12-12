@@ -185,9 +185,12 @@ and `seat-revoke` use the private control endpoint.
 ### Phase 1 Step 4 host configuration
 
 `sialki connect` installs the `sialki-cinema` entry. The workspace and
-operator state paths must be absolute. Put the private state outside the
-workspace and provision it with `sialki-kerneld --provision-state <path>`
-under the account that runs the gateway. By default the executables are
+operator state paths must be absolute and disjoint. Provision the
+private state with `sialki-kerneld --provision-state <path>` before
+connecting a host. The installer checks permissions on existing
+ancestors and compares directory identities. For a missing workspace
+suffix, it compares the remaining path components and folds case on
+macOS and Windows. By default the executables are
 resolved beside `sialki` and `sialki-mcp`. Use `--gateway` and `--kernel`
 for another layout.
 
@@ -208,17 +211,32 @@ for another layout.
 The command prints the exact gateway arguments for this setup. Claude
 Desktop's bridge forwards cinema tool calls to that running gateway.
 It connects directly to the loopback URL without proxy or redirect
-support. Hosts do not receive controller proofs, seat tokens or signing
+support. Each response must finish within 30 seconds and fit within
+8 MiB. Startup connection and discovery share a 30 second deadline.
+Discovery accepts up to 256 tools across 16 pages and rejects repeated
+cursors. Closing stdin cancels startup even when input is buffered.
+Hosts do not receive controller proofs, seat tokens or signing
 secrets in their settings. An authorized operator supplies the proof
 for project initialization and session closure through the tool request.
 
 `--host all` checks every selected configuration before applying updates.
-Each file is published atomically. Use `--dry-run` to see which files
+Both the input and rendered settings must fit within 4 MiB. Dry run and
+apply enforce the same size check before any host write. Each file is
+published atomically. Use `--dry-run` to see which files
 would change, `--backup` to keep a private copy of changed existing
 settings, and `--remove` or `--uninstall` to remove the cinema entry.
 `--config-path` selects an isolated file for one host. The writers
-refuse malformed documents and redirected paths. Repeating a completed
-operation leaves the resulting file untouched.
+refuse malformed documents and redirected paths. OpenCode distinguishes
+a server named `servers` from a nested server map and refuses ambiguous
+layouts. Codex edits the managed TOML byte spans and rejects constructs
+that require rewriting unrelated content. Repeating a completed operation
+leaves the resulting file untouched.
+
+On Windows, the installer checks the existing file's DACL on the open
+handle before reading it, including for a repeated operation. On macOS
+it checks extended ACLs on directory and settings descriptors and
+refuses grants that permit mutation. It verifies that each new private
+file, including a backup, has no ACL grants before writing its contents.
 
 The release build checks compile and inspect all three executables on
 Windows, Ubuntu and macOS. SQLite and the Windows C runtime are built
@@ -227,8 +245,9 @@ On Windows, `cargo build-kernel-release-windows` selects the explicit
 `x86_64-pc-windows-msvc` target and applies `+crt-static` to that target.
 Host build scripts, procedural macros and ordinary workspace tests use
 their usual flags. The Windows import check allows the operating system
-synchronization API set `api-ms-win-core-synch-l1-2-0.dll` and rejects
-imports of the Visual C++ runtime or Universal CRT DLLs.
+synchronization API set `api-ms-win-core-synch-l1-2-0.dll`. It enumerates
+DLL names from both the regular and delay import descriptors, including
+DLLs referenced only by ordinal, and rejects names outside the allowlist.
 
 Windows host configuration tests use the temporary directory when it
 passes the production directory checks and try the user profile when it

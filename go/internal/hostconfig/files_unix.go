@@ -17,19 +17,30 @@ func redirected(info os.FileInfo) bool {
 	return info.Mode()&os.ModeSymlink != 0
 }
 
-func trustedDirectory(_ *os.Root, info os.FileInfo, final bool) bool {
+func trustedDirectory(dir *os.Root, info os.FileInfo, final bool) bool {
 	stat := info.Sys().(*syscall.Stat_t)
 	if final {
-		return stat.Uid == uint32(os.Geteuid()) && info.Mode().Perm()&0o022 == 0
+		return stat.Uid == uint32(os.Geteuid()) && info.Mode().Perm()&0o022 == 0 &&
+			checkDirectoryACL(dir, false)
 	}
 	return (stat.Uid == 0 || stat.Uid == uint32(os.Geteuid())) &&
-		(info.Mode().Perm()&0o022 == 0 || info.Mode()&os.ModeSticky != 0)
+		(info.Mode().Perm()&0o022 == 0 || info.Mode()&os.ModeSticky != 0) &&
+		checkDirectoryACL(dir, false)
+}
+
+func privateDirectory(dir *os.Root, info os.FileInfo) bool {
+	return info.Mode().Perm() == 0o700 && checkDirectoryACL(dir, true)
 }
 
 func regularConfig(_ *os.File, info os.FileInfo) bool {
 	stat := info.Sys().(*syscall.Stat_t)
-	return info.Mode().IsRegular() && stat.Nlink == 1 &&
-		stat.Uid == uint32(os.Geteuid()) && info.Mode().Perm()&0o022 == 0
+	return info.Mode().IsRegular() && stat.Nlink == 1
+}
+
+func trustedConfig(file *os.File, info os.FileInfo) bool {
+	stat := info.Sys().(*syscall.Stat_t)
+	return stat.Uid == uint32(os.Geteuid()) && info.Mode().Perm()&0o022 == 0 &&
+		checkFileACL(file, false)
 }
 
 func openConfig(dir *os.Root, name string) (*os.File, error) {
@@ -37,7 +48,15 @@ func openConfig(dir *os.Root, name string) (*os.File, error) {
 }
 
 func createPrivate(dir *os.Root, name string) (*os.File, error) {
-	return dir.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	file, err := dir.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if !checkFileACL(file, true) {
+		return nil, errors.Join(errors.New("private configuration file would inherit an ACL grant"),
+			file.Close(), dir.Remove(name))
+	}
+	return file, nil
 }
 
 func lockDirectory(dir *os.Root) (func(), error) {

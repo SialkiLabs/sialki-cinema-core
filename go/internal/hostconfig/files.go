@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"unicode/utf8"
 )
@@ -34,89 +35,104 @@ func pathParts(path string) (string, []string, error) {
 }
 
 // walkDirectory pins each component before moving to the next one.
-func walkDirectory(path string, create, forConfig bool) (*os.Root, error) {
+// A missing suffix is returned only after every existing directory was checked.
+func walkDirectory(path string, create, allowMissing bool) (*os.Root, []os.FileInfo, []string, error) {
 	base, parts, err := pathParts(path)
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
 	dir, err := os.OpenRoot(base)
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
+	root, err := dir.Stat(".")
+	if err != nil || redirected(root) || !trustedDirectory(dir, root, len(parts) == 0) {
+		_ = dir.Close()
+		return nil, nil, nil, errors.New("volume root permissions could not be verified")
+	}
+	identities := []os.FileInfo{root}
 	for index, part := range parts {
-		child, err := stepDirectory(dir, part, create, forConfig, index == len(parts)-1)
+		child, info, err := stepDirectory(dir, part, create, index == len(parts)-1)
+		if allowMissing && errors.Is(err, os.ErrNotExist) {
+			return dir, identities, parts[index:], nil
+		}
 		_ = dir.Close()
 		if err != nil {
-			return nil, err
+			return nil, nil, nil, err
 		}
 		dir = child
+		identities = append(identities, info)
 	}
-	return dir, nil
+	return dir, identities, nil, nil
 }
 
-func stepDirectory(dir *os.Root, part string, create, forConfig, final bool) (*os.Root, error) {
+func stepDirectory(dir *os.Root, part string, create, final bool) (*os.Root, os.FileInfo, error) {
 	info, err := dir.Lstat(part)
 	if create && errors.Is(err, os.ErrNotExist) {
 		if err := dir.Mkdir(part, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
-			return nil, err
+			return nil, nil, err
 		}
 		info, err = dir.Lstat(part)
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if redirected(info) || !info.IsDir() {
-		return nil, errors.New("path contains a link or a non directory component")
+		return nil, nil, errors.New("path contains a link or a non directory component")
 	}
 	child, err := dir.OpenRoot(part)
 	if err != nil {
-		return nil, err
+		return nil, nil, fmt.Errorf("open existing directory %q: %v", part, err)
 	}
 	opened, err := child.Stat(".")
 	if err == nil && os.SameFile(info, opened) && !redirected(opened) {
-		if forConfig && !trustedDirectory(child, opened, final) {
+		if !trustedDirectory(child, opened, final) {
 			_ = child.Close()
-			return nil, errors.New("configuration directory permits other users to replace its contents")
+			return nil, nil, errors.New("configuration directory permits other users to replace its contents")
 		}
-		return child, nil
+		return child, opened, nil
 	}
 	_ = child.Close()
-	return nil, errors.New("configuration directory changed while opening it")
+	return nil, nil, errors.New("configuration directory changed while opening it")
 }
 
-func verifyLocation(path string) error {
-	dir, err := walkDirectory(path, false, false)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	return dir.Close()
+type directoryLocation struct {
+	prefixes []os.FileInfo
+	parts    []string
 }
 
-func locationWithin(root, path string) (bool, error) {
-	origin, err := os.Stat(root)
-	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
-	}
+func verifyLocation(path string, private bool) (directoryLocation, error) {
+	dir, prefixes, _, err := walkDirectory(path, false, !private)
 	if err != nil {
-		return false, err
+		return directoryLocation{}, err
 	}
-	for {
-		info, err := os.Stat(path)
-		if err == nil && os.SameFile(origin, info) {
-			return true, nil
-		}
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return false, err
-		}
-		parent := filepath.Dir(path)
-		if parent == path {
-			return false, nil
-		}
-		path = parent
+	defer dir.Close()
+	if private && !privateDirectory(dir, prefixes[len(prefixes)-1]) {
+		return directoryLocation{}, errors.New("state directory permissions must be private")
 	}
+	_, parts, _ := pathParts(path)
+	return directoryLocation{prefixes, parts}, nil
+}
+
+func locationWithin(root, path directoryLocation) bool {
+	index := len(root.prefixes) - 1
+	tail := root.parts[index:]
+	for n, prefix := range path.prefixes {
+		if os.SameFile(root.prefixes[index], prefix) && len(path.parts)-n >= len(tail) {
+			match := true
+			for i, part := range tail {
+				other := path.parts[n+i]
+				if part != other && !((runtime.GOOS == "darwin" || runtime.GOOS == "windows") && strings.EqualFold(part, other)) {
+					match = false
+					break
+				}
+			}
+			if match {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func updateFile(host, path string, conn connection, options Options, write bool) (Result, error) {
@@ -124,15 +140,15 @@ func updateFile(host, path string, conn connection, options Options, write bool)
 	if _, _, err := pathParts(path); err != nil {
 		return result, err
 	}
-	dir, err := walkDirectory(filepath.Dir(path), write && !options.Remove, true)
-	if errors.Is(err, os.ErrNotExist) {
-		result.Changed = !options.Remove
-		return result, nil
-	}
+	create := write && !options.Remove
+	dir, _, missing, err := walkDirectory(filepath.Dir(path), create, !create)
 	if err != nil {
 		return result, err
 	}
 	defer dir.Close()
+	if len(missing) != 0 && options.Remove {
+		return result, nil
+	}
 	if write {
 		unlock, err := lockDirectory(dir)
 		if err != nil {
@@ -141,9 +157,13 @@ func updateFile(host, path string, conn connection, options Options, write bool)
 		defer unlock()
 	}
 	name := filepath.Base(path)
-	before, original, err := readConfig(dir, name)
-	if err != nil {
-		return result, err
+	var before []byte
+	var original os.FileInfo
+	if len(missing) == 0 {
+		before, original, err = readConfig(dir, name)
+		if err != nil {
+			return result, err
+		}
 	}
 	if original == nil && options.Remove {
 		return result, nil
@@ -151,6 +171,9 @@ func updateFile(host, path string, conn connection, options Options, write bool)
 	after, err := editConfig(host, before, original != nil, conn, options.Remove)
 	if err != nil {
 		return result, err
+	}
+	if len(after) > maxConfigSize {
+		return result, errors.New("updated configuration would exceed 4 MiB")
 	}
 	result.Changed = !bytes.Equal(before, after)
 	if !write || !result.Changed {
@@ -186,6 +209,9 @@ func readConfig(dir *os.Root, name string) ([]byte, os.FileInfo, error) {
 	if redirected(opened) || !os.SameFile(info, opened) || !regularConfig(file, opened) {
 		return nil, nil, errors.New("configuration changed while opening it or has multiple links")
 	}
+	if !trustedConfig(file, opened) {
+		return nil, nil, errors.New("existing configuration permits modification by other users")
+	}
 	data, err := io.ReadAll(io.LimitReader(file, maxConfigSize+1))
 	if err != nil {
 		return nil, nil, err
@@ -197,9 +223,6 @@ func readConfig(dir *os.Root, name string) ([]byte, os.FileInfo, error) {
 }
 
 func replaceConfig(dir *os.Root, name string, before, after []byte, original os.FileInfo, saveBackup bool) (string, error) {
-	if len(after) > maxConfigSize {
-		return "", errors.New("updated configuration would exceed 4 MiB")
-	}
 	temp, err := writePrivate(dir, ".sialki-"+rand.Text()+".tmp", after)
 	if err != nil {
 		return "", err
