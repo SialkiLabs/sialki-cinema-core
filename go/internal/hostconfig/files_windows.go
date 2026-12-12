@@ -129,6 +129,33 @@ func openConfig(dir *os.Root, name string) (*os.File, error) {
 }
 
 func createPrivate(dir *os.Root, name string) (*os.File, error) {
+	return createProtected(dir, name, windows.FILE_GENERIC_WRITE)
+}
+func privateFile(f *os.File, _ os.FileInfo) bool {
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		return false
+	}
+	sd, err := windows.GetSecurityInfo(windows.Handle(f.Fd()), windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
+	if err != nil {
+		return false
+	}
+	owner, _, err := sd.Owner()
+	return err == nil && owner != nil && owner.Equals(user.User.Sid) && trustedDACL(f, ^windows.ACCESS_MASK(0), false)
+}
+func openLedger(dir *os.Root, name string, create bool) (*os.File, error) {
+	const access = windows.FILE_GENERIC_READ | windows.FILE_GENERIC_WRITE
+	if create {
+		return createProtected(dir, name, access)
+	}
+	parent, err := dir.Open(".")
+	if err != nil {
+		return nil, err
+	}
+	defer parent.Close()
+	return openRelative(parent, name, access, windows.FILE_OPEN, nil)
+}
+func createProtected(dir *os.Root, name string, access uint32) (*os.File, error) {
 	parent, err := dir.Open(".")
 	if err != nil {
 		return nil, err
@@ -143,7 +170,7 @@ func createPrivate(dir *os.Root, name string) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	return openRelative(parent, name, windows.FILE_GENERIC_WRITE, windows.FILE_CREATE, sd)
+	return openRelative(parent, name, access, windows.FILE_CREATE, sd)
 }
 
 func openRelative(parent *os.File, name string, access, disposition uint32, sd *windows.SECURITY_DESCRIPTOR) (*os.File, error) {
@@ -230,4 +257,13 @@ func publishNew(dir *os.Root, from, to string) error {
 	copy(unsafe.Slice(&rename.name, len(name)-1), name)
 	var status windows.IO_STATUS_BLOCK
 	return windows.NtSetInformationFile(windows.Handle(file.Fd()), &status, &buffer[0], uint32(size), windows.FileRenameInformation)
+}
+func secureParent(dir *os.Root, _ os.FileInfo) bool {
+	return checkDirectoryDACL(dir, changePermissions|modifyContents|deleteChild, false)
+}
+
+// Windows normally allows creating sibling directories on the drive.
+// This does not grant replacement of any pinned directory.
+func secureVolume(dir *os.Root, _ os.FileInfo) bool {
+	return checkDirectoryDACL(dir, changePermissions|deleteChild|(modifyContents&^windows.FILE_APPEND_DATA), true)
 }

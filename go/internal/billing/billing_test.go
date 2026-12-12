@@ -53,7 +53,7 @@ func payload(kind string, at time.Time, sub string) string {
 }
 
 func TestVerification(t *testing.T) {
-	s := openTest(t, filepath.Join(t.TempDir(), "db"))
+	s := openTest(t, filepath.Join(privateDir(t), "db"))
 	raw := payload("subscription.active", time.Now(), "sub")
 	for _, delta := range []int64{-301, 302} {
 		deliver(t, s, request("id", raw, key, delta), 401)
@@ -87,7 +87,7 @@ func TestVerification(t *testing.T) {
 }
 
 func TestLifecycle(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "db")
+	path := filepath.Join(privateDir(t), "db")
 	s := openTest(t, path)
 	at := time.Now().Add(-time.Hour)
 	seq := 0
@@ -133,7 +133,7 @@ func TestLifecycle(t *testing.T) {
 }
 
 func TestEarlyDispute(t *testing.T) {
-	s := openTest(t, filepath.Join(t.TempDir(), "db"))
+	s := openTest(t, filepath.Join(privateDir(t), "db"))
 	at := time.Now()
 	deliver(t, s, request("dispute", payload("dispute.opened", at, ""), key, 0), 200)
 	deliver(t, s, request("payment", payload("payment.succeeded", at, "sub"), key, 0), 200)

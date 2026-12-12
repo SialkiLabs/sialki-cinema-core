@@ -11,11 +11,13 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/sialki-labs/sialki-cinema-core/go/internal/hostconfig"
 	bolt "go.etcd.io/bbolt"
 )
 
@@ -57,8 +59,17 @@ func Open(path string, c Config) (*Store, error) {
 		}
 		s.keys = append(s.keys, key)
 	}
-	db, err := bolt.Open(path, 0600, &bolt.Options{Timeout: time.Second})
+	file, err := hostconfig.OpenPrivate(path, "", true)
 	if err != nil {
+		return nil, err
+	}
+	// Hand bbolt the checked handle without a second path lookup.
+	db, err := bolt.Open(path, 0600, &bolt.Options{
+		Timeout:  time.Second,
+		OpenFile: func(string, int, os.FileMode) (*os.File, error) { return file, nil },
+	})
+	if err != nil {
+		_ = file.Close()
 		return nil, err
 	}
 	s.db = db
@@ -69,6 +80,9 @@ func Open(path string, c Config) (*Store, error) {
 		}
 		if v := b.Get([]byte("business")); v != nil && string(v) != c.Business {
 			return invalid
+		}
+		if err := (writer{b, time.Now()}).initialize(); err != nil {
+			return err
 		}
 		return b.Put([]byte("business"), []byte(c.Business))
 	})
@@ -145,7 +159,7 @@ func (s *Store) Active(subscription string) bool {
 
 // A delivery retry can carry a newer transport timestamp. Order by event time.
 // Denial wins ties. A successful payment alone never creates a subscription.
-func transition(b *bolt.Bucket, sub string, at, until time.Time) error {
+func transition(b writer, sub string, at, until time.Time) error {
 	if !idPattern.MatchString(sub) {
 		return invalid
 	}
@@ -166,23 +180,35 @@ func transition(b *bolt.Bucket, sub string, at, until time.Time) error {
 	if err != nil {
 		return err
 	}
-	return b.Put(k, data)
+	return b.write(k, data)
 }
 
-func apply(b *bolt.Bucket, e event) error {
+func apply(b writer, e event) error {
 	d := e.Data
 	sub := d.Subscription
+	change := true
 	var until time.Time
 	switch e.Type {
-	case "subscription.active", "subscription.renewed":
+	case "subscription.active", "subscription.renewed", "subscription.unpaused":
 		if d.Status == "active" {
 			until = d.Next
 			if !d.Expires.IsZero() && (until.IsZero() || d.Expires.Before(until)) {
 				until = d.Expires
 			}
 		}
-	case "subscription.on_hold", "subscription.cancelled", "subscription.expired", "subscription.failed":
+	case "subscription.paused", "subscription.on_hold", "subscription.cancelled", "subscription.expired", "subscription.failed":
 	case "payment.succeeded", "payment.failed", "refund.succeeded", "dispute.opened":
+	default:
+		change = false
+		if !strings.HasPrefix(e.Type, "subscription.") || d.Payment == "" {
+			return nil
+		}
+	}
+	subscription := strings.HasPrefix(e.Type, "subscription.")
+	if subscription && !idPattern.MatchString(sub) {
+		return invalid
+	}
+	if !subscription || d.Payment != "" {
 		if !idPattern.MatchString(d.Payment) {
 			return invalid
 		}
@@ -210,7 +236,7 @@ func apply(b *bolt.Bucket, e event) error {
 			if err != nil {
 				return err
 			}
-			return b.Put(pending, data)
+			return b.write(pending, data)
 		}
 		if !idPattern.MatchString(sub) {
 			return invalid
@@ -219,17 +245,18 @@ func apply(b *bolt.Bucket, e event) error {
 			if err := transition(b, sub, denied, time.Time{}); err != nil {
 				return err
 			}
-			if err := b.Delete(pending); err != nil {
+			if err := b.write(pending, nil); err != nil {
 				return err
 			}
 		}
-		if err := b.Put(k, []byte(sub)); err != nil {
+		if err := b.write(k, []byte(sub)); err != nil {
 			return err
 		}
 		if e.Type == "payment.succeeded" {
 			return nil
 		}
-	default:
+	}
+	if !change {
 		return nil
 	}
 	return transition(b, sub, e.Timestamp, until)
@@ -258,17 +285,20 @@ func (s *Store) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	digest := sha256.Sum256(raw)
 	key := []byte("event/" + r.Header.Get("Webhook-Id"))
 	err = s.db.Update(func(tx *bolt.Tx) error {
-		b := tx.Bucket(ledger)
+		b := writer{tx.Bucket(ledger), now}
+		if err := b.prune(); err != nil {
+			return err
+		}
 		if prior := b.Get(key); prior != nil {
 			if !bytes.Equal(prior, digest[:]) {
 				return invalid
 			}
-			return nil
+			return b.write(key, digest[:])
 		}
 		if err := apply(b, e); err != nil {
 			return err
 		}
-		return b.Put(key, digest[:])
+		return b.write(key, digest[:])
 	})
 	switch err {
 	case nil:

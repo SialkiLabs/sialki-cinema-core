@@ -25,10 +25,10 @@ func (a *access) Active(sub string) bool { return sub == "sub" && a.active.Load(
 
 func fixture(t *testing.T) (Gateway, Credential, *access) {
 	pub, priv, _ := ed25519.GenerateKey(nil)
-	g := Gateway{Scope: Scope{"tenant", "project", "HYBRID"}, Route: Route{Endpoint: "https://relay.example/mcp", Token: strings.Repeat("a", 64)}, PublicKey: pub}
+	g := Gateway{Scope: Scope{"tenant", "project", "HYBRID"}, Route: Route{Endpoint: "https://relay.example/mcp", Token: strings.Repeat("a", 64)}, PublicKey: publicKey(pub)}
 	g.Consent.Expires = time.Now().Unix() + 600
 	g.Consent.Signature = ed25519.Sign(priv, g.message(g.Consent.Expires))
-	a := Credential{Scope: g.Scope, Digest: fmt.Sprintf("%x", sha256.Sum256([]byte(g.Token))), Subscription: "sub", Expires: time.Now().Add(time.Hour), PublicKey: pub, Upstream: Route{Endpoint: "https://up.example/mcp", Token: strings.Repeat("b", 64)}}
+	a := Credential{Scope: g.Scope, Digest: fmt.Sprintf("%x", sha256.Sum256([]byte(g.Token))), Subscription: "sub", Expires: time.Now().Add(time.Hour), PublicKey: publicKey(pub), Upstream: Route{Endpoint: "https://up.example/mcp", Token: strings.Repeat("b", 64)}}
 	store := new(access)
 	store.active.Store(true)
 	return g, a, store
@@ -88,7 +88,7 @@ func TestConsentBeforeDial(t *testing.T) {
 	g, _, _ := fixture(t)
 	pub, priv, _ := ed25519.GenerateKey(nil)
 	expired := g
-	expired.PublicKey = pub
+	expired.PublicKey = publicKey(pub)
 	expired.Consent.Expires = time.Now().Unix() - 1
 	expired.Consent.Signature = ed25519.Sign(priv, g.message(expired.Consent.Expires))
 	for _, tc := range []struct {
@@ -136,7 +136,7 @@ func TestRemoteMCP(t *testing.T) {
 			a.Upstream.Endpoint = up.URL + "/mcp"
 			a.Upstream.roots = roots(up)
 			key := []byte("test webhook key for integration")
-			store, err := billing.Open(filepath.Join(t.TempDir(), "billing"), billing.Config{Business: "business", Secret: base64.StdEncoding.EncodeToString(key)})
+			store, err := billing.Open(filepath.Join(privateDir(t), "billing"), billing.Config{Business: "business", Secret: base64.StdEncoding.EncodeToString(key)})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -196,7 +196,7 @@ func roots(s *httptest.Server) *tls.Config {
 func TestScopeAndLimits(t *testing.T) {
 	g, a, s := fixture(t)
 	pub, priv, _ := ed25519.GenerateKey(nil)
-	g.PublicKey = pub
+	g.PublicKey = publicKey(pub)
 	for _, field := range []string{"metadata", Operation} {
 		g.Consent.Signature = ed25519.Sign(priv, []byte(strings.Replace(string(g.message(g.Consent.Expires)), field, "other", 1)))
 		if err := g.Validate(g.Mode); err == nil || err.Error() != "CONSENT_SCOPE_MISMATCH" {

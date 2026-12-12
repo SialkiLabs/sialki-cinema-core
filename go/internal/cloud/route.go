@@ -7,6 +7,7 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"crypto/tls"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -14,7 +15,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"regexp"
 	"time"
 
@@ -40,7 +40,7 @@ var (
 type Scope struct{ Tenant, Project, Mode string }
 type Consent struct {
 	Expires   int64
-	Signature []byte
+	Signature signature
 }
 
 func (s Scope) message(exp int64) []byte {
@@ -64,7 +64,11 @@ func (s Scope) check(public []byte, c Consent) error {
 		if len(public) != ed25519.PublicKeySize || !ed25519.Verify(public, s.message(c.Expires), c.Signature) {
 			return errors.New("CONSENT_SCOPE_MISMATCH")
 		}
-		if c.Expires <= time.Now().Unix() {
+		now := time.Now().UTC().Unix()
+		if c.Expires > now+86400 {
+			return errors.New("CONSENT_TOO_LONG")
+		}
+		if c.Expires <= now {
 			return errors.New("CONSENT_EXPIRED")
 		}
 		return nil
@@ -73,8 +77,35 @@ func (s Scope) check(public []byte, c Consent) error {
 	}
 }
 
-func ReadConfig(path string, dst any) error {
-	f, err := os.Open(path)
+type publicKey []byte
+type signature []byte
+
+func decodeField(data []byte, size int) ([]byte, error) {
+	var s string
+	if json.Unmarshal(data, &s) != nil {
+		return nil, invalid
+	}
+	b, err := base64.StdEncoding.DecodeString(s)
+	if err != nil || len(b) != size || base64.StdEncoding.EncodeToString(b) != s {
+		return nil, invalid
+	}
+	return b, nil
+}
+
+func (p *publicKey) UnmarshalJSON(data []byte) error {
+	b, err := decodeField(data, ed25519.PublicKeySize)
+	*p = b
+	return err
+}
+
+func (p *signature) UnmarshalJSON(data []byte) error {
+	b, err := decodeField(data, ed25519.SignatureSize)
+	*p = b
+	return err
+}
+
+func ReadConfig(path, workspace string, dst any) error {
+	f, err := hostconfig.OpenPrivate(path, workspace, false)
 	if err != nil {
 		return invalid
 	}
@@ -98,7 +129,7 @@ type Route struct {
 type Gateway struct {
 	Scope
 	Route
-	PublicKey []byte
+	PublicKey publicKey
 	Consent   Consent
 }
 

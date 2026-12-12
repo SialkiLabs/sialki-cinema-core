@@ -38,6 +38,9 @@ func pathParts(path string) (string, []string, error) {
 // walkDirectory pins each component before moving to the next one.
 // A missing suffix is returned only after every existing directory was checked.
 func walkDirectory(path string, create, allowMissing bool) (*os.Root, []os.FileInfo, []string, error) {
+	return walkChecked(path, create, allowMissing, false)
+}
+func walkChecked(path string, create, allowMissing, strict bool) (*os.Root, []os.FileInfo, []string, error) {
 	base, parts, err := pathParts(path)
 	if err != nil {
 		return nil, nil, nil, err
@@ -47,13 +50,13 @@ func walkDirectory(path string, create, allowMissing bool) (*os.Root, []os.FileI
 		return nil, nil, nil, err
 	}
 	root, err := dir.Stat(".")
-	if err != nil || redirected(root) || !trustedDirectory(dir, root, len(parts) == 0) {
+	if err != nil || redirected(root) || !trustedDirectory(dir, root, len(parts) == 0) || strict && !secureVolume(dir, root) {
 		_ = dir.Close()
 		return nil, nil, nil, errors.New("volume root permissions could not be verified")
 	}
 	identities := []os.FileInfo{root}
 	for index, part := range parts {
-		child, info, err := stepDirectory(dir, part, create, index == len(parts)-1)
+		child, info, err := stepDirectory(dir, part, create, index == len(parts)-1, strict)
 		if allowMissing && errors.Is(err, os.ErrNotExist) {
 			return dir, identities, parts[index:], nil
 		}
@@ -67,7 +70,7 @@ func walkDirectory(path string, create, allowMissing bool) (*os.Root, []os.FileI
 	return dir, identities, nil, nil
 }
 
-func stepDirectory(dir *os.Root, part string, create, final bool) (*os.Root, os.FileInfo, error) {
+func stepDirectory(dir *os.Root, part string, create, final, strict bool) (*os.Root, os.FileInfo, error) {
 	info, err := dir.Lstat(part)
 	if create && errors.Is(err, os.ErrNotExist) {
 		if err := dir.Mkdir(part, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
@@ -87,7 +90,7 @@ func stepDirectory(dir *os.Root, part string, create, final bool) (*os.Root, os.
 	}
 	opened, err := child.Stat(".")
 	if err == nil && os.SameFile(info, opened) && !redirected(opened) {
-		if !trustedDirectory(child, opened, final) {
+		if !trustedDirectory(child, opened, final) || strict && !secureParent(child, opened) {
 			_ = child.Close()
 			return nil, nil, errors.New("configuration directory permits other users to replace its contents")
 		}

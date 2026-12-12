@@ -101,10 +101,10 @@ func serve(ctx context.Context, args []string) (status int, runErr error) {
 			return 2, errors.New("SOVEREIGN refuses cloud configuration")
 		}
 	} else {
-		if (*mode != "HYBRID" && *mode != "LITE") || *config == "" || *httpAddr != "" || *bridgeURL != "" {
+		if (*mode != "HYBRID" && *mode != "LITE") || *root == "" || *config == "" || *httpAddr != "" || *bridgeURL != "" {
 			return 2, errors.New("cloud modes require explicit stdio configuration")
 		}
-		if err := cloud.ReadConfig(*config, &gateway); err != nil {
+		if err := cloud.ReadConfig(*config, *root, &gateway); err != nil {
 			return 2, err
 		}
 		if err := gateway.Validate(*mode); err != nil {

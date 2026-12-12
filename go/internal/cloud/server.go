@@ -3,6 +3,7 @@ package cloud
 import (
 	"bytes"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -23,7 +24,7 @@ type Credential struct {
 	Digest, Subscription string
 	Expires              time.Time
 	Revoked              bool
-	PublicKey            []byte
+	PublicKey            publicKey
 	Upstream             Route
 }
 
@@ -34,9 +35,28 @@ type Config struct {
 
 type entitlement interface{ Active(string) bool }
 
+type account struct {
+	digest     [sha256.Size]byte
+	credential Credential
+}
+
+func (s *relay) match(token string, now time.Time) (Credential, bool) {
+	digest := sha256.Sum256([]byte(token))
+	index := -1
+	for i := range s.accounts {
+		equal := subtle.ConstantTimeCompare(digest[:], s.accounts[i].digest[:])
+		index = subtle.ConstantTimeSelect(equal, i, index)
+	}
+	if index < 0 {
+		return Credential{}, false
+	}
+	a := s.accounts[index].credential
+	return a, !a.Revoked && now.Before(a.Expires)
+}
+
 type relay struct {
 	origin   string
-	accounts map[string]Credential
+	accounts []account
 	limits   map[string]*rate.Limiter
 	store    entitlement
 }
@@ -46,21 +66,26 @@ func New(c Config, store entitlement, webhooks http.Handler) (http.Handler, erro
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || c.Origin != "https://"+u.Host || len(c.Credentials) == 0 || store == nil || webhooks == nil {
 		return nil, invalid
 	}
-	s := &relay{c.Origin, map[string]Credential{}, map[string]*rate.Limiter{}, store}
+	s := &relay{c.Origin, nil, map[string]*rate.Limiter{}, store}
 	owners := map[string]string{}
 	for _, a := range c.Credentials {
 		if !identifier.MatchString(a.Tenant) || !identifier.MatchString(a.Project) || !identifier.MatchString(a.Subscription) || !validHex(a.Digest) || a.Expires.IsZero() || !a.Upstream.valid() ||
 			!(a.Mode == "LITE" || a.Mode == "HYBRID" && len(a.PublicKey) == 32) {
 			return nil, invalid
 		}
-		if _, exists := s.accounts[a.Digest]; exists {
-			return nil, invalid
+		decoded, _ := hex.DecodeString(a.Digest)
+		digest := [sha256.Size]byte(decoded)
+		for _, prior := range s.accounts {
+			if prior.digest == digest {
+				return nil, invalid
+			}
 		}
 		if owner := owners[a.Subscription]; owner != "" && owner != a.Tenant {
 			return nil, invalid
 		}
 		owners[a.Subscription] = a.Tenant
-		s.accounts[a.Digest] = a
+		a.Digest = ""
+		s.accounts = append(s.accounts, account{digest, a})
 		s.limits[a.Tenant] = rate.NewLimiter(10, 30)
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -102,8 +127,8 @@ func (s *relay) serve(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(401)
 		return
 	}
-	a, ok := s.accounts[fmt.Sprintf("%x", sha256.Sum256([]byte(token)))]
-	if !ok || a.Revoked || !time.Now().Before(a.Expires) {
+	a, ok := s.match(token, time.Now())
+	if !ok {
 		w.WriteHeader(401)
 		return
 	}

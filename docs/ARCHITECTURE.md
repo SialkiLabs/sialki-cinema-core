@@ -386,14 +386,26 @@ signing key or state path belongs on either hop. Inference and storage of
 remote project content remain outside this contract.
 
 Keep both JSON files private, outside the workspace, with access limited
-to their respective operators. Configuration loads at startup. Replace
+to their respective operators. Supply absolute local paths without links,
+reparse points or writable ancestors. The gateway compares workspace
+identity against the pinned configuration ancestry. Use regular files
+with one link owned by the operator, mode 0600 and a 0700 ledger
+directory. On macOS remove extended grants. On Windows grant file
+access only to the operator, SYSTEM and Administrators. The drive root
+may allow sibling directory creation. Protect all lower directories
+against foreign writes and child deletion. The ledger opens through
+the verified handle and creates new files with private permissions.
+Configuration loads at startup. Replace
 credentials and restart to rotate or revoke them. Use independent random
 32 byte bearer values encoded as 64 lowercase hex characters.
 
 * The gateway file contains `Tenant`, `Project`, `Mode`, `Endpoint` (the relay
   HTTPS URL ending in `/mcp`) and `Token`. HYBRID also requires `PublicKey`
   and a `Consent` object with Unix seconds `Expires` and `Signature`. Encode
-  the Ed25519 public key and signature in standard base64. Keep the private
+  the 32 byte Ed25519 public key and 64 byte signature as canonical
+  standard base64 JSON strings. Arrays are invalid. Both hops enforce
+  a maximum of 24 hours at every check in UTC Unix seconds,
+  `now < Expires <= now + 86400`. Keep the private
   key offline. Sign the following seven UTF8 lines with LF separators and
   no terminal newline. Substitute the configured identifiers and decimal
   expiry for the three bracketed fields.
@@ -418,7 +430,7 @@ metadata
   and a separate `Token`. Provision the subscription binding from a
   verified purchase. A subscription cannot span tenants.
 * POST `/mcp` uses stateless Streamable HTTP version `2026-07-28`,
-  bearer authorization, `Sialki-Project`, `Sialki-Mode` and, for HYBRID,
+  bearer authorization with a constant time comparison against every decoded digest, `Sialki-Project`, `Sialki-Mode` and, for HYBRID,
   `Sialki-Consent` as decimal expiry, a dot and lowercase signature hex.
   The server checks access again before each upstream POST. It accepts
   JSON, limits MCP bodies to 64 KiB and allows ten requests per second
@@ -439,16 +451,47 @@ either direction. See [Dodo webhooks](https://docs.dodopayments.com/developer-re
 A single writer commits the delivery ID, body digest, payment links and
 subscription change in one bbolt transaction. Identical retries return
 200. Conflicting reuse fails. Event time orders changes and denial wins
-ties. Only active or renewed subscriptions with active status and a
+ties. Only active, renewed or unpaused subscriptions with active status and a
 billing or expiry deadline grant access. The earlier deadline applies.
-Hold, cancellation, expiry, subscription failure, payment failure, refund
+Pause, hold, cancellation, expiry, subscription failure, payment failure, refund
 and dispute opening revoke access. Successful payments link payment IDs
-without granting access. Subscribe to payment events from inception.
+without granting access. Every subscription event carrying a payment ID
+links it and resolves earlier payment denials in the same commit. Subscribe to payment events from inception.
 A refund or dispute without a subscription ID needs this link. If it
-arrives first the ledger retains the denial until the mapping arrives.
+arrives first the ledger retains the denial until reconciliation or the retention limit.
 Reconcile missing payment history before enabling existing subscriptions.
 Monitor disk space and retain the ledger across restarts. Do not run
 multiple replicas with independent ledgers.
+
+### Ledger retention and recovery
+
+| Records | Ceiling | Retention from receipt |
+| --- | ---: | --- |
+| Delivery digests | 100000 | 24 hours and 600 seconds |
+| Payment links | 250000 | 400 days |
+| Unresolved denials | 50000 | 400 days |
+| Subscription states | 100000 | Indefinite including denials |
+
+The delivery interval includes both sides of the 300 second tolerance
+and a full day of margin. Identical retries refresh it. Payment links
+refresh on correlation and pending denials on a newer denial. Initial
+upgrade grants each legacy row the full interval. Indexed pruning runs
+inside each write and removes only records strictly past expiry. It
+never removes subscription state. Released pages can be reused without
+shrinking the database file. A full class rejects new entries with HTTP
+503 and rolls back the entire delivery. An oversized legacy database
+fails startup. Monitor capacity before these limits.
+
+On failure suspend relay traffic, preserve the database and queue
+provider retries. Take a consistent snapshot with bbolt Tx.WriteTo or
+stop the writer before copying the file. Restore into a separate private
+directory, verify the business and reconcile provider history including
+refunds and disputes beyond the mapping horizon. For capacity pressure
+retry after expiry or deploy a reviewed capacity increase with adequate
+disk space. Never delete replay records or denial state to make room.
+Replay missing deliveries with fresh provider signatures, verify access
+and conflicting retry rejection, then resume one writer. Do not run an
+older writer against the upgraded ledger.
 
 ## Four Phase Roadmap
 

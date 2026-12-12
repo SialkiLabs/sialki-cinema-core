@@ -85,3 +85,15 @@ func syncDirectory(dir *os.Root) error {
 	defer file.Close()
 	return file.Sync()
 }
+func privateFile(f *os.File, info os.FileInfo) bool {
+	return info.Mode() == 0600 && info.Sys().(*syscall.Stat_t).Uid == uint32(os.Geteuid()) && checkFileACL(f, true)
+}
+func openLedger(dir *os.Root, name string, create bool) (*os.File, error) {
+	flags := os.O_RDWR | unix.O_NOFOLLOW | unix.O_NONBLOCK
+	if create {
+		flags |= os.O_CREATE | os.O_EXCL
+	}
+	return dir.OpenFile(name, flags, 0600)
+}
+func secureParent(_ *os.Root, info os.FileInfo) bool   { return info.Mode().Perm()&0022 == 0 }
+func secureVolume(dir *os.Root, info os.FileInfo) bool { return secureParent(dir, info) }

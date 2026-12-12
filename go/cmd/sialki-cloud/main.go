@@ -40,7 +40,7 @@ func run(ctx context.Context) error {
 		Billing billing.Config
 		Ledger  string
 	}
-	if flag.NArg() != 0 || !allowed(*addr, *trusted) || cloud.ReadConfig(*path, &cfg) != nil {
+	if flag.NArg() != 0 || !allowed(*addr, *trusted) || cloud.ReadConfig(*path, "", &cfg) != nil {
 		return errors.New("invalid listener or configuration")
 	}
 	store, err := billing.Open(cfg.Ledger, cfg.Billing)
