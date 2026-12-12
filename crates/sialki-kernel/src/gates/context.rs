@@ -17,8 +17,9 @@ use crate::gates::identity::revision_key;
 use crate::gates::report::Status;
 use crate::gates::schemas::KernelSchemas;
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{btree_map::Entry, BTreeMap, HashMap, HashSet};
 use std::path::Path;
+use std::sync::Arc;
 
 const ID_KEYS: [&str; 13] = [
     "approval_id",
@@ -142,6 +143,20 @@ fn json_object(raw: &[u8]) -> Result<Value, String> {
     Ok(value)
 }
 
+fn cached_contained_json<'a>(
+    cache: &'a mut BTreeMap<String, Arc<Value>>,
+    raw_sha256: String,
+    raw: &[u8],
+) -> Result<&'a Arc<Value>, AdmitError> {
+    match cache.entry(raw_sha256) {
+        Entry::Occupied(entry) => Ok(entry.into_mut()),
+        Entry::Vacant(entry) => {
+            let value = json_object(raw).map_err(|_| AdmitError::Invalid)?;
+            Ok(entry.insert(Arc::new(value)))
+        }
+    }
+}
+
 fn normalize_integers(value: &mut Value) -> Result<(), AdmitError> {
     match value {
         Value::Number(number) if number.is_f64() => {
@@ -183,7 +198,7 @@ pub struct DecisionContext {
     trusted_evidence: Vec<(String, TrustedEvidence)>,
     index_authenticated: bool,
     contained_content: BTreeMap<String, Vec<u8>>,
-    contained_json: BTreeMap<String, Value>,
+    contained_json: BTreeMap<String, Arc<Value>>,
 }
 
 impl DecisionContext {
@@ -267,7 +282,7 @@ impl DecisionContext {
         let path = self.revision(pointer)?["content_path"].as_str()?;
         self.contained_json
             .get(path)
-            .cloned()
+            .map(|payload| payload.as_ref().clone())
             .or_else(|| json_object(self.contained_content.get(path)?).ok())
     }
 }
@@ -414,6 +429,7 @@ fn admit(
     let mut revisions = HashMap::new();
     let mut contents: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     let mut contained_json = BTreeMap::new();
+    let mut json_contents = BTreeMap::new();
     let mut total_bytes = raw_context.len();
     let mut admitted: Vec<(String, TrustedEvidence)> = Vec::new();
 
@@ -423,10 +439,13 @@ fn admit(
             return Err(AdmitError::Invalid);
         }
         let raw = read_contained_bytes(Path::new(relative), root, MAX_CONTAINED_BYTES)?;
-        if sha256_bytes(&raw) != entry["content_sha256"].as_str().unwrap_or("") {
+        let raw_sha256 = sha256_bytes(&raw);
+        if raw_sha256 != entry["content_sha256"].as_str().unwrap_or("") {
             return Err(AdmitError::Invalid);
         }
-        let mut record = json_object(&raw).map_err(|_| AdmitError::Invalid)?;
+        let mut record = cached_contained_json(&mut contained_json, raw_sha256.clone(), &raw)?
+            .as_ref()
+            .clone();
         if record["project_id"].as_str() != Some(root.project_id()) {
             return Err(AdmitError::Invalid);
         }
@@ -462,9 +481,10 @@ fn admit(
                 return Err(AdmitError::Invalid);
             }
             if record["media_type"] == json!("application/json")
-                && !contained_json.contains_key(content_path)
+                && !json_contents.contains_key(content_path)
             {
-                let payload = json_object(content).map_err(|_| AdmitError::Invalid)?;
+                let payload =
+                    cached_contained_json(&mut contained_json, sha256_bytes(content), content)?;
                 if let Some((payload_schema, payload_definition)) = payload
                     .get("record_type")
                     .and_then(Value::as_str)
@@ -472,13 +492,13 @@ fn admit(
                 {
                     if payload["project_id"].as_str() != Some(root.project_id())
                         || !schemas
-                            .validate(&payload, payload_schema, payload_definition)
+                            .validate(payload, payload_schema, payload_definition)
                             .is_empty()
                     {
                         return Err(AdmitError::Invalid);
                     }
                 }
-                contained_json.insert(content_path.to_string(), payload);
+                json_contents.insert(content_path.to_string(), Arc::clone(payload));
             }
         }
         if total_bytes > MAX_CONTAINED_BYTES {
@@ -535,7 +555,7 @@ fn admit(
                 "project_id": root.project_id(),
                 "evidence_id": record["evidence_id"],
                 "issuer_id": record["issuer_id"],
-                "content_sha256": sha256_bytes(&raw),
+                "content_sha256": raw_sha256,
             });
             if trust["evidence"]
                 .as_array()
@@ -546,7 +566,7 @@ fn admit(
                     record["evidence_id"].as_str().ok_or(AdmitError::Invalid)?.to_string(),
                     TrustedEvidence {
                         canonical_bytes: canonical.into_bytes(),
-                        raw_sha256: sha256_bytes(&raw),
+                        raw_sha256,
                         record: record.clone(),
                     },
                 ));
@@ -577,6 +597,6 @@ fn admit(
         trusted_evidence: admitted,
         index_authenticated,
         contained_content: contents,
-        contained_json,
+        contained_json: json_contents,
     })
 }

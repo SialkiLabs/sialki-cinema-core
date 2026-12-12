@@ -661,38 +661,87 @@ fn authorize_packet_read(
 fn packet_evidence_reuses_the_single_decode_of_each_indexed_record() {
     use crate::gates::{blind::mint_findings, context::RECORD_DECODES};
 
-    let (fixture, mut service, _) = setup();
-    let revision = write_packet_context(&fixture);
-    let (mint, _) = packet_mint_request(&mut service, &revision);
-    let minted = mint_test_packet(&mut service, mint);
-    let (_, raw) = service.packet(PROJECT, &minted.packet_id).unwrap();
-    let packet = decode_json(&raw).unwrap();
-    assert_eq!(packet["packet"]["evidence"].as_array().unwrap().len(), 2);
+    for approval_first in [true, false] {
+        let (fixture, mut service, _) = setup();
+        let revision = write_packet_context(&fixture);
+        let project = fixture.workspace.join("projects").join(PROJECT);
+        let approval_sha = sha256_bytes(&fs::read(project.join("approval.json")).unwrap());
+        let approval_revision = json!({
+            "project_id": PROJECT, "artifact_id": "ART-APPROVAL", "revision_id": "REV-APPROVAL",
+            "content_sha256": approval_sha, "dependency_manifest_sha256": sha256_bytes(b"[]"),
+        });
+        let mut envelope =
+            decode_json(&fs::read(project.join("parent-envelope.json")).unwrap()).unwrap();
+        envelope
+            .as_object_mut()
+            .unwrap()
+            .extend(approval_revision.as_object().unwrap().clone());
+        envelope["content_path"] = json!("approval.json");
+        let envelope_bytes = serde_json::to_vec_pretty(&envelope).unwrap();
+        fs::write(project.join("approval-envelope.json"), &envelope_bytes).unwrap();
 
-    let project = fixture.workspace.join("projects").join(PROJECT);
-    let mut expected: Vec<_> = [
-        ".cinema-council/context.json",
-        "parent-envelope.json",
-        "parent.json",
-        "approval.json",
-        "proof.json",
-    ]
-    .map(|path| sha256_bytes(&fs::read(project.join(path)).unwrap()))
-    .into();
-    expected.push(sha256_bytes(
-        &fs::read(fixture.private.join(crate::state::TRUST_INDEX_FILE)).unwrap(),
-    ));
-    expected.sort_unstable();
+        let context_path = project.join(".cinema-council/context.json");
+        let mut index = decode_json(&fs::read(&context_path).unwrap()).unwrap();
+        let records = index["records"].as_array_mut().unwrap();
+        let approval_index = records
+            .iter()
+            .position(|entry| entry["path"] == "approval.json")
+            .unwrap();
+        records.insert(
+            approval_index + usize::from(approval_first),
+            json!({
+                "path": "approval-envelope.json", "content_sha256": sha256_bytes(&envelope_bytes),
+            }),
+        );
+        let index_bytes = canonicalize(&index).unwrap().into_bytes();
+        fs::write(context_path, &index_bytes).unwrap();
+        let trust_path = fixture.private.join(crate::state::TRUST_INDEX_FILE);
+        let mut trust = decode_json(&fs::read(&trust_path).unwrap()).unwrap();
+        trust["contexts"][0]["content_sha256"] = json!(sha256_bytes(&index_bytes));
+        fs::write(&trust_path, canonicalize(&trust).unwrap()).unwrap();
 
-    RECORD_DECODES.set(Some(Vec::new()));
-    let context = service.admitted_context(PROJECT).unwrap().unwrap();
-    let mut actual = RECORD_DECODES.replace(Some(Vec::new())).unwrap();
-    actual.sort_unstable();
-    assert_eq!(actual, expected);
-    assert_eq!(context.revision(&revision).unwrap()["creator"]["seat"].as_u64(), Some(0));
+        let (mut mint, _) = packet_mint_request(&mut service, &revision);
+        let mut projection = decode_json(&mint.projection_json).unwrap();
+        projection["evidence"][1]["revision"] = approval_revision.clone();
+        projection["evidence"][1]["span"]["path"] = json!("approval.json");
+        mint.projection_json = serde_json::to_vec(&projection).unwrap();
+        let minted = mint_test_packet(&mut service, mint);
+        let (_, raw) = service.packet(PROJECT, &minted.packet_id).unwrap();
+        let packet = decode_json(&raw).unwrap();
+        assert_eq!(packet["packet"]["evidence"].as_array().unwrap().len(), 2);
 
-    assert!(mint_findings(&packet["packet"], Some(&context)).0.is_empty());
-    assert!(RECORD_DECODES.take().unwrap().is_empty());
+        let mut expected: Vec<_> = [
+            trust_path,
+            project.join(".cinema-council/context.json"),
+            project.join("parent-envelope.json"),
+            project.join("parent.json"),
+            project.join("approval-envelope.json"),
+            project.join("approval.json"),
+            project.join("proof.json"),
+        ]
+        .map(|path| sha256_bytes(&fs::read(path).unwrap()))
+        .into();
+        expected.sort_unstable();
+
+        RECORD_DECODES.set(Some(Vec::new()));
+        let context = service.admitted_context(PROJECT).unwrap().unwrap();
+        let mut actual = RECORD_DECODES.replace(Some(Vec::new())).unwrap();
+        assert_eq!(
+            actual.iter().filter(|digest| **digest == approval_sha).count(),
+            1,
+            "approval first: {approval_first}"
+        );
+        actual.sort_unstable();
+        assert_eq!(actual, expected, "approval first: {approval_first}");
+        assert_eq!(context.revision(&revision).unwrap()["creator"]["seat"].as_u64(), Some(0));
+
+        assert!(mint_findings(&packet["packet"], Some(&context)).0.is_empty());
+        assert_eq!(
+            context.content_record(&approval_revision).unwrap()["approval_id"],
+            "APR-01"
+        );
+        assert!(RECORD_DECODES.take().unwrap().is_empty(), "approval first: {approval_first}");
+    }
 }
 
 #[test]
