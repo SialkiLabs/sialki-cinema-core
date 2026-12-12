@@ -7,6 +7,16 @@ Cold resume entry point. Read [AGENTS.md](../AGENTS.md) (six laws) and
 
 Base `d400fd51bd9cccbe3f225bade8ddf07aebc75d08`.
 Implementation `f29cafb0bde42f21d63188343fc30d7ec7b50b52`.
+Audit baseline `4c0d4bb8696619ccc4cbbdab7b9bd9d75e4f186e`.
+Clearance fixes `6c1fc42e6959cae6af6850e737bebc2bcc83802d`.
+
+All three Step 1 findings are closed locally. Staged edits, snapshots
+and updates check the title boundary and deterministic mergeable text
+IDs. Studio compares parsed title text and spans with the projection.
+Use `checkout_ids` for raw IDs before Loro collapses duplicates. Checkout
+rejects redundant ancestors. The single PDF worker can retry a failed
+spawn and recover after disconnection without expanding the queue.
+Seven new regressions cover admission, rollback, history and recovery.
 
 `sialki-crdt` adds Loro 1.19.1 snapshots, incremental sync, deterministic
 Fountain projection, stable block IDs, explicit commits, forks and read
@@ -15,37 +25,40 @@ bounded PDF worker with a 4 MiB stack. ADR-05 describes the format and
 limits. See `vendor/README.md` for the two manifest patches required by
 the denied warnings policy. The audit configuration and proto contract
 did not change. All 26 vendored Rust source files matched the extracted
-archives before Git line ending normalization.
+archives allowing only Git line ending normalization. Neither patch
+changed during clearance.
 
 Local Windows gates passed. Buf showed no tracked or untracked drift.
-Clippy denied warnings. All 371 workspace tests passed with zero ignores,
-including 13 studio and collaboration tests. All 10 core tests also passed
+Clippy denied warnings. All 378 workspace tests passed with zero ignores,
+including 20 studio and collaboration tests. All 14 core tests also passed
 without default features. Cargo audit passed with yanked checks enabled.
 The static CRT release built. Go vet and build passed. The cgo package
 list was empty. All 147 Go tests and subtests passed with zero skips or
-cached results. TestReleaseBinaryDependencies passed for all four fresh
-executables. Local race tests and other operating systems were outside
-the Windows matrix. Check Actions for this push separately.
+cached results. TestReleaseBinaryDependencies passed for the current
+release kernel and three rebuilt Go executables. Law 5 and Git
+whitespace checks passed. Local race tests
+and other operating systems were outside the Windows matrix.
 
 Windows verification used the default TEMP and the following commands.
-C had 23.43 GB free at entry. No clean was needed.
+C had 18.66 GB free at entry. No clean was needed.
 
 ```powershell
 Get-PSDrive C
 $env:CARGO_INCREMENTAL = '0'
 $env:CI = 'true'
 $env:CGO_ENABLED = '0'
+cargo fmt -p sialki-crdt
+cargo test --locked -p sialki-crdt
 Push-Location proto
 buf lint
 buf generate
 Pop-Location
 git status --porcelain --untracked-files=all -- proto crates/sialki-proto/src/gen go/gen
-cargo fmt -p sialki-crdt
 cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo test -p sialki-crdt --no-default-features --locked
 cargo test --workspace --locked
+cargo test --locked -p sialki-crdt --no-default-features
+git diff --exit-code 4c0d4bb -- .cargo/audit.toml Cargo.lock Cargo.toml vendor
 cargo audit --deny warnings
-cargo tree --locked -p sialki-crdt --no-default-features --edges normal,build --prefix none
 cargo build-kernel-release-windows
 $root=(Get-Location).Path
 $env:SIALKI_TEST_KERNEL = Join-Path $root 'target/x86_64-pc-windows-msvc/release/sialki-kerneld.exe'
@@ -62,14 +75,16 @@ go build -trimpath -o $env:SIALKI_TEST_GATEWAY ./cmd/sialki-mcp
 go build -trimpath -o $env:SIALKI_TEST_CLOUD ./cmd/sialki-cloud
 go test -count=1 -v ./...
 Pop-Location
+git diff --check
 git diff --cached --check
+git diff -U0 4c0d4bb -- crates/sialki-crdt docs/ARCHITECTURE.md docs/HANDOFF.md | Where-Object { $_ -match '^\+.*[\u2013\u2014]|^\+.*[A-Za-z]-[A-Za-z]' }
 git --no-optional-locks -C ../_SIALKI-CINEMA-ENGINE status --porcelain
 git -C ../_SIALKI-CINEMA-ENGINE rev-parse HEAD
 ```
 
 The oracle remained clean at `083c7841a0a905b2de27683a9f0d8d4b87904f88`.
 No iOS build, device measurements, desktop shell, UI, skill packs or
-OTIO work. Pause for the Phase 3 Step 1 read only security audit.
+OTIO work. The owner will push local `main`. Hosted CI is pending.
 
 ## Phase 2 Step 2 | Ledger v2 and private file checks
 
@@ -1340,9 +1355,8 @@ freeze outranks the dash law for fixtures.
 
 ## Next Concrete Step
 
-Pause for the Phase 3 Step 1 read only security audit. Review document
-admission, peer identity assumptions, history and resource limits,
-merge convergence and the studio worker before authorizing Step 2.
+The owner can push local `main` and check the hosted CI results.
+Phase 3 Step 1 has local clearance. Step 2 remains unstarted.
 Live blind host confinement requires approval and provisioning of an
 external attester. Until that evidence is available, finding submission
 fails closed. The deferred dispatch, production plan, closure, standalone

@@ -182,6 +182,22 @@ requires a new sync from the actual receiver vector. Only a valid
 projection with an exportable snapshot replaces the live document.
 Checkout returns text from a separate copy. Storage stays with the host.
 
+Admission checks each title child against the mergeable text ID for
+its parent map and key. Both feature configurations reject values that
+would lose surrounding whitespace and a first body line that Fountain
+would treat as metadata in the absence of a title map. The scan handles
+a leading byte order mark, blank lines and keys beyond the map limit.
+With `studio`, the kernel also parses each staged projection. The title
+count, text, line spans and byte offsets must match the ordered map
+projection. The blank separator ends the header. A rejected edit or
+import leaves the previous document intact.
+
+Pass raw history IDs to `Document::checkout_ids` to reject duplicate
+peers before Loro combines them. A constructed `Frontiers` has already
+lost that information. Both checkout paths verify counter bounds and
+require Loro minimization to preserve the entire set. Concurrent heads
+are valid. An ancestor together with its descendant is invalid.
+
 The 38 byte header contains `SCKD`, version byte 1, kind byte
 (1 snapshot, 2 update, 3 vector) and SHA-256 of those six bytes followed
 by the payload. Vector entries are strictly increasing by peer and use
@@ -195,14 +211,24 @@ additional memory. The budget does not cap total process memory.
 
 The default `studio` feature integrates the kernel. Disable default
 features for the pure Rust document library alone. `Studio` serializes
-document access and releases the lock before parsing or printing.
+staged admission including the projection check. Explicit AST,
+validation and print requests use a copy outside the document lock.
 Canonical Fountain input normalizes CRLF and a missing final LF.
 It rejects title conversions that would rewrite source. Validation
 returns kernel reports for caller inspection. PDF requests reuse the
 kernel print gates and Typst renderer on one process worker with a
-4 MiB stack, one waiting job and an explicit busy error. Call this
-synchronous API away from the UI thread. Device stack headroom and
-interactive latency still require measurement.
+4 MiB stack, one waiting job and an explicit busy error. A failed spawn
+leaves the worker slot empty. A disconnected request or reply retires
+the matching worker under a separate mutex before the next spawn.
+Late failures cannot retire a newer thread. Render panics that unwind
+return a worker error. Call this synchronous API away from the UI thread.
+Device stack headroom and interactive latency still require measurement.
+
+Local Windows clearance from `4c0d4bb8696619ccc4cbbdab7b9bd9d75e4f186e`
+through `6c1fc42e6959cae6af6850e737bebc2bcc83802d` passed 378 workspace
+tests including 20 CRDT and studio tests, 14 core tests without default
+features, and 147 uncached Go tests and subtests including all four
+release binary dependency checks. See [verification details](HANDOFF.md).
 
 The lock follows the published Loro 1.19.1 dependency set for
 `loro-internal` 1.19.2, `loro-common` and `loro-delta` 1.19.0 and
