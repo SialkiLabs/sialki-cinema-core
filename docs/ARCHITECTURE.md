@@ -156,8 +156,59 @@ Rust tests, zero Go skips and zero cached Go results.
 Phase 3 desktop is stable Tauri v2.13.x only (never Tauri v3 alpha) with
 shared React 19 + TypeScript in `packages/ui`. `crates/sialki-pdf` holds the
 Phase 2 embedded Typst 0.15.1 renderer and produces deterministic screenplay
-PDF bytes without any runtime dependency. `crates/sialki-crdt` (Loro) stays
-reserved for Phase 3 and does not exist yet.
+PDF bytes without any runtime dependency. Phase 3 Step 1 adds
+`crates/sialki-crdt`. The Tauri 2.13.0 shell and UI remain in Step 2.
+
+### Phase 3 Step 1 | Offline studio
+
+`Document` owns one Loro 1.19.1 history. Give each independent writer a
+unique persistent peer ID. Reserve `u64::MAX`. Resume a peer from its
+latest snapshot only. A fork needs a fresh ID. A transport must bind
+writers and document identity before accepting sync. SHA-256 detects
+damage but cannot authenticate a sender or prevent peer impersonation.
+
+The title map uses mergeable text so concurrent creation of the same
+key retains both edits. Title prints first, then other keys in lexical
+order. The movable list holds text containers with stable IDs. Splices
+count Unicode scalars. Each block emits its source and one LF. Empty
+blocks preserve blank lines. A caller can group a scene into one block
+to move it together. Concurrent moves use Loro ordering. Concurrent
+text can require editorial reconciliation. Compare Fountain bytes for
+convergence. Binary history encoding is opaque.
+
+Each batch commits on an independent fork. Imports verify the envelope,
+Loro checksum, mode and history limits before staging. Missing history
+requires a new sync from the actual receiver vector. Only a valid
+projection with an exportable snapshot replaces the live document.
+Checkout returns text from a separate copy. Storage stays with the host.
+
+The 38 byte header contains `SCKD`, version byte 1, kind byte
+(1 snapshot, 2 update, 3 vector) and SHA-256 of those six bytes followed
+by the payload. Vector entries are strictly increasing by peer and use
+big endian u64 peer IDs and positive i32 counters. Limits apply to the
+complete envelope and to the projected source (4 MiB each), each field
+(64 KiB), title keys (64 bytes), title entries (32), blocks (20,000),
+source lines (20,033), peers (256), changes (100,000) and the sum of
+operation counters (8,388,608). Loro estimates a 64 MiB budget per
+document. Staging, temporary decoder allocations and rendering require
+additional memory. The budget does not cap total process memory.
+
+The default `studio` feature integrates the kernel. Disable default
+features for the pure Rust document library alone. `Studio` serializes
+document access and releases the lock before parsing or printing.
+Canonical Fountain input normalizes CRLF and a missing final LF.
+It rejects title conversions that would rewrite source. Validation
+returns kernel reports for caller inspection. PDF requests reuse the
+kernel print gates and Typst renderer on one process worker with a
+4 MiB stack, one waiting job and an explicit busy error. Call this
+synchronous API away from the UI thread. Device stack headroom and
+interactive latency still require measurement.
+
+The lock follows the published Loro 1.19.1 dependency set for
+`loro-internal` 1.19.2, `loro-common` and `loro-delta` 1.19.0 and
+`loro-kv-store` 1.19.1. Internal 1.20.0 broke compilation. Two local
+manifest patches remove the old heapless dependency paths. See
+[vendor provenance](../vendor/README.md). Audit exceptions are unchanged.
 
 ### Phase 2 Step 1 PDF export
 
