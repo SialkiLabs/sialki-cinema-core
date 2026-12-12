@@ -5,6 +5,7 @@ members = [
     "crates/sialki-kernel",
     "crates/sialki-kerneld",
     "crates/sialki-pdf",
+    "crates/sialki-crdt",
 ]
 
 [workspace.package]
@@ -13,6 +14,7 @@ edition = "2021"
 publish = false
 
 [workspace.dependencies]
+loro = { version = "=1.19.1", default-features = false }
 prost = "0.14"
 rusqlite = { version = "0.44", features = ["bundled"] }
 sha2 = "0.11"
@@ -41,3 +43,7 @@ debug = 0
 [profile.release]
 lto = "thin"
 strip = "symbols"
+
+[patch.crates-io]
+loro-delta = { path = "vendor/loro-delta-1.19.0" }
+serde_columnar = { path = "vendor/serde_columnar-0.3.14" }

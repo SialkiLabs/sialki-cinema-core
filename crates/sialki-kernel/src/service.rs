@@ -28,6 +28,11 @@ use subtle::ConstantTimeEq;
 
 type Outcome<T> = Result<T, KernelError>;
 
+/// Run the same admission and print pipeline for a local studio draft.
+pub fn render_studio_pdf(fountain: &[u8]) -> Result<Vec<u8>, KernelError> {
+    interchange::convert(fountain, "fountain", "pdf")
+}
+
 enum Dispatch {
     Complete(Box<Reply>),
     Packet(Box<blind::PacketWork>),

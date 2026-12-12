@@ -1,0 +1,38 @@
+# Reduced library manifest. See ../README.md for provenance and changes.
+[package]
+edition = "2021"
+name = "loro-delta"
+version = "1.19.0"
+authors = [
+    "Zixuan Chen",
+    "Liang Zhao",
+]
+build = false
+autolib = false
+autobins = false
+autoexamples = false
+autotests = false
+autobenches = false
+description = "Loro internal library. It's used as a delta between two versions of text or lists. It's also an efficient Rope."
+homepage = "https://loro.dev"
+
+keywords = ["rope"]
+categories = ["data-structures"]
+license = "MIT"
+repository = "https://github.com/loro-dev/loro/"
+
+[lib]
+name = "loro_delta"
+path = "src/lib.rs"
+
+[dependencies.arrayvec]
+version = "0.7.4"
+
+[dependencies.enum-as-inner]
+version = "0.5.1"
+
+[dependencies.generic-btree]
+version = "^0.10.8"
+
+[dependencies.heapless]
+version = "0.9.4"

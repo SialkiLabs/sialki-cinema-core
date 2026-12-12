@@ -1,0 +1,67 @@
+# Reduced library manifest. See ../README.md for provenance and changes.
+[package]
+edition = "2021"
+name = "serde_columnar"
+version = "0.3.14"
+authors = [
+    "leonzhao <leeeon233@gmail.com>",
+    "zxch3n <remch183@outlook.com>",
+]
+build = false
+autolib = false
+autobins = false
+autoexamples = false
+autotests = false
+autobenches = false
+description = "Ergonomic columnar storage encoding crate with forward and backward compatible"
+
+keywords = [
+    "columnar",
+    "column-oriented",
+    "compression",
+    "serde",
+    "compatible",
+]
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/loro-dev/columnar"
+
+[features]
+analyze = ["serde_columnar_derive/analyze"]
+bench = [
+    "lazy_static",
+    "bincode",
+]
+
+[lib]
+name = "serde_columnar"
+path = "src/lib.rs"
+doctest = false
+
+[dependencies.bincode]
+version = "1.3.3"
+optional = true
+
+[dependencies.flate2]
+version = "^1.1"
+optional = true
+
+[dependencies.itertools]
+version = "^0.11.0"
+
+[dependencies.lazy_static]
+version = "1.4"
+optional = true
+
+[dependencies.postcard]
+default-features = false
+version = "^1.1.0"
+features = ["alloc"]
+
+[dependencies.serde]
+version = "^1"
+
+[dependencies.serde_columnar_derive]
+version = "0.3.7"
+
+[dependencies.thiserror]
+version = "1.0"

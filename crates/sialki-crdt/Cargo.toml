@@ -1,0 +1,14 @@
+[package]
+name = "sialki-crdt"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[features]
+default = ["studio"]
+studio = ["dep:sialki-kernel"]
+
+[dependencies]
+loro.workspace = true
+sha2.workspace = true
+sialki-kernel = { workspace = true, optional = true }
