@@ -53,13 +53,8 @@ func TestReleaseBinaryDependencies(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if runtime.GOOS == "windows" && len(libs) == 0 {
-				t.Fatal("no Windows import information")
-			}
-			for _, lib := range libs {
-				if !systemLibrary(lib) {
-					t.Errorf("unexpected dynamic library %q", lib)
-				}
+			if err := checkLibraries(runtime.GOOS, libs); err != nil {
+				t.Fatal(err)
 			}
 			t.Logf("dynamic libraries = %v", libs)
 		})
@@ -120,8 +115,15 @@ func windowsImports(file *pe.File) ([]string, error) {
 		if dir == (pe.DataDirectory{}) {
 			continue
 		}
-		if dir.VirtualAddress == 0 || uint64(dir.VirtualAddress)+uint64(dir.Size) > 1<<32 {
+		section, offset := imageSection(file, dir.VirtualAddress)
+		if dir.VirtualAddress == 0 || dir.Size < table.width || uint64(dir.VirtualAddress)+uint64(dir.Size) > 1<<32 ||
+			section == nil || dir.Size > mappedSize(section)-offset {
 			return nil, fmt.Errorf("invalid PE import directory %d range", table.index)
+		}
+		// Check the backing data even when the first descriptor is a terminator.
+		var last [1]byte
+		if _, err := section.ReadAt(last[:], int64(offset)+int64(dir.Size)-1); err != nil {
+			return nil, fmt.Errorf("truncated PE import directory %d: %w", table.index, err)
 		}
 		var descriptor, terminator [32]byte
 		terminated := false
@@ -161,9 +163,16 @@ func windowsImports(file *pe.File) ([]string, error) {
 	return slices.Compact(libs), nil
 }
 
+func mappedSize(section *pe.Section) uint32 {
+	if section.VirtualSize == 0 {
+		return section.Size
+	}
+	return min(section.Size, section.VirtualSize)
+}
+
 func imageSection(file *pe.File, rva uint32) (*pe.Section, uint32) {
 	for _, section := range file.Sections {
-		if rva >= section.VirtualAddress && rva-section.VirtualAddress < section.Size {
+		if rva >= section.VirtualAddress && rva-section.VirtualAddress < mappedSize(section) {
 			return section, rva - section.VirtualAddress
 		}
 	}
@@ -172,7 +181,7 @@ func imageSection(file *pe.File, rva uint32) (*pe.Section, uint32) {
 
 func readImageRVA(file *pe.File, rva uint32, data []byte) error {
 	section, offset := imageSection(file, rva)
-	if section == nil || uint64(len(data)) > uint64(section.Size-offset) {
+	if section == nil || uint64(len(data)) > uint64(mappedSize(section)-offset) {
 		return fmt.Errorf("unmapped PE import descriptor at RVA %#x", rva)
 	}
 	_, err := section.ReadAt(data, int64(offset))
@@ -185,7 +194,7 @@ func readImportName(file *pe.File, rva uint32) (string, error) {
 		return "", fmt.Errorf("unmapped PE import name at RVA %#x", rva)
 	}
 	var raw [256]byte
-	data := raw[:min(uint32(len(raw)), section.Size-offset)]
+	data := raw[:min(uint32(len(raw)), mappedSize(section)-offset)]
 	if _, err := section.ReadAt(data, int64(offset)); err != nil {
 		return "", err
 	}
@@ -196,7 +205,7 @@ func readImportName(file *pe.File, rva uint32) (string, error) {
 	return string(data[:end]), nil
 }
 
-func TestWindowsImportsIncludeOrdinalAndDelayDescriptors(t *testing.T) {
+func syntheticWindowsImports() (*pe.File, *pe.OptionalHeader64) {
 	const rva = 0x1000
 	data := make([]byte, 512)
 	// A regular descriptor references a thunk that imports only ordinal 17.
@@ -218,9 +227,28 @@ func TestWindowsImportsIncludeOrdinalAndDelayDescriptors(t *testing.T) {
 		SectionHeader: pe.SectionHeader{VirtualAddress: rva, Size: uint32(len(data))},
 		ReaderAt:      bytes.NewReader(data),
 	}}}
+	return file, header
+}
+
+func TestWindowsImportsIncludeOrdinalAndDelayDescriptors(t *testing.T) {
+	file, header := syntheticWindowsImports()
 	libs, err := windowsImports(file)
 	if err != nil || !slices.Equal(libs, []string{"delayedcrt.dll", "ordinalonly.dll"}) {
 		t.Fatalf("Windows DLL imports = %v, %v", libs, err)
+	}
+	for _, tc := range []struct {
+		omit int
+		want string
+	}{{13, "ordinalonly.dll"}, {1, "delayedcrt.dll"}} {
+		single, h := syntheticWindowsImports()
+		h.DataDirectory[tc.omit] = pe.DataDirectory{}
+		imports, err := windowsImports(single)
+		if err != nil || !slices.Equal(imports, []string{tc.want}) {
+			t.Fatalf("isolated import = %v, %v", imports, err)
+		}
+		if err := checkLibraries("windows", imports); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("expected rejection of %s, got %v", tc.want, err)
+		}
 	}
 	header.DataDirectory[13].Size = 32
 	if _, err := windowsImports(file); err == nil {
@@ -228,8 +256,47 @@ func TestWindowsImportsIncludeOrdinalAndDelayDescriptors(t *testing.T) {
 	}
 }
 
-func systemLibrary(lib string) bool {
-	switch runtime.GOOS {
+func TestWindowsImportDirectoryBounds(t *testing.T) {
+	for _, index := range []int{1, 13} {
+		file, header := syntheticWindowsImports()
+		section := file.Sections[0]
+		dir := &header.DataDirectory[index]
+		dir.Size = section.Size - (dir.VirtualAddress - section.VirtualAddress)
+		if _, err := windowsImports(file); err != nil {
+			t.Fatalf("directory %d ending at section boundary: %v", index, err)
+		}
+		dir.Size++
+		if _, err := windowsImports(file); err == nil {
+			t.Fatalf("accepted oversized directory %d with an early terminator", index)
+		}
+		dir.Size--
+		section.VirtualSize = section.Size - 1
+		if _, err := windowsImports(file); err == nil {
+			t.Fatalf("accepted directory %d beyond virtual data", index)
+		}
+		section.VirtualSize = 0
+		section.Size++
+		dir.Size++
+		if _, err := windowsImports(file); err == nil {
+			t.Fatalf("accepted directory %d beyond file data", index)
+		}
+	}
+}
+
+func checkLibraries(goos string, libs []string) error {
+	if goos == "windows" && len(libs) == 0 {
+		return errors.New("no Windows import information")
+	}
+	for _, lib := range libs {
+		if !systemLibrary(goos, lib) {
+			return fmt.Errorf("unexpected dynamic library %q", lib)
+		}
+	}
+	return nil
+}
+
+func systemLibrary(goos, lib string) bool {
+	switch goos {
 	case "windows":
 		return slices.Contains([]string{"advapi32.dll", "api-ms-win-core-synch-l1-2-0.dll", "bcrypt.dll", "bcryptprimitives.dll", "cfgmgr32.dll",
 			"crypt32.dll", "dbghelp.dll", "iphlpapi.dll", "kernel32.dll", "ntdll.dll", "ole32.dll",

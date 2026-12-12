@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -114,22 +115,23 @@ func verifyLocation(path string, private bool) (directoryLocation, error) {
 	return directoryLocation{prefixes, parts}, nil
 }
 
-func locationWithin(root, path directoryLocation) bool {
+// SuffixesOverlap compares components below the same verified directory.
+// Either suffix may end first when the workspace does not yet exist.
+func SuffixesOverlap(a, b []string, foldCase bool) bool {
+	n := min(len(a), len(b))
+	if foldCase {
+		return slices.EqualFunc(a[:n], b[:n], strings.EqualFold)
+	}
+	return slices.Equal(a[:n], b[:n])
+}
+
+func locationsOverlap(root, path directoryLocation) bool {
 	index := len(root.prefixes) - 1
 	tail := root.parts[index:]
 	for n, prefix := range path.prefixes {
-		if os.SameFile(root.prefixes[index], prefix) && len(path.parts)-n >= len(tail) {
-			match := true
-			for i, part := range tail {
-				other := path.parts[n+i]
-				if part != other && !((runtime.GOOS == "darwin" || runtime.GOOS == "windows") && strings.EqualFold(part, other)) {
-					match = false
-					break
-				}
-			}
-			if match {
-				return true
-			}
+		if os.SameFile(root.prefixes[index], prefix) &&
+			SuffixesOverlap(tail, path.parts[n:], runtime.GOOS == "darwin" || runtime.GOOS == "windows") {
+			return true
 		}
 	}
 	return false

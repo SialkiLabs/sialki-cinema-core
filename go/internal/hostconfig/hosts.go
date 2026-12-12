@@ -112,7 +112,7 @@ func validatePaths(options *Options) error {
 		if err != nil {
 			return fmt.Errorf("verify state directory: %w", err)
 		}
-		if options.Root != "" && (locationWithin(workspace, state) || locationWithin(state, workspace)) {
+		if options.Root != "" && (locationsOverlap(workspace, state) || locationsOverlap(state, workspace)) {
 			return errors.New("--root and --state-dir must be disjoint")
 		}
 	}

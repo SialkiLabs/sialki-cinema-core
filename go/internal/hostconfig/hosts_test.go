@@ -179,6 +179,41 @@ func TestPreserveOtherHostSettings(t *testing.T) {
 	}
 }
 
+func TestOpenCodeEmptyAndAbsentMCP(t *testing.T) {
+	options := testOptions(t, "opencode")
+	dir := filepath.Dir(options.ConfigPath)
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	empty := []byte(`{"theme":"studio","mcp":{}}`)
+	if err := os.WriteFile(options.ConfigPath, empty, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	options.Backup = true
+	for _, dry := range []bool{true, false} {
+		options.DryRun = dry
+		if _, err := hostconfig.Configure(options); err == nil || !strings.Contains(err.Error(), "OpenCode MCP settings layout") {
+			t.Fatalf("dry run %t: empty MCP refusal = %v", dry, err)
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil || len(entries) != 1 || !bytes.Equal(empty, readBytes(t, options.ConfigPath)) {
+			t.Fatalf("dry run %t: empty MCP settings or siblings changed: %v, %v", dry, entries, err)
+		}
+	}
+	if err := os.WriteFile(options.ConfigPath, []byte(`{"theme":"studio"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	requireConfig(t, options, true)
+	var doc struct {
+		Theme string
+		MCP   struct{ Servers map[string]json.RawMessage }
+	}
+	if err := json.Unmarshal(readBytes(t, options.ConfigPath), &doc); err != nil ||
+		doc.Theme != "studio" || doc.MCP.Servers[hostconfig.ServerName] == nil {
+		t.Fatalf("missing V2 server or unrelated setting: %+v, %v", doc, err)
+	}
+}
+
 func TestOpenCodeV1ServerNamedServers(t *testing.T) {
 	options := testOptions(t, "opencode")
 	const server = `{"type":"local", "command": ["keep-this"], "enabled": true}`
@@ -376,6 +411,28 @@ func TestConfigParentAndStateAliasAreRefused(t *testing.T) {
 	options.Root = filepath.Join(link, "future")
 	if _, err := hostconfig.Configure(options); err == nil || !strings.Contains(err.Error(), "verify workspace") {
 		t.Fatalf("workspace path crossed a linked component: %v", err)
+	}
+}
+
+func TestFoldedSuffixesOverlap(t *testing.T) {
+	// Start at the last shared directory, even on volumes that resolve STATE.
+	for _, tc := range []struct {
+		workspace, state []string
+		overlap          bool
+	}{
+		{[]string{"STATE", "FutureWorkspace"}, []string{"state"}, true},
+		{[]string{"WORKSPACE"}, []string{"workspace", "state"}, true},
+		{[]string{"STATE"}, []string{"state"}, true},
+		{[]string{"STATE", "future"}, []string{"state", "other"}, false},
+		{[]string{"STATEFUL"}, []string{"state"}, false},
+	} {
+		if hostconfig.SuffixesOverlap(tc.workspace, tc.state, true) != tc.overlap ||
+			hostconfig.SuffixesOverlap(tc.state, tc.workspace, true) != tc.overlap {
+			t.Errorf("overlap for %v and %v must be %t in both directions", tc.workspace, tc.state, tc.overlap)
+		}
+		if hostconfig.SuffixesOverlap(tc.workspace, tc.state, false) {
+			t.Errorf("distinct case sensitive suffixes %v and %v overlap", tc.workspace, tc.state)
+		}
 	}
 }
 

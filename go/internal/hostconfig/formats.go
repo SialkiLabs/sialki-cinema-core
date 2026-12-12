@@ -130,7 +130,7 @@ func editJSON(host string, data []byte, exists bool, conn connection, remove boo
 }
 
 func openCodeV2(mcp *hujson.Value) (bool, error) {
-	if mcp == nil || len(mcp.Value.(*hujson.Object).Members) == 0 {
+	if mcp == nil {
 		return true, nil
 	}
 	v1, v2 := true, true
