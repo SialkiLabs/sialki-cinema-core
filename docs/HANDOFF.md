@@ -37,7 +37,26 @@ The Windows DLL gate saw five allowed libraries in the daemon and only
 `kernel32.dll` in each Go executable. The oracle was clean at
 `083c7841a0a905b2de27683a9f0d8d4b87904f88`.
 
-CI evidence for the clearance revision is pending.
+### Clearance CI verification
+
+Implementation commit `ea696cc16339559b1cf2da3fb2586d7f70444f83` is on
+`main`. [CI run 48971515867](https://github.com/SialkiLabs/sialki-cinema-core/actions/runs/48971515867)
+passed on all three platforms.
+
+| Platform | CI job | Rust tests | Pure Go tests and subtests | Go race tests and subtests |
+|---|---:|---:|---:|---:|
+| `windows-latest` | `150623222453` | 328 | 40 + 53 | 40 + 53 |
+| `ubuntu-latest` | `150623222594` | 328 | 39 + 53 | 39 + 53 |
+| `macos-latest` | `150623222570` | 328 | 40 + 56 | 40 + 56 |
+
+Each job regenerated the contracts and checked for tracked or untracked
+drift. The logs show zero Rust ignores, Go skips or cached Go test
+results. Each Go suite ran all 16 host and transport combinations.
+The Windows regressions exercised the settings DACL and both PE import
+tables. The macOS regressions exercised both writable ACL refusal
+and refusal of inherited read grants on private files.
+
+Phase 2 waits for the founder's final read only signoff on `main`.
 
 ## Initial Phase 1 Step 4 verification (2026-12-12)
 
@@ -896,8 +915,8 @@ freeze outranks the dash law for fixtures.
 
 ## Next Concrete Step
 
-Verify the Step 4 clearance revision on Windows, Ubuntu and macOS,
-then pause for the founder's final read only signoff before Phase 2.
+Review the Step 4 clearance diff on `main` and record the founder's
+final read only signoff before starting Phase 2.
 Live blind host confinement requires approval and provisioning of an
 external attester. Until that evidence is available, finding submission
 fails closed. The deferred dispatch, production plan, closure, standalone

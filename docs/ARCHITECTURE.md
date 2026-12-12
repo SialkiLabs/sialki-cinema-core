@@ -1,7 +1,9 @@
 # SIALKI Cinema Core Architecture
 
 Phase 1 Step 3 was cleared at `563763c`.
-See [HANDOFF.md](HANDOFF.md) for the Phase 1 Step 4 verification record.
+Phase 1 Step 4 clearance fixes are in `ea696cc`. See
+[HANDOFF.md](HANDOFF.md) for the verification record and read only
+signoff gate.
 
 ## ADR Summary
 
@@ -257,6 +259,12 @@ and verifies that configuration is refused before any file is written.
 
 Process tests read each generated config, negotiate MCP `2026-07-28`,
 discover the 12 tools and run a project session against the real daemon.
+
+The six clearance fixes landed in `ea696cc`. The native matrix in
+[CI run 48971515867](https://github.com/SialkiLabs/sialki-cinema-core/actions/runs/48971515867)
+passed on Windows, Ubuntu and macOS. Each platform exercised all 16
+host and transport combinations in both Go suites. The logs confirm
+zero Rust ignores, Go skips or cached Go test results.
 
 Step 4 landed in `c694c0b90ff43c5b54913a06f9d0aa92ec8a252f`. The path
 normalization for the Windows process test landed in
