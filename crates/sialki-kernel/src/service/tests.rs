@@ -960,3 +960,68 @@ fn session_open_fails_closed_when_obligation_cannot_be_written() {
         Some(session)
     );
 }
+
+#[test]
+fn pdf_export_binds_capability_and_a_live_session() {
+    let (_fixture, mut service, session) = setup();
+    let source = b"Title: Lake House\n\nINT. ROOM - DAY\n\nSam opens the door.\n".to_vec();
+    let Reply::DraftSubmit(submitted) = call(
+        &mut service,
+        Operation::DraftSubmit(SubmitDraftRequest {
+            project_id: PROJECT.into(),
+            format: DraftFormat::Fountain as i32,
+            source,
+            privacy_mode: 0,
+        }),
+        None,
+    )
+    .unwrap()
+    else {
+        panic!("expected draft result")
+    };
+    assert_eq!(submitted.gate_report.unwrap().process_exit_code, 0);
+    let export = || {
+        Operation::ExportInterchange(ExportRequest {
+            project_id: PROJECT.into(),
+            draft_id: submitted.draft_id.clone(),
+            format: ExportFormat::Pdf as i32,
+            privacy_mode: 0,
+        })
+    };
+    let Reply::ExportInterchange(first) = call(&mut service, export(), None).unwrap() else {
+        panic!("expected export result")
+    };
+    assert!(first.artifact.starts_with(b"%PDF-"));
+    let Reply::ExportInterchange(second) = call(&mut service, export(), None).unwrap() else {
+        panic!("expected export result")
+    };
+    assert_eq!(first.artifact, second.artifact);
+
+    let anonymous = service.handle(KernelRequest {
+        controller_proof: Vec::new(),
+        operation: Some(export()),
+        ..Default::default()
+    });
+    assert_eq!(anonymous.error.unwrap().code, "CAPABILITY_DENIED");
+
+    let mut chair = issue(&session, 300, SeatRole::Chair);
+    chair.draft_sha256 = submitted.draft_sha256;
+    let Reply::SeatIssue(issued_chair) = call(&mut service, Operation::SeatIssue(chair), None).unwrap() else {
+        panic!("expected seat result")
+    };
+    let otio = Operation::ExportInterchange(ExportRequest {
+        project_id: PROJECT.into(),
+        draft_id: submitted.draft_id.clone(),
+        format: ExportFormat::Otio as i32,
+        privacy_mode: 0,
+    });
+    assert_eq!(
+        call(&mut service, otio, None).unwrap_err().code,
+        "UNIMPLEMENTED"
+    );
+    call(&mut service, close_request(&session), None).unwrap();
+    assert_eq!(
+        call(&mut service, export(), issued_chair.claims).unwrap_err().code,
+        "CAPABILITY_DENIED"
+    );
+}

@@ -3,6 +3,71 @@
 Cold resume entry point. Read [AGENTS.md](../AGENTS.md) (six laws) and
 [ARCHITECTURE.md](ARCHITECTURE.md) first.
 
+## Phase 2 Step 1: Deterministic Screenplay PDF (2026-12-12)
+
+Phase 2 Step 1 is implemented on `main` based on `653ec13`. The new
+`crates/sialki-pdf` crate embeds Typst 0.15.1 and one DejaVu Sans Mono face.
+Its world serves one in memory source and one font, denies every other file,
+package and font lookup, and freezes both the document clock and the PDF
+creation timestamp. Screenplay text reaches Typst only inside escaped string
+literals, so code and markup injection are structurally impossible. Layout is
+US Letter with 55 printable lines per page, the declared screenplay indents,
+dual dialogue columns, explicit page breaks and an unnumbered title page.
+Inputs are bounded at 20,000 elements, 4 MiB of text, 32 title lines, 500
+pages and a 4 MiB PDF artifact. The output ceiling leaves room for the base64
+form of the artifact inside the 6 MiB MCP transport line.
+
+`cinema_export_interchange` now accepts `EXPORT_FORMAT_PDF`. The export keeps
+the chair or preprod capability check, the live session check, the draft
+containment and digest checks, and the privacy mode match. OTIO still returns
+`UNIMPLEMENTED`.
+
+### Files in this step
+
+| Area | Files |
+|---|---|
+| Renderer | `crates/sialki-pdf/Cargo.toml`, `src/lib.rs`, `src/escape.rs`, `src/source.rs`, `src/world.rs`, `tests/pdf_output.rs` |
+| Kernel | `crates/sialki-kernel/Cargo.toml`, `src/service/interchange.rs`, `src/service/operations.rs`, `src/service/tests.rs` |
+| Gateway | `go/cmd/sialki-mcp/process_test.go`, `go/internal/catalog/catalog.go` |
+| Contract | `proto/sialki/cinema/v1/cinema.proto` and its committed Rust and Go generated files |
+| Audit policy | `.cargo/audit.toml`. It records the ignored advisories that reach only transitive Typst dependencies whose parsing paths the offline world never calls |
+| Docs | `docs/ARCHITECTURE.md`, `docs/HANDOFF.md` |
+
+### Local verification on Windows
+
+The run used `CI=true`, `CGO_ENABLED=0`, the default `TEMP`, and
+`CARGO_INCREMENTAL=0`. A first unrestricted parallel Rust test build exhausted
+the Windows paging file while linking Typst, so the recorded Rust test command
+also set `CARGO_BUILD_JOBS=1` and `RUSTFLAGS=-C debuginfo=0`. Those affect only
+local test artifacts. Clippy, release packaging and CI use the default profile.
+
+| Command | Observed result |
+|---|---|
+| `buf lint` and `buf generate` in `proto/`, then a drift check over `proto`, `crates/sialki-proto/src/gen` and `go/gen` | PASS. Regeneration is idempotent. The only modified contract files are the intentional comment update and its generated copies |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` | PASS |
+| `CI=true cargo test --workspace --locked` | PASS. 355 tests, zero failures or ignores |
+| `cargo audit --deny warnings` | PASS. 386 locked dependencies checked with the documented ignores in `.cargo/audit.toml` |
+| `cargo build-kernel-release-windows` | PASS. Static CRT release daemon |
+| `CGO_ENABLED=0 go vet ./...` and `CGO_ENABLED=0 go build ./...` in `go/` | PASS |
+| `CGO_ENABLED=0 go test -count=1 -v ./...` in `go/` with fresh static CRT `SIALKI_TEST_KERNEL`, `SIALKI_TEST_GATEWAY`, `SIALKI_TEST_RELEASE_GATEWAY` and `SIALKI_TEST_CLI` binaries | PASS. 43 tests and 53 subtests, zero skips or cached results. `TestReleaseBinaryDependencies` passed. The kernel imported `advapi32.dll`, `api-ms-win-core-synch-l1-2-0.dll`, `bcryptprimitives.dll`, `kernel32.dll` and `ntdll.dll`; each Go binary imported only `kernel32.dll` |
+
+The Go process test exports a PDF through the live `sialki-kerneld` and
+`sialki-mcp`, checks the `%PDF-` header and digest, repeats the export for byte
+equality, and confirms that an unauthenticated caller, a critic seat and a
+closed session are refused.
+
+### Not done
+
+Phase 2 Step 2, the cloud relay and HYBRID consent operation, has not started.
+`crates/sialki-crdt` and the Phase 3 desktop UI do not exist. OTIO export is
+still unimplemented. Local race tests remain blocked by the missing C
+compiler. No commit was pushed before the read only security audit.
+
+### Next step
+
+Run the founder read only security audit on the Phase 2 Step 1 commit, then
+push `main` after clearance.
+
 ## Current State (2026-12-12)
 
 The final Phase 1 Step 4 changes on `main` are in
@@ -64,7 +129,7 @@ The logs contain zero Rust ignores, Go skips or cached Go results.
 Only the race suite uses cgo. The oracle remained clean at
 `083c7841a0a905b2de27683a9f0d8d4b87904f88`.
 
-All six Step 4 findings are closed. Phase 2 has not started.
+All six Step 4 findings are closed. Phase 2 Step 1 is recorded above.
 
 ## Earlier Phase 1 Step 4 clearance (2026-12-12)
 

@@ -154,9 +154,10 @@ Rust tests, zero Go skips and zero cached Go results.
 
 ### ADR-05: Locked Desktop and Reserved Crates
 Phase 3 desktop is stable Tauri v2.13.x only (never Tauri v3 alpha) with
-shared React 19 + TypeScript in `packages/ui`. `crates/sialki-pdf`
-(Typst v0.15.1) is reserved for Phase 2; `crates/sialki-crdt` (Loro) for
-Phase 3. Neither exists before its phase.
+shared React 19 + TypeScript in `packages/ui`. `crates/sialki-pdf` holds the
+Phase 2 embedded Typst 0.15.1 renderer and produces deterministic screenplay
+PDF bytes without any runtime dependency. `crates/sialki-crdt` (Loro) stays
+reserved for Phase 3 and does not exist yet.
 
 ## MCP Contract With 12 Tools
 

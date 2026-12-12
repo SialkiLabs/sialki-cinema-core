@@ -470,7 +470,8 @@ impl Service {
         let target = match ExportFormat::try_from(req.format) {
             Ok(ExportFormat::Fountain) => "fountain",
             Ok(ExportFormat::Fdx) => "fdx",
-            Ok(ExportFormat::Pdf | ExportFormat::Otio) => {
+            Ok(ExportFormat::Pdf) => "pdf",
+            Ok(ExportFormat::Otio) => {
                 return Err(problem(
                     "UNIMPLEMENTED",
                     "This export format is reserved for a later phase",

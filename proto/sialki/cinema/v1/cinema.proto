@@ -56,7 +56,7 @@ enum DraftFormat {
   DRAFT_FORMAT_FDX = 2;
 }
 
-// Export artifact format. PDF is reserved for Phase 2 (Typst v0.15.1).
+// Export artifact format. PDF renders through embedded Typst 0.15.1.
 enum ExportFormat {
   EXPORT_FORMAT_UNSPECIFIED = 0;
   EXPORT_FORMAT_FOUNTAIN = 1;

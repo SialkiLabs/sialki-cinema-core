@@ -3,15 +3,19 @@ use super::{problem, Outcome};
 use crate::gates::fdx::ingest_fdx;
 use crate::gates::fountain::{parse_fountain, Dual, Kind, ParsedScript, SpannedElement};
 use crate::gates::report::Status;
-use crate::gates::runner::run_interchange_bytes;
+use crate::gates::runner::{run_interchange_bytes, run_script_bytes};
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::Reader;
+use sialki_pdf::{DualSide, ElementKind};
 use std::fmt::Write;
 use std::sync::OnceLock;
 
 pub(super) fn convert(raw: &[u8], source: &str, target: &str) -> Outcome<Vec<u8>> {
     if raw.len() > MAX_DRAFT_BYTES {
         return Err(capacity());
+    }
+    if target == "pdf" {
+        return render_pdf(raw, source);
     }
     let parsed = parse(raw, source)?;
     let artifact = if source == target {
@@ -72,6 +76,78 @@ fn capacity() -> sialki_proto::v1::KernelError {
         "CAPACITY_EXCEEDED",
         "The interchange export exceeds the IPC response limit",
     )
+}
+
+/// Renders the print artifact. PDF is a terminal render rather than an
+/// interchange target, so it admits the printable kinds plus the title page
+/// and explicit breaks, and it bounds the artifact at the PDF capacity instead
+/// of the draft capacity. Warn findings stay admissible because a stored draft
+/// may carry advisory camera notes.
+fn render_pdf(raw: &[u8], source: &str) -> Outcome<Vec<u8>> {
+    let parsed = parse(raw, source)?;
+    if parsed
+        .elements
+        .iter()
+        .any(|element| fountain_markup(&element.text))
+    {
+        return Err(problem(
+            "I-16",
+            "Inline Fountain formatting cannot be preserved",
+        ));
+    }
+    let screenplay = print_screenplay(&parsed.elements)?;
+    let report = run_script_bytes(raw, source)
+        .map_err(|_| problem("I-16", "The screenplay report could not be evaluated"))?;
+    if report.checks.is_empty()
+        || report
+            .checks
+            .iter()
+            .any(|check| !matches!(check.status, Status::Pass | Status::Warn))
+    {
+        return Err(problem("I-16", "The screenplay report did not pass"));
+    }
+    sialki_pdf::render(&screenplay).map_err(|error| problem(error.code(), &error.to_string()))
+}
+
+fn print_screenplay(elements: &[SpannedElement]) -> Outcome<sialki_pdf::Screenplay> {
+    let title_count = elements
+        .iter()
+        .take_while(|element| element.kind == Kind::Title)
+        .count();
+    let mut body = Vec::with_capacity(elements.len() - title_count);
+    for element in &elements[title_count..] {
+        let kind = match element.kind {
+            Kind::SceneHeading => ElementKind::SceneHeading,
+            Kind::Action => ElementKind::Action,
+            Kind::Character => ElementKind::Character,
+            Kind::Dialogue => ElementKind::Dialogue,
+            Kind::Parenthetical => ElementKind::Parenthetical,
+            Kind::Transition => ElementKind::Transition,
+            Kind::Centered => ElementKind::Centered,
+            Kind::PageBreak => ElementKind::PageBreak,
+            _ => {
+                return Err(problem(
+                    "I-16",
+                    "The source includes structure that the print layout cannot represent",
+                ))
+            }
+        };
+        body.push(sialki_pdf::Element {
+            kind,
+            text: element.text.clone(),
+            dual: element.dual.map(|dual| match dual {
+                Dual::Left => DualSide::Left,
+                Dual::Right => DualSide::Right,
+            }),
+        });
+    }
+    Ok(sialki_pdf::Screenplay {
+        title_page: elements[..title_count]
+            .iter()
+            .map(|element| element.text.clone())
+            .collect(),
+        elements: body,
+    })
 }
 
 fn parse(raw: &[u8], format: &str) -> Outcome<ParsedScript> {
@@ -305,5 +381,102 @@ mod tests {
         assert_eq!(convert(fdx, "fdx", "fountain").unwrap_err().code, "I-16");
         let empty_xml = b"<FinalDraft";
         assert_eq!(convert(empty_xml, "fdx", "fdx").unwrap_err().code, "I-16");
+    }
+
+    #[test]
+    fn pdf_export_is_a_valid_pdf_and_repeats_byte_for_byte() {
+        let first = convert(SAMPLE, "fountain", "pdf").unwrap();
+        let second = convert(SAMPLE, "fountain", "pdf").unwrap();
+        assert!(first.starts_with(b"%PDF-"));
+        assert_eq!(first, second);
+    }
+
+    #[test]
+    fn pdf_export_depends_on_the_ast_not_the_source_format() {
+        let fdx = convert(SAMPLE, "fountain", "fdx").unwrap();
+        assert_eq!(
+            convert(SAMPLE, "fountain", "pdf").unwrap(),
+            convert(&fdx, "fdx", "pdf").unwrap()
+        );
+    }
+
+    #[test]
+    fn pdf_export_keeps_the_title_page_dual_dialogue_and_centered_text() {
+        let parsed = parse(SAMPLE, "fountain").unwrap();
+        let screenplay = print_screenplay(&parsed.elements).unwrap();
+        let rendered = sialki_pdf::render_inspected(&screenplay).unwrap();
+        assert_eq!(rendered.page_count, 2);
+        assert!(rendered.page_text[0].contains("Lake House"));
+        assert!(!rendered.page_text[0].contains("Title:"));
+        assert!(rendered.page_text[1].contains("INT. ROOM - DAY"));
+        assert!(rendered.page_text[1].contains("Stay & watch."));
+        assert!(rendered.page_text[1].contains("Open the door."));
+        assert!(rendered.page_text[1].contains("THE END"));
+        assert!(rendered.page_text[1].contains("2."));
+    }
+
+    #[test]
+    fn pdf_export_honours_explicit_breaks_and_the_line_capacity() {
+        let broken = b"First page.\n\n===\n\nSecond page.\n";
+        let parsed = parse(broken, "fountain").unwrap();
+        let rendered =
+            sialki_pdf::render_inspected(&print_screenplay(&parsed.elements).unwrap()).unwrap();
+        assert_eq!(rendered.page_count, 2);
+        assert!(rendered.page_text[0].contains("First page."));
+        assert!(rendered.page_text[1].contains("Second page."));
+
+        let long = vec!["Line of screenplay text."; 60].join("\n");
+        let parsed = parse(long.as_bytes(), "fountain").unwrap();
+        let rendered =
+            sialki_pdf::render_inspected(&print_screenplay(&parsed.elements).unwrap()).unwrap();
+        assert_eq!(rendered.page_count, 2);
+    }
+
+    #[test]
+    fn pdf_export_stays_literal_for_hostile_typst_syntax() {
+        let hostile = b"INT. ROOM - DAY\n\nSam types #read(\"/etc/passwd\") and #eval(\"1+1\").\n";
+        let parsed = parse(hostile, "fountain").unwrap();
+        let rendered =
+            sialki_pdf::render_inspected(&print_screenplay(&parsed.elements).unwrap()).unwrap();
+        assert!(rendered.page_text[0].contains("#read(\"/etc/passwd\")"));
+        assert!(rendered.page_text[0].contains("#eval(\"1+1\")"));
+    }
+
+    #[test]
+    fn pdf_export_fails_closed_on_markup_notes_and_oversized_input() {
+        let styled = b"INT. ROOM - DAY\n\nSam opens the *door*.\n";
+        assert_eq!(convert(styled, "fountain", "pdf").unwrap_err().code, "I-16");
+        let noted = b"INT. ROOM - DAY\n\n[[a work note]]\n\nSam opens the door.\n";
+        assert_eq!(convert(noted, "fountain", "pdf").unwrap_err().code, "I-16");
+        let oversized = vec![b'x'; MAX_DRAFT_BYTES + 1];
+        assert_eq!(
+            convert(&oversized, "fountain", "pdf").unwrap_err().code,
+            "CAPACITY_EXCEEDED"
+        );
+    }
+
+    #[test]
+    fn pdf_export_renders_multi_page_fdx_from_a_fountain_source() {
+        let text = vec!["Line of screenplay text."; 60].join("\n");
+        let fountain = format!("INT. ROOM - DAY\n\n{text}\n").into_bytes();
+        let fdx = convert(&fountain, "fountain", "fdx").unwrap();
+        let pdf = convert(&fdx, "fdx", "pdf").unwrap();
+        assert!(pdf.starts_with(b"%PDF-"));
+        let parsed = parse(&fdx, "fdx").unwrap();
+        let rendered =
+            sialki_pdf::render_inspected(&print_screenplay(&parsed.elements).unwrap()).unwrap();
+        assert_eq!(rendered.page_count, 2);
+        assert!(rendered.page_text[1].contains("Line of screenplay text."));
+    }
+
+    #[test]
+    fn pdf_export_refuses_a_screenplay_over_the_page_ceiling() {
+        let count = sialki_pdf::MAX_PAGES * sialki_pdf::LINES_PER_PAGE + 1;
+        let text = vec!["Line of screenplay text."; count].join("\n");
+        let script = format!("INT. ROOM - DAY\n\n{text}\n").into_bytes();
+        assert_eq!(
+            convert(&script, "fountain", "pdf").unwrap_err().code,
+            "CAPACITY_EXCEEDED"
+        );
     }
 }

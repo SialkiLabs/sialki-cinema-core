@@ -306,7 +306,7 @@ func (DraftFormat) EnumDescriptor() ([]byte, []int) {
 	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{4}
 }
 
-// Export artifact format. PDF is reserved for Phase 2 (Typst v0.15.1).
+// Export artifact format. PDF renders through embedded Typst 0.15.1.
 type ExportFormat int32
 
 const (

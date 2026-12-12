@@ -19,7 +19,7 @@ var Tools = []Tool{
 	{"cinema_gate_validate", "Run the named deterministic gate against a stored draft.", []string{"project_id", "draft_id"}},
 	{"cinema_ledger_check", "Verify the local journal and ledger integrity for a project.", []string{"project_id"}},
 	{"cinema_blind_review_submit", "Submit an attested critic finding for the delivered packet.", []string{"project_id", "packet_id", "finding_json", "attestation", "seat_token"}},
-	{"cinema_export_interchange", "Export a stored draft as Fountain or FDX after lossless interchange checks.", []string{"project_id", "draft_id", "format"}},
+	{"cinema_export_interchange", "Export a stored draft as Fountain, FDX or PDF after lossless interchange checks.", []string{"project_id", "draft_id", "format"}},
 	{"cinema_provenance_export", "Export the canonical JSON journal bytes and their SHA-256 digest.", []string{"project_id"}},
 	{"cinema_session_close", "Close a project session and revoke its active seat tokens.", []string{"project_id", "session_id"}},
 }

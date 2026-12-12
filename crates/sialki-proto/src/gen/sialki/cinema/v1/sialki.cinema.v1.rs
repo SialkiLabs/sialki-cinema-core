@@ -720,7 +720,7 @@ impl DraftFormat {
         }
     }
 }
-/// Export artifact format. PDF is reserved for Phase 2 (Typst v0.15.1).
+/// Export artifact format. PDF renders through embedded Typst 0.15.1.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
 pub enum ExportFormat {

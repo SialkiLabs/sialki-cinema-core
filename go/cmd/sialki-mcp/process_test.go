@@ -162,8 +162,19 @@ func TestMCPProcesses(t *testing.T) {
 		fdx.GetArtifactSha256() != digestHex(fdx.GetArtifact()) {
 		t.Fatal("FDX export bytes did not match the result")
 	}
-	exportReq.Format = pb.ExportFormat_EXPORT_FORMAT_PDF
-	owner.reject("cinema_export_interchange", exportReq, "UNIMPLEMENTED")
+	// PDF is a terminal render. It needs the same chair or preprod capability
+	// as an interchange export and every run produces the same bytes.
+	pdfReq := proto.CloneOf(exportReq)
+	pdfReq.Format = pb.ExportFormat_EXPORT_FORMAT_PDF
+	public.reject("cinema_export_interchange", pdfReq, "CAPABILITY_DENIED")
+	var pdf, repeat pb.ExportResponse
+	owner.call("cinema_export_interchange", pdfReq, &pdf)
+	owner.call("cinema_export_interchange", pdfReq, &repeat)
+	if !bytes.HasPrefix(pdf.GetArtifact(), []byte("%PDF-")) ||
+		pdf.GetArtifactSha256() != digestHex(pdf.GetArtifact()) ||
+		!bytes.Equal(pdf.GetArtifact(), repeat.GetArtifact()) {
+		t.Fatal("PDF export was not a reproducible PDF artifact")
+	}
 	exportReq.Format = pb.ExportFormat_EXPORT_FORMAT_OTIO
 	owner.reject("cinema_export_interchange", exportReq, "UNIMPLEMENTED")
 
@@ -193,6 +204,7 @@ func TestMCPProcesses(t *testing.T) {
 		t.Fatal("issued critic token omitted a packet or session binding")
 	}
 	critic := processTools{t: t, ctx: ctx, session: session, token: issued.GetClaims()}
+	critic.reject("cinema_export_interchange", pdfReq, "BLIND_ENVELOPE_VIOLATION")
 	critic.reject("cinema_canon_query", &pb.QueryLedgerRequest{ProjectId: processProject, Query: "latch"},
 		"BLIND_ENVELOPE_VIOLATION")
 	critic.reject("cinema_ledger_check", &pb.LedgerCheckRequest{ProjectId: processProject}, "BLIND_ENVELOPE_VIOLATION")
@@ -265,6 +277,7 @@ func TestMCPProcesses(t *testing.T) {
 	owner.call("cinema_session_close", &pb.SessionCloseRequest{ProjectId: processProject, SessionId: project.GetSessionId()},
 		&pb.SessionCloseResult{})
 	critic.reject("cinema_packet_read", read, "CAPABILITY_DENIED")
+	critic.reject("cinema_export_interchange", pdfReq, "CAPABILITY_DENIED")
 
 	testProcessOrigin(t, ctx, gateway, endpoint)
 	if err := session.Close(); err != nil {
