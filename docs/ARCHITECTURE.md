@@ -239,6 +239,17 @@ and verifies that configuration is refused before any file is written.
 Process tests read each generated config, negotiate MCP `2026-07-28`,
 discover the 12 tools and run a project session against the real daemon.
 
+Step 4 landed in `c694c0b90ff43c5b54913a06f9d0aa92ec8a252f`. The path
+normalization for the Windows process test landed in
+`7499a88c58c8702d5490dfc1a6b7194c0ac0029b`.
+[CI run 48967406366](https://github.com/SialkiLabs/sialki-cinema-core/actions/runs/48967406366)
+verified the resulting code. Each platform passed 328 Rust tests. The
+pure Go and race suites each passed 28 tests and 46 subtests on Windows
+and Ubuntu, and 27 tests and 46 subtests on macOS. Each suite ran all 16
+host and transport combinations and inspected all three native release
+executables. The logs show zero ignored Rust tests, Go skips or cached
+Go results.
+
 ## Privacy Modes
 
 - SOVEREIGN: everything local, zero network egress. Default.

@@ -47,8 +47,28 @@ Windows paths. The test now cleans the executable paths before deriving
 the expected configuration. The full local suite passed again with
 the runner's separator pattern, including all 16 connect subtests.
 
-The next step is to record the three platform CI results, then pause
-for the founder's read only Step 4 signoff on `main`.
+### Step 4 CI verification
+
+Implementation commit `c694c0b90ff43c5b54913a06f9d0aa92ec8a252f` and
+Windows test correction `7499a88c58c8702d5490dfc1a6b7194c0ac0029b` are on
+`main`. The resulting code passed
+[CI run 48967406366](https://github.com/SialkiLabs/sialki-cinema-core/actions/runs/48967406366).
+
+| Platform | CI job | Rust tests | Pure Go tests and subtests | Go race tests and subtests |
+|---|---:|---:|---:|---:|
+| `windows-latest` | `150610235657` | 328 | 28 + 46 | 28 + 46 |
+| `ubuntu-latest` | `150610235435` | 328 | 28 + 46 | 28 + 46 |
+| `macos-latest` | `150610235669` | 328 | 27 + 46 | 27 + 46 |
+
+Each Go suite ran all 16 host and transport combinations and inspected
+all three release binaries. Both Windows Go suites passed the writable
+ancestor refusal test and observed the same five system imports in the
+static CRT daemon as the local test. The three jobs recorded zero Rust
+ignores, Go skips or cached Go results. Buf generation showed zero
+tracked or untracked drift. The oracle was clean at
+`083c7841a0a905b2de27683a9f0d8d4b87904f88` before and after verification.
+
+The next step is the founder's final read only Step 4 signoff on `main`.
 
 ## Phase 1 Step 3 closeout (2026-12-12)
 
