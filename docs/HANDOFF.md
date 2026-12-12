@@ -3,7 +3,83 @@
 Cold resume entry point. Read [AGENTS.md](../AGENTS.md) (six laws) and
 [ARCHITECTURE.md](ARCHITECTURE.md) first.
 
-## Phase 2 Step 2 | F1 through F6 awaiting clearance
+## Phase 2 Step 2 | Ledger v2 and private file checks
+
+Base `be9fced9133dfc080ced90b0b09ba67536ed9442`.
+Implementation `f3af643ebcdbbf8ca96ab580409cb7245a21f683`.
+
+[CI run 49022257040](https://github.com/SialkiLabs/sialki-cinema-core/actions/runs/49022257040)
+passed all three jobs. Logs showed zero Rust ignores, Go skips or
+cached Go results. Counts include Go subtests.
+
+| Runner | Rust | Pure Go | Go race |
+| --- | ---: | ---: | ---: |
+| Windows | 358 | 147 | 147 |
+| Ubuntu | 358 | 147 | 147 |
+| macOS | 358 | 154 | 154 |
+
+Only a newly created ledger initializes schema v2. Existing ledgers
+must carry the version marker and matching business and indexes.
+Startup rejects old databases before the relay listens. Preserve the
+original and reconcile authoritative Dodo Payments history into a fresh
+v2 ledger before enabling traffic. See [recovery instructions](ARCHITECTURE.md#ledger-retention-and-recovery).
+
+Unresolved denials and subscription states have no age limit. Tests
+fill all 50000 pending slots with denials aged 401 days, verify HTTP 503
+and rollback, then link one payment, verify revocation and retry.
+Fresh initialization, refusal without changing historical bytes,
+restart, a live snapshot and concurrent pause ordering are covered.
+Unix requires exact 0600 files and 0700 private directories. macOS
+also rejects extended ACL entries, including inherited deny entries.
+
+Local Windows verification used default TEMP, `CI=true`,
+`CARGO_INCREMENTAL=0` and `CGO_ENABLED=0`. All 358 Rust tests and
+147 Go tests and subtests passed with zero ignores, skips or cached
+Go results. No generated drift or cgo packages were found. Race
+testing runs in CI. Commands below start at the repository root.
+
+```powershell
+$env:CARGO_INCREMENTAL = '0'
+$env:CI = 'true'
+$env:CGO_ENABLED = '0'
+Push-Location proto
+buf lint
+buf generate
+Pop-Location
+git status --porcelain --untracked-files=all -- proto crates/sialki-proto/src/gen go/gen
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+cargo audit --deny warnings
+cargo build-kernel-release-windows
+$root = (Get-Location).Path
+$env:SIALKI_TEST_KERNEL = Join-Path $root 'target/x86_64-pc-windows-msvc/release/sialki-kerneld.exe'
+$env:SIALKI_TEST_CLI = Join-Path $root 'target/release/sialki.exe'
+$env:SIALKI_TEST_GATEWAY = Join-Path $root 'target/release/sialki-mcp.exe'
+$env:SIALKI_TEST_RELEASE_GATEWAY = $env:SIALKI_TEST_GATEWAY
+$env:SIALKI_TEST_CLOUD = Join-Path $root 'target/release/sialki-cloud.exe'
+Push-Location go
+go test -count=1 -v ./internal/billing
+go vet ./...
+go build ./...
+go list -deps -f '{{if .CgoFiles}}{{.ImportPath}}{{end}}' ./...
+go build -trimpath -o $env:SIALKI_TEST_CLI ./cmd/sialki
+go build -trimpath -o $env:SIALKI_TEST_GATEWAY ./cmd/sialki-mcp
+go build -trimpath -o $env:SIALKI_TEST_CLOUD ./cmd/sialki-cloud
+go test -count=1 -v ./...
+Pop-Location
+git diff --cached --check
+gh run watch 49022257040 --exit-status --interval 30 --compact
+gh run view 49022257040 --log
+git --no-optional-locks -C ../_SIALKI-CINEMA-ENGINE status --porcelain
+git -C ../_SIALKI-CINEMA-ENGINE rev-parse HEAD
+```
+
+F1 through F6 are closed for Phase 2 Step 2. The oracle remained
+clean at `083c7841a0a905b2de27683a9f0d8d4b87904f88`. No deployment,
+live billing or Phase 3 work occurred. Next step is separate approval
+of the Phase 3 scope.
+
+## Phase 2 Step 2 | Earlier remediation before schema v2
 
 Implementation `92da28e732ce4d8d380b94fb2cb8d798f1579470` on base
 `7e241aaf0846e3ca14da3e7985237211619ea52e` passed
@@ -17,9 +93,7 @@ Both config paths and bbolt now use verified private handles. Payment
 IDs on subscription events resolve pending denials. Pause revokes
 access and unpause requires a valid grant. Bearer verification scans
 every digest. Both hops enforce 24 hours and strict config encoding.
-See [ARCHITECTURE.md](ARCHITECTURE.md) for limits, upgrade and recovery.
-Tests include concurrent deliveries, capacity rollback, legacy upgrade
-and a snapshot reopened while the source remained live.
+The v2 rules above supersede the original automatic upgrade.
 
 Local Windows verification used default TEMP, CI=true for tests,
 CARGO_INCREMENTAL=0 throughout Cargo and CGO_ENABLED=0 throughout Go.
@@ -56,7 +130,7 @@ git -C ../_SIALKI-CINEMA-ENGINE rev-parse HEAD
 ```
 
 Oracle clean at `083c7841a0a905b2de27683a9f0d8d4b87904f88`.
-Next step is the final read only Phase 2 Step 2 clearance review.
+The subsequent audit identified the three issues addressed above.
 No deployment, live billing, Phase 3 or oracle changes.
 
 ## Phase 2 Step 2 | Remote relay and entitlements

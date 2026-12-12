@@ -313,9 +313,9 @@ leaves the resulting file untouched.
 
 On Windows, the installer checks the existing file's DACL on the open
 handle before reading it, including for a repeated operation. On macOS
-it checks extended ACLs on directory and settings descriptors and
-refuses grants that permit mutation. It verifies that each new private
-file, including a backup, has no ACL grants before writing its contents.
+it rejects directory ACL grants that permit mutation. Settings and
+new private files, including backups, must have no extended ACL entries.
+This also excludes inherited deny entries.
 
 The release build checks compile and inspect all three executables on
 Windows, Ubuntu and macOS. SQLite and the Windows C runtime are built
@@ -389,8 +389,11 @@ Keep both JSON files private, outside the workspace, with access limited
 to their respective operators. Supply absolute local paths without links,
 reparse points or writable ancestors. The gateway compares workspace
 identity against the pinned configuration ancestry. Use regular files
-with one link owned by the operator, mode 0600 and a 0700 ledger
-directory. On macOS remove extended grants. On Windows grant file
+with one link owned by the operator. On Unix use exactly 0600 for both
+configuration files and the ledger, and exactly 0700 for their immediate
+directories. Setuid, setgid and sticky bits are forbidden. On macOS
+remove all extended ACL entries from those files and directories,
+including inherited deny entries. On Windows grant file
 access only to the operator, SYSTEM and Administrators. The drive root
 may allow sibling directory creation. Protect all lower directories
 against foreign writes and child deletion. The ledger opens through
@@ -456,46 +459,74 @@ billing or expiry deadline grant access. The earlier deadline applies.
 Pause, hold, cancellation, expiry, subscription failure, payment failure, refund
 and dispute opening revoke access. Successful payments link payment IDs
 without granting access. Every subscription event carrying a payment ID
-links it and resolves earlier payment denials in the same commit. Subscribe to payment events from inception.
-A refund or dispute without a subscription ID needs this link. If it
-arrives first the ledger retains the denial until reconciliation or the retention limit.
+links it and resolves earlier payment denials in the same commit.
+Subscribe to payment events from inception. A refund or dispute without
+a subscription ID needs this link. If it arrives first, the ledger keeps
+the denial indefinitely until the matching payment link arrives.
 Reconcile missing payment history before enabling existing subscriptions.
 Monitor disk space and retain the ledger across restarts. Do not run
 multiple replicas with independent ledgers.
 
 ### Ledger retention and recovery
 
+For a fresh ledger, supply an unused file path in a private directory.
+Only exclusive creation permits initialization. A single transaction
+writes `metadata/schema_version` as `2`, the business ID, the billing
+bucket and all retention indexes. On restart the relay checks the
+version, business and required buckets before opening its listener.
+An existing empty file, an unversioned database or any other schema
+version blocks startup. There is no automatic upgrade.
+
+Preserve the old database separately. Historical delivery digests
+cannot reconstruct missing payment links or ignored pauses. Reconcile
+authoritative Dodo Payments history into a fresh v2 ledger with relay
+traffic suspended. Verify grants, pauses, refunds and disputes before
+enabling access. Never add a version marker to an old database.
+
 | Records | Ceiling | Retention from receipt |
 | --- | ---: | --- |
 | Delivery digests | 100000 | 24 hours and 600 seconds |
 | Payment links | 250000 | 400 days |
-| Unresolved denials | 50000 | 400 days |
-| Subscription states | 100000 | Indefinite including denials |
+| Unresolved denials | 50000 | Indefinite |
+| Subscription states | 100000 | Indefinite |
 
 The delivery interval includes both sides of the 300 second tolerance
 and a full day of margin. Identical retries refresh it. Payment links
-refresh on correlation and pending denials on a newer denial. Initial
-upgrade grants each legacy row the full interval. Indexed pruning runs
-inside each write and removes only records strictly past expiry. It
-never removes subscription state. Released pages can be reused without
-shrinking the database file. A full class rejects new entries with HTTP
-503 and rolls back the entire delivery. An oversized legacy database
-fails startup. Monitor capacity before these limits.
+refresh on correlation. Indexed pruning runs inside each write and
+removes only delivery digests and payment links strictly past expiry.
+It never removes subscription state or denials. A matching payment
+link resolves a pending denial and releases its slot in the same
+transaction. Released pages can be reused without shrinking the
+database file. A full class rejects new entries with HTTP 503 and
+rolls back the entire delivery. Monitor capacity before these limits.
 
 On failure suspend relay traffic, preserve the database and queue
 provider retries. Take a consistent snapshot with bbolt Tx.WriteTo or
 stop the writer before copying the file. Restore into a separate private
 directory, verify the business and reconcile provider history including
-refunds and disputes beyond the mapping horizon. For capacity pressure
-retry after expiry or deploy a reviewed capacity increase with adequate
-disk space. Never delete replay records or denial state to make room.
+refunds and disputes beyond the mapping horizon. Only delivery digests
+and payment links free space through expiry. At the pending denial
+limit, reconcile missing payment links. If necessary, deploy a reviewed
+capacity increase with adequate disk space. Never delete replay records
+or denial state to make room.
 Replay missing deliveries with fresh provider signatures, verify access
 and conflicting retry rejection, then resume one writer. Do not run an
-older writer against the upgraded ledger.
+older writer against a v2 ledger.
 
 ### Phase 2 Step 2 remediation evidence
 
-Implementation `92da28e732ce4d8d380b94fb2cb8d798f1579470` on base
+Ledger v2 and private file checks in
+`f3af643ebcdbbf8ca96ab580409cb7245a21f683` on base
+`be9fced9133dfc080ced90b0b09ba67536ed9442` passed
+[CI run 49022257040](https://github.com/SialkiLabs/sialki-cinema-core/actions/runs/49022257040).
+Each platform passed 358 Rust tests. Both pure Go and race suites
+passed 147 tests and subtests each on Windows and Ubuntu, and 154
+each on macOS. Logs showed zero Rust ignores, Go skips or cached Go
+results. The capacity regression retained 50000 denials for a simulated
+401 days across restart, rejected overflow and revoked access when a
+payment link arrived. The macOS suite verified inherited deny refusal.
+
+Earlier implementation `92da28e732ce4d8d380b94fb2cb8d798f1579470` on base
 `7e241aaf0846e3ca14da3e7985237211619ea52e` passed
 [CI run 49017785852](https://github.com/SialkiLabs/sialki-cinema-core/actions/runs/49017785852).
 Each platform passed 358 Rust tests. Go tests and subtests passed in
