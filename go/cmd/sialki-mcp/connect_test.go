@@ -117,6 +117,8 @@ func (server installedServer) argv(t *testing.T) (string, []string) {
 
 func TestConnectProcesses(t *testing.T) {
 	gateway, kernel, repo := buildTestProcesses(t)
+	// The config uses native paths even when CI supplies mixed separators.
+	gateway, kernel = filepath.Clean(gateway), filepath.Clean(kernel)
 	connect := connectTestBinary(t, repo)
 	root := testsupport.PrivateTempDir(t)
 	state := provisionProcessState(t, kernel)

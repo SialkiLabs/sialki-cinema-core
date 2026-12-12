@@ -40,6 +40,13 @@ The daemon imported `advapi32.dll`, `api-ms-win-core-synch-l1-2-0.dll`,
 `bcryptprimitives.dll`, `kernel32.dll` and `ntdll.dll`. Both Go binaries
 imported `kernel32.dll` and recorded `CGO_ENABLED=0` in their build info.
 
+[CI run 48966176713](https://github.com/SialkiLabs/sialki-cinema-core/actions/runs/48966176713)
+passed on Ubuntu and macOS and exposed a Windows process test assertion.
+The runner supplied mixed path separators and the CLI wrote native
+Windows paths. The test now cleans the executable paths before deriving
+the expected configuration. The full local suite passed again with
+the runner's separator pattern, including all 16 connect subtests.
+
 The next step is to record the three platform CI results, then pause
 for the founder's read only Step 4 signoff on `main`.
 
