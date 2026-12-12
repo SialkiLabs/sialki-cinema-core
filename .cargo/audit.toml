@@ -1,20 +1,25 @@
-# Transitive dependencies of the pinned Typst 0.15.1 renderer. The renderer
-# uses one in memory world, so bibliography parsing, YAML parsing and package
-# downloads are never reachable from a screenplay export.
+# Reassess every exception when dependencies or renderer features change.
+# Only the fixed screenplay template and escaped literals enter Typst 0.15.1.
 [advisories]
 ignore = [
-    # quick-xml 0.38.4 from typst bibliography parsing.
+    # quick-xml 0.38.4 duplicate attribute cost. No citation style XML input.
     "RUSTSEC-2026-0194",
+    # quick-xml 0.38.4 namespace allocation. No citation style XML input.
     "RUSTSEC-2026-0195",
-    # Unmaintained transitive crates with no fixed release.
+    # bincode is unmaintained. The template accepts no serialized assets.
     "RUSTSEC-2025-0141",
+    # paste is an unmaintained macro used during compilation.
     "RUSTSEC-2024-0436",
+    # rustybuzz is unmaintained. Runtime shaping uses only the trusted embedded font.
     "RUSTSEC-2026-0206",
+    # ttf-parser is unmaintained. Runtime font parsing is limited to trusted embedded assets.
     "RUSTSEC-2026-0192",
+    # unsafe-libyaml is unmaintained. The template exposes no YAML or bibliography input.
     "RUSTSEC-2024-0449",
+    # yaml-rust is unmaintained. No user syntax definitions or YAML loaders are exposed.
     "RUSTSEC-2024-0320",
 ]
 
 [yanked]
-enabled = false
-update_index = false
+enabled = true
+update_index = true

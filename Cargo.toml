@@ -32,6 +32,12 @@ sialki-proto = { path = "crates/sialki-proto" }
 sialki-kernel = { path = "crates/sialki-kernel" }
 sialki-pdf = { path = "crates/sialki-pdf" }
 
+[profile.dev.package."*"]
+debug = 0
+
+[profile.test]
+debug = 0
+
 [profile.release]
 lto = "thin"
 strip = "symbols"

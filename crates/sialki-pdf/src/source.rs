@@ -27,6 +27,12 @@ const ZERO: &str = "0pt";
 const FLUSH: &str = "0in";
 /// Characters that fit the 6in text column at 12pt monospace.
 pub(crate) const CHARS_PER_LINE: usize = 60;
+/// Bound the siblings in each content block and each dual dialogue run.
+pub(crate) const MAX_SEGMENTS: usize = 4096;
+/// Include template syntax and escaped text in the compiler input budget.
+const MAX_SOURCE_BYTES: usize = 8 * 1024 * 1024;
+/// The 2.6in offset consumes 16 lines at 11.78pt per line.
+const TITLE_OFFSET_LINES: usize = 16;
 
 pub(crate) fn document_source(screenplay: &Screenplay) -> Result<String, PdfError> {
     validate(screenplay)?;
@@ -48,7 +54,10 @@ pub(crate) fn document_source(screenplay: &Screenplay) -> Result<String, PdfErro
             "#set text(font: \"{FONT_FAMILY}\", size: 12pt, top-edge: {TOP_EDGE}, bottom-edge: {BOTTOM_EDGE}, lang: \"en\", region: \"US\", fallback: false, hyphenate: false, ligatures: false, kerning: false, overhang: false, cjk-latin-spacing: none)"
         ),
     );
-    push_line(&mut out, "#set par(leading: 0pt, spacing: 0pt, justify: false)");
+    push_line(
+        &mut out,
+        "#set par(leading: 0pt, spacing: 0pt, justify: false)",
+    );
     push_line(&mut out, "#set block(above: 0pt, below: 0pt)");
     if let Some(title) = document_title(screenplay) {
         let mut literal = String::new();
@@ -89,6 +98,9 @@ pub(crate) fn document_source(screenplay: &Screenplay) -> Result<String, PdfErro
             }
         }
     }
+    if out.len() > MAX_SOURCE_BYTES {
+        return Err(PdfError::SourceTooLong);
+    }
     Ok(out)
 }
 
@@ -103,25 +115,69 @@ fn validate(screenplay: &Screenplay) -> Result<(), PdfError> {
         return Err(PdfError::TooManyTitleLines);
     }
     let mut bytes = 0usize;
-    let mut lines = 0usize;
-    for line in &screenplay.title_page {
-        bytes += line.len();
+    for text in screenplay
+        .title_page
+        .iter()
+        .chain(screenplay.elements.iter().map(|e| &e.text))
+    {
+        bytes = bytes.saturating_add(text.len());
+        if bytes > MAX_TEXT_BYTES {
+            return Err(PdfError::TextTooLong);
+        }
     }
+    let mut pages = usize::from(!screenplay.title_page.is_empty());
+    let mut title_lines = TITLE_OFFSET_LINES + screenplay.title_page.len().saturating_sub(1);
+    for field in &screenplay.title_page {
+        for line in title_value(field).split(['\n', '\r', '\u{2028}', '\u{2029}']) {
+            title_lines += line.len().max(1).div_ceil(CHARS_PER_LINE);
+            if title_lines > LINES_PER_PAGE {
+                return Err(PdfError::TooManyTitleLines);
+            }
+        }
+    }
+
+    // Charge each explicit break for at least one page, even in an empty run.
+    // Charge both columns independently and reserve space for block spacing.
+    let mut lines = 0usize;
+    let mut dual_run = 0usize;
     for element in &screenplay.elements {
-        bytes += element.text.len();
+        dual_run = if element.dual.is_some() {
+            dual_run + 1
+        } else {
+            0
+        };
+        if dual_run > MAX_SEGMENTS {
+            return Err(PdfError::TooManySegments);
+        }
         if element.kind == ElementKind::PageBreak {
+            pages += lines.div_ceil(LINES_PER_PAGE).max(1);
+            lines = 0;
+            if pages >= MAX_PAGES {
+                return Err(PdfError::TooManyPages);
+            }
             continue;
         }
+        let width = match element.kind {
+            _ if element.dual.is_some() => 22,
+            ElementKind::Parenthetical => 24,
+            ElementKind::Dialogue => 35,
+            ElementKind::Character => 38,
+            _ => CHARS_PER_LINE,
+        };
         lines += 1;
-        for line in element.text.split('\n') {
-            lines += 1 + line.len() / CHARS_PER_LINE;
+        for (index, line) in element
+            .text
+            .split(['\n', '\r', '\u{2028}', '\u{2029}'])
+            .enumerate()
+        {
+            if index >= MAX_SEGMENTS {
+                return Err(PdfError::TooManySegments);
+            }
+            lines += 1 + line.len() / width;
+            if lines > (MAX_PAGES - pages) * LINES_PER_PAGE {
+                return Err(PdfError::TooManyPages);
+            }
         }
-    }
-    if bytes > MAX_TEXT_BYTES {
-        return Err(PdfError::TextTooLong);
-    }
-    if lines > MAX_PAGES * LINES_PER_PAGE {
-        return Err(PdfError::TooManyPages);
     }
     Ok(())
 }
@@ -185,11 +241,13 @@ fn groups(elements: &[Element]) -> Vec<Group<'_>> {
 }
 
 fn cell_expression(elements: &[&Element]) -> Result<String, PdfError> {
-    let mut parts = Vec::new();
+    let mut cell = String::from("[");
     for element in elements {
-        parts.push(block_expression(element, dual_layout(element.kind)?));
+        cell.push('#');
+        cell.push_str(&block_expression(element, dual_layout(element.kind)?));
     }
-    Ok(parts.join(" + "))
+    cell.push(']');
+    Ok(cell)
 }
 
 fn block_expression(element: &Element, layout: Layout) -> String {
@@ -203,24 +261,25 @@ fn block_expression(element: &Element, layout: Layout) -> String {
     if layout.sticky {
         out.push_str(", sticky: true");
     }
-    out.push_str(")[#(");
-    out.push_str(&content_expression(element, layout.align));
-    out.push_str(")]");
-    out
-}
-
-fn content_expression(element: &Element, align: Option<&str>) -> String {
-    let mut body = String::new();
+    out.push(')');
+    if let Some(align) = layout.align {
+        write!(out, "[#align({align})").expect("writing to a String succeeds");
+    }
+    // Adjacent siblings keep parser and evaluator depth independent of line count.
+    out.push('[');
     for (index, line) in element.text.split('\n').enumerate() {
         if index != 0 {
-            body.push_str(" + linebreak() + ");
+            out.push_str("#linebreak()");
         }
-        string_literal(&mut body, line);
+        out.push_str("#(");
+        string_literal(&mut out, line);
+        out.push(')');
     }
-    match align {
-        Some(align) => format!("align({align}, {body})"),
-        None => body,
+    out.push(']');
+    if layout.align.is_some() {
+        out.push(']');
     }
+    out
 }
 
 struct Layout {

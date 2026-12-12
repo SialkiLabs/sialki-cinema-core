@@ -159,6 +159,57 @@ Phase 2 embedded Typst 0.15.1 renderer and produces deterministic screenplay
 PDF bytes without any runtime dependency. `crates/sialki-crdt` (Loro) stays
 reserved for Phase 3 and does not exist yet.
 
+### Phase 2 Step 1 PDF export
+
+The kernel shares the project, draft, session and capability checks for
+all three export formats. OTIO remains unimplemented. Typst 0.15.1 sees
+only the generated document and a trusted embedded font. Every field uses
+a quoted string. Multiline text and dual dialogue use adjacent blocks at
+constant syntax depth. The document clock and PDF timestamp are fixed at
+`2000-01-01T00:00:00Z`.
+
+Before building source, admission checks 20,000 elements, 4 MiB of text,
+4,096 segments per element or consecutive dual run and 32 title fields.
+The title budget reserves 16 of 55 lines for the offset and counts gaps
+and wrapping. A title consumes one of 500 estimated pages. Explicit breaks
+round each preceding run up to at least one page. The body estimate charges
+both columns, indentation, line breaks and block spacing. The compiler
+accepts at most 8 MiB of generated source. Exact layout and export checks
+reject more than 500 pages or 4 MiB of PDF bytes. These checks bound
+admission and output. They do not impose a process memory quota.
+
+A single renderer lock spans compilation, export and cleanup. A drop guard
+calls `typst::comemo::evict(0)` before releasing the lock on success or
+error. This clears memoized results. The allocator may retain capacity.
+Development dependencies and the test profile omit debug information to
+limit Windows linker pressure. The release profile is unchanged.
+
+Both local IPC implementations allow 64 MiB. A full PDF and its two
+protobuf envelopes use 4,194,451 bytes including the export ID and digest.
+The artifact occupies 5,592,408 base64 bytes. The gateway sends the
+complete protobuf JSON once in MCP text content for PDF and omits the
+duplicate `structuredContent` field. Other tool responses are unchanged.
+The maximum response regression exercises the 8 MiB HTTP bridge limit,
+checks a JSON line against the 6 MiB input budget and compares all bytes.
+
+#### Typst dependency exceptions
+
+Reassess all eight exceptions whenever dependencies or renderer features
+change. Cargo checks the current index for yanked crates. Advisory IDs
+apply across the workspace, so verify the dependency paths again on every
+update. The kernel uses `quick-xml 0.41.0` for FDX.
+
+| RustSec ID | Scope of the accepted risk |
+|---|---|
+| `RUSTSEC-2026-0194` | Duplicate attribute checks in `quick-xml 0.38.4` via `hayagriva` and `citationberg`. The fixed template accepts no citation style XML. |
+| `RUSTSEC-2026-0195` | Namespace allocation in that same XML reader. No screenplay text reaches the citation style loader. |
+| `RUSTSEC-2025-0141` | Unmaintained `bincode`. The template accepts no serialized assets. |
+| `RUSTSEC-2024-0436` | Unmaintained `paste` macro used during compilation. |
+| `RUSTSEC-2026-0206` | Unmaintained `rustybuzz` shapes screenplay text at runtime with the trusted embedded font. |
+| `RUSTSEC-2026-0192` | Unmaintained `ttf-parser` parses trusted embedded font data at runtime. The world exposes only DejaVu Sans Mono. |
+| `RUSTSEC-2024-0449` | Unmaintained `unsafe-libyaml`. The template accepts no bibliography or YAML input. |
+| `RUSTSEC-2024-0320` | Unmaintained `yaml-rust`. Screenplays cannot supply syntax definitions or invoke YAML loaders. |
+
 ## MCP Contract With 12 Tools
 
 Transport: stdio, plus Streamable HTTP on 127.0.0.1 (protocol 2026-07-28)
@@ -176,7 +227,7 @@ Tier 1 SDK: `github.com/modelcontextprotocol/go-sdk`.
 | 7 | cinema_gate_validate | Evaluate gates for a stored draft |
 | 8 | cinema_ledger_check | Verify the journal chain for a project |
 | 9 | cinema_blind_review_submit | Commit a finding with independently signed host evidence |
-| 10 | cinema_export_interchange | Export Fountain or FDX with I-16 validation |
+| 10 | cinema_export_interchange | Export Fountain or FDX with I-16 validation or render a PDF |
 | 11 | cinema_provenance_export | Export the verified journal as canonical JSON |
 | 12 | cinema_session_close | Close a session and revoke its seat tokens |
 

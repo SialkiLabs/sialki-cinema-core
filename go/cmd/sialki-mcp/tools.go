@@ -41,10 +41,12 @@ func newServer(kernel kernelCaller) *mcp.Server {
 				if failure != nil {
 					return toolFailure(failure.GetCode(), failure.GetMessage()), nil
 				}
-				return &mcp.CallToolResult{
-					Content:           []mcp.Content{&mcp.TextContent{Text: string(payload)}},
-					StructuredContent: payload,
-				}, nil
+				result := &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(payload)}}}
+				// A second base64 copy of a full PDF would exceed the bridge response limit.
+				if request.GetExportInterchange().GetFormat() != pb.ExportFormat_EXPORT_FORMAT_PDF {
+					result.StructuredContent = payload
+				}
+				return result, nil
 			})
 	}
 	return server

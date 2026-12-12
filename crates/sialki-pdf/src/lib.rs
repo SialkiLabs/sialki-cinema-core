@@ -75,6 +75,8 @@ pub enum PdfError {
     Empty,
     TooManyElements,
     TooManyTitleLines,
+    TooManySegments,
+    SourceTooLong,
     TextTooLong,
     TooManyPages,
     OutputTooLarge,
@@ -91,6 +93,8 @@ impl PdfError {
             PdfError::Empty => "INVALID_ARGUMENT",
             PdfError::TooManyElements
             | PdfError::TooManyTitleLines
+            | PdfError::TooManySegments
+            | PdfError::SourceTooLong
             | PdfError::TextTooLong
             | PdfError::TooManyPages
             | PdfError::OutputTooLarge => "CAPACITY_EXCEEDED",
@@ -108,7 +112,18 @@ impl std::fmt::Display for PdfError {
                 write!(f, "The screenplay exceeds {MAX_ELEMENTS} elements")
             }
             PdfError::TooManyTitleLines => {
-                write!(f, "The title page exceeds {MAX_TITLE_LINES} lines")
+                write!(
+                    f,
+                    "The title exceeds {MAX_TITLE_LINES} fields or one title page"
+                )
+            }
+            PdfError::TooManySegments => write!(
+                f,
+                "A block or dual run exceeds {} segments",
+                source::MAX_SEGMENTS
+            ),
+            PdfError::SourceTooLong => {
+                write!(f, "The generated Typst source exceeds its byte budget")
             }
             PdfError::TextTooLong => {
                 write!(f, "The screenplay text exceeds {MAX_TEXT_BYTES} bytes")
@@ -141,11 +156,28 @@ pub fn render(screenplay: &Screenplay) -> Result<Vec<u8>, PdfError> {
     Ok(render_inspected(screenplay)?.pdf)
 }
 
+// Typst caches evaluated content globally. Serialize exports so eviction cannot
+// overlap another document, including when compilation or export fails.
+static RENDER_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+struct EvictOnDrop;
+
+impl Drop for EvictOnDrop {
+    fn drop(&mut self) {
+        typst::comemo::evict(0);
+    }
+}
+
 /// Renders a screenplay and also reports the page count and the text of every
 /// page, so callers can verify layout and escaping without a PDF parser.
 pub fn render_inspected(screenplay: &Screenplay) -> Result<Rendered, PdfError> {
+    let _lock = RENDER_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _evict = EvictOnDrop;
     let markup = source::document_source(screenplay)?;
-    let world = OfflineWorld::new(markup.clone()).ok_or(PdfError::Font)?;
+    let options = pdf_options(&markup);
+    let world = OfflineWorld::new(markup).ok_or(PdfError::Font)?;
     let compiled = typst::compile::<PagedDocument>(&world);
     let document = compiled.output.map_err(|errors| {
         PdfError::Compile(
@@ -171,7 +203,7 @@ pub fn render_inspected(screenplay: &Screenplay) -> Result<Rendered, PdfError> {
             text
         })
         .collect();
-    let pdf = typst_pdf::pdf(&document, &pdf_options(&markup)).map_err(|errors| {
+    let pdf = typst_pdf::pdf(&document, &options).map_err(|errors| {
         PdfError::Export(
             errors
                 .first()
@@ -220,8 +252,7 @@ mod tests {
     /// Pinned digest of `sample()`. Repeated renders on one machine only prove
     /// local repeatability; this pin is what catches a platform dependent byte
     /// anywhere in the artifact.
-    const GOLDEN_SHA256: &str =
-        "215ecf80e6590585ecb896be9d169b7103a1a0b27366481eed177f96b725bc7c";
+    const GOLDEN_SHA256: &str = "f7c252b77a63177cfea0eafdfb687c2f9321afcae292379ef2bf6c1f06e710b8";
 
     fn element(kind: ElementKind, text: &str) -> Element {
         Element {
@@ -240,7 +271,10 @@ mod tests {
             ],
             elements: vec![
                 element(ElementKind::SceneHeading, "INT. ROOM - DAY"),
-                element(ElementKind::Action, "Sam opens the door.\nRain fills the room."),
+                element(
+                    ElementKind::Action,
+                    "Sam opens the door.\nRain fills the room.",
+                ),
                 element(ElementKind::Character, "ALICE"),
                 element(ElementKind::Parenthetical, "(quietly)"),
                 element(ElementKind::Dialogue, "Stay and watch."),
@@ -273,7 +307,8 @@ mod tests {
 
     #[test]
     fn hostile_typst_syntax_stays_literal_text() {
-        let hostile = "#import \"@preview/x:1\": *\n#read(\"/etc/passwd\")\n#eval(\"1+1\")\n#panic(\"boom\")";
+        let hostile =
+            "#import \"@preview/x:1\": *\n#read(\"/etc/passwd\")\n#eval(\"1+1\")\n#panic(\"boom\")";
         let screenplay = Screenplay {
             title_page: vec![format!("Title: {hostile}")],
             elements: vec![
@@ -352,6 +387,70 @@ mod tests {
     }
 
     #[test]
+    fn preflight_charges_breaks_title_layout_and_generated_bytes() {
+        let mut script = Screenplay {
+            elements: vec![element(ElementKind::PageBreak, "==="); MAX_PAGES],
+            ..Default::default()
+        };
+        assert_eq!(
+            source::document_source(&script),
+            Err(PdfError::TooManyPages)
+        );
+        script.elements.pop();
+        script
+            .elements
+            .push(element(ElementKind::Action, "Last page."));
+        assert!(source::document_source(&script).is_ok());
+        script.title_page.push("Title: Adds a page".into());
+        assert_eq!(
+            source::document_source(&script),
+            Err(PdfError::TooManyPages)
+        );
+
+        script.elements = vec![element(ElementKind::Action, "Body")];
+        for title in ["x\n".repeat(55), "x".repeat(60 * 55)] {
+            script.title_page = vec![format!("Title: {title}")];
+            assert_eq!(
+                source::document_source(&script),
+                Err(PdfError::TooManyTitleLines)
+            );
+        }
+        script.title_page.clear();
+        script.elements[0].text = "\u{1f}".repeat(1_500_000);
+        assert_eq!(
+            source::document_source(&script),
+            Err(PdfError::SourceTooLong)
+        );
+    }
+
+    #[test]
+    fn flat_multiline_and_dual_content_has_bounded_depth() {
+        let mut script = Screenplay {
+            elements: vec![element(ElementKind::Action, &"line\n".repeat(1024))],
+            ..Default::default()
+        };
+        let mut left = element(ElementKind::Dialogue, "Left.");
+        left.dual = Some(DualSide::Left);
+        let mut right = element(ElementKind::Dialogue, "Right.");
+        right.dual = Some(DualSide::Right);
+        script.elements.extend(vec![left.clone(); 256]);
+        script.elements.push(right);
+        let markup = source::document_source(&script).unwrap();
+        assert_eq!(markup.matches("#linebreak()").count(), 1024);
+        assert!(!markup.contains(" + block(") && !markup.contains(" + linebreak("));
+        let rendered = render_inspected(&script).unwrap();
+        let text = rendered.page_text.concat();
+        assert_eq!(text.matches("line").count(), 1024);
+        assert_eq!(text.matches("Left.").count(), 256);
+        assert!(text.contains("Right."));
+        script.elements[0].text = "x\n".repeat(source::MAX_SEGMENTS);
+        assert_eq!(render(&script).unwrap_err(), PdfError::TooManySegments);
+        script.elements[0].text.clear();
+        script.elements.extend(vec![left; source::MAX_SEGMENTS]);
+        assert_eq!(render(&script).unwrap_err(), PdfError::TooManySegments);
+    }
+
+    #[test]
     fn bounds_fail_closed_before_rendering() {
         let empty = Screenplay::default();
         assert_eq!(render(&empty).unwrap_err(), PdfError::Empty);
@@ -370,7 +469,10 @@ mod tests {
         );
 
         let mut long_text = sample();
-        long_text.elements = vec![element(ElementKind::Action, &"x".repeat(MAX_TEXT_BYTES + 1))];
+        long_text.elements = vec![element(
+            ElementKind::Action,
+            &"x".repeat(MAX_TEXT_BYTES + 1),
+        )];
         assert_eq!(render(&long_text).unwrap_err(), PdfError::TextTooLong);
 
         let mut long_script = sample();

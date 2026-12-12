@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -274,8 +275,20 @@ func TestMCPProcesses(t *testing.T) {
 	critic.reject("cinema_packet_read", read, "CAPABILITY_DENIED")
 	seatControl(t, ctx, gateway, endpoint, proofPath, "seat-issue", issue, &issued)
 	critic.token = issued.GetClaims()
+	var chairSeat pb.IssueSeatTokenResponse
+	seatControl(t, ctx, gateway, endpoint, proofPath, "seat-issue", &pb.SeatIssueRequest{
+		ProjectId: processProject, SessionId: project.GetSessionId(), SeatRole: pb.SeatRole_SEAT_ROLE_CHAIR,
+		DraftSha256: draft.GetDraftSha256(), TtlSeconds: 300,
+	}, &chairSeat)
+	chair := processTools{t: t, ctx: ctx, session: session, token: chairSeat.GetClaims()}
+	var chairPDF pb.ExportResponse
+	chair.call("cinema_export_interchange", pdfReq, &chairPDF)
+	if !proto.Equal(&pdf, &chairPDF) {
+		t.Fatal("chair PDF differs from the controller export")
+	}
 	owner.call("cinema_session_close", &pb.SessionCloseRequest{ProjectId: processProject, SessionId: project.GetSessionId()},
 		&pb.SessionCloseResult{})
+	chair.reject("cinema_export_interchange", pdfReq, "CAPABILITY_DENIED")
 	critic.reject("cinema_packet_read", read, "CAPABILITY_DENIED")
 	critic.reject("cinema_export_interchange", pdfReq, "CAPABILITY_DENIED")
 
@@ -362,6 +375,47 @@ func (p processTools) invoke(name string, input proto.Message) (*mcp.CallToolRes
 		p.t.Fatalf("%s: expected text content", name)
 	}
 	return result, body.Text
+}
+
+func TestMaximumPDFResponseFitsTransport(t *testing.T) {
+	artifact := bytes.Repeat([]byte{0xff}, 4<<20)
+	sha := digestHex(artifact)
+	export := &pb.ExportResponse{ExportId: "EXP-" + sha, Artifact: artifact, ArtifactSha256: sha}
+	response := &pb.KernelResponse{Result: &pb.KernelResponse_ExportInterchange{ExportInterchange: export}}
+	if n := proto.Size(response); n != 4194451 || n > ipc.MaxFrameBytes {
+		t.Fatalf("maximum PDF frame uses %d of %d bytes", n, ipc.MaxFrameBytes)
+	}
+	kernel := callKernelFunc(func(_ context.Context, req *pb.KernelRequest) (*pb.KernelResponse, error) {
+		if req.GetExportInterchange().GetFormat() != pb.ExportFormat_EXPORT_FORMAT_PDF {
+			t.Error("expected a PDF request")
+		}
+		return response, nil
+	})
+	server := httptest.NewServer(newStreamableHandler(newServer(kernel)))
+	defer server.Close()
+	ctx := t.Context()
+	client := mcp.NewClient(&mcp.Implementation{Name: "pdf-test", Version: "1"}, nil)
+	session, err := client.Connect(ctx, &mcp.StreamableClientTransport{
+		Endpoint: server.URL + "/mcp", DisableStandaloneSSE: true,
+		HTTPClient: &http.Client{Transport: bridgeResponseLimit{ctx, server.Client().Transport}},
+	}, &mcp.ClientSessionOptions{ProtocolVersion: "2026-07-28"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	tools := processTools{t: t, ctx: ctx, session: session}
+	result, body := tools.invoke("cinema_export_interchange", &pb.ExportRequest{
+		ProjectId: processProject, DraftId: "draft", Format: pb.ExportFormat_EXPORT_FORMAT_PDF,
+	})
+	wire, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "result": result})
+	if err != nil || len(wire)+1 > maxMCPRequestBytes || result.StructuredContent != nil {
+		t.Fatalf("PDF envelope size %d, error %v", len(wire)+1, err)
+	}
+	var decoded pb.ExportResponse
+	if err := protojson.Unmarshal([]byte(body), &decoded); err != nil || !proto.Equal(export, &decoded) {
+		t.Fatalf("maximum PDF did not survive the transport intact: %v", err)
+	}
+	t.Logf("maximum PDF JSON line uses %d bytes", len(wire)+1)
 }
 
 func readFountainFixture(t *testing.T, repo, name string) []byte {

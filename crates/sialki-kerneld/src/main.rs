@@ -28,6 +28,8 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::Semaphore;
 
 const FRAME_LIMIT: usize = 64 * 1024 * 1024;
+// A full PDF, its digest and export ID, and both protobuf envelopes.
+const _: () = assert!(FRAME_LIMIT >= 4 * 1024 * 1024 + 147);
 const CREDENTIAL_SIZE: usize = 32;
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
 const PRELUDE_TIMEOUT: Duration = Duration::from_secs(1);

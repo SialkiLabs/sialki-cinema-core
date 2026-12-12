@@ -3,70 +3,91 @@
 Cold resume entry point. Read [AGENTS.md](../AGENTS.md) (six laws) and
 [ARCHITECTURE.md](ARCHITECTURE.md) first.
 
-## Phase 2 Step 1: Deterministic Screenplay PDF (2026-12-12)
+## Phase 2 Step 1 | PDF export hardening
 
-Phase 2 Step 1 is implemented on `main` based on `653ec13`. The new
-`crates/sialki-pdf` crate embeds Typst 0.15.1 and one DejaVu Sans Mono face.
-Its world serves one in memory source and one font, denies every other file,
-package and font lookup, and freezes both the document clock and the PDF
-creation timestamp. Screenplay text reaches Typst only inside escaped string
-literals, so code and markup injection are structurally impossible. Layout is
-US Letter with 55 printable lines per page, the declared screenplay indents,
-dual dialogue columns, explicit page breaks and an unnumbered title page.
-Inputs are bounded at 20,000 elements, 4 MiB of text, 32 title lines, 500
-pages and a 4 MiB PDF artifact. The output ceiling leaves room for the base64
-form of the artifact inside the 6 MiB MCP transport line.
+The implementation at `19f292d` follows `653ec13`. It embeds Typst 0.15.1
+and DejaVu Sans Mono. The world denies other source, file, package and
+font lookups. The document clock and PDF creation timestamp are fixed.
+US Letter layout uses 55 lines per page. The title page is unnumbered.
 
-`cinema_export_interchange` now accepts `EXPORT_FORMAT_PDF`. The export keeps
-the chair or preprod capability check, the live session check, the draft
-containment and digest checks, and the privacy mode match. OTIO still returns
-`UNIMPLEMENTED`.
+The renderer quotes every field. Flat Typst blocks replace binary addition
+for multiline content and dual dialogue. Before source generation it limits
+each element and each consecutive dual run to 4,096 segments, total text
+to 4 MiB and body elements to 20,000. Up to 32 title fields must fit the
+estimated title page including its offset, gaps and wrapping. Admission
+counts that page, explicit breaks, block spacing and column widths toward
+500 pages. Generated source is capped at 8 MiB before compilation. Actual
+pages and output bytes remain limited to 500 and 4 MiB. A serialized
+render clears the global memoization cache on every return, including
+errors. This bounds cache lifetime without promising a fixed process size.
 
-### Files in this step
+The deterministic ID hashes the generated source. The change in syntax
+changed the sample digest from `215ecf80` to `f7c252b7` (prefixes).
+The initial focused run detected the change. Layout, text and repeatability
+checks passed before the new digest was pinned. The renderer suite includes
+1,024 explicit line breaks, a large dual run, rejection of excess segments,
+break bursts, title overflow, escaped source expansion and a cache observer
+in `crates/sialki-pdf/tests/cache.rs`.
 
-| Area | Files |
+The Rust daemon and Go client each allow 64 MiB. A full PDF uses 4,194,451
+bytes in a protobuf response. Its base64 text uses 5,592,408 bytes. Two
+copies would exceed the 8 MiB bridge limit. PDF clients must read the
+complete JSON from the single text result. Only PDF omits the duplicate
+`structuredContent`. The gateway regression uses the actual HTTP bridge
+response limiter and checks the encoded line against 6 MiB. The process
+test exports the same draft with a chair token, closes the session and
+requires denial with that exact token. It retains public and critic
+denial coverage. OTIO still returns `UNIMPLEMENTED`.
+
+### Dependency exceptions
+
+Reassess all eight exceptions whenever dependencies or renderer features
+change. Cargo checks the current index for yanked crates. Advisory IDs
+apply across the workspace, so verify the dependency paths again on every
+update. The kernel uses `quick-xml 0.41.0` for FDX.
+
+| RustSec ID | Scope of the accepted risk |
 |---|---|
-| Renderer | `crates/sialki-pdf/Cargo.toml`, `src/lib.rs`, `src/escape.rs`, `src/source.rs`, `src/world.rs`, `tests/pdf_output.rs` |
-| Kernel | `crates/sialki-kernel/Cargo.toml`, `src/service/interchange.rs`, `src/service/operations.rs`, `src/service/tests.rs` |
-| Gateway | `go/cmd/sialki-mcp/process_test.go`, `go/internal/catalog/catalog.go` |
-| Contract | `proto/sialki/cinema/v1/cinema.proto` and its committed Rust and Go generated files |
-| Audit policy | `.cargo/audit.toml`. It records the ignored advisories that reach only transitive Typst dependencies whose parsing paths the offline world never calls |
-| Docs | `docs/ARCHITECTURE.md`, `docs/HANDOFF.md` |
+| `RUSTSEC-2026-0194` | Duplicate attribute checks in `quick-xml 0.38.4` via `hayagriva` and `citationberg`. The fixed template accepts no citation style XML. |
+| `RUSTSEC-2026-0195` | Namespace allocation in that same XML reader. No screenplay text reaches the citation style loader. |
+| `RUSTSEC-2025-0141` | Unmaintained `bincode`. The template accepts no serialized assets. |
+| `RUSTSEC-2024-0436` | Unmaintained `paste` macro used during compilation. |
+| `RUSTSEC-2026-0206` | Unmaintained `rustybuzz` shapes screenplay text at runtime with the trusted embedded font. |
+| `RUSTSEC-2026-0192` | Unmaintained `ttf-parser` parses trusted embedded font data at runtime. The world exposes only DejaVu Sans Mono. |
+| `RUSTSEC-2024-0449` | Unmaintained `unsafe-libyaml`. The template accepts no bibliography or YAML input. |
+| `RUSTSEC-2024-0320` | Unmaintained `yaml-rust`. Screenplays cannot supply syntax definitions or invoke YAML loaders. |
 
 ### Local verification on Windows
 
-The run used `CI=true`, `CGO_ENABLED=0`, the default `TEMP`, and
-`CARGO_INCREMENTAL=0`. A first unrestricted parallel Rust test build exhausted
-the Windows paging file while linking Typst, so the recorded Rust test command
-also set `CARGO_BUILD_JOBS=1` and `RUSTFLAGS=-C debuginfo=0`. Those affect only
-local test artifacts. Clippy, release packaging and CI use the default profile.
+The initial unrestricted build at `19f292d` exhausted the paging file.
+Development dependencies and test binaries now omit debug information.
+Release settings are unchanged. Verification used the default `TEMP`,
+`CARGO_INCREMENTAL=0`, `CGO_ENABLED=0`, `CI=true`, no manual `RUSTFLAGS`
+and no manual Cargo job limit.
 
 | Command | Observed result |
 |---|---|
-| `buf lint` and `buf generate` in `proto/`, then a drift check over `proto`, `crates/sialki-proto/src/gen` and `go/gen` | PASS. Regeneration is idempotent. The only modified contract files are the intentional comment update and its generated copies |
-| `cargo clippy --workspace --all-targets --locked -- -D warnings` | PASS |
-| `CI=true cargo test --workspace --locked` | PASS. 355 tests, zero failures or ignores |
-| `cargo audit --deny warnings` | PASS. 386 locked dependencies checked with the documented ignores in `.cargo/audit.toml` |
-| `cargo build-kernel-release-windows` | PASS. Static CRT release daemon |
-| `CGO_ENABLED=0 go vet ./...` and `CGO_ENABLED=0 go build ./...` in `go/` | PASS |
-| `CGO_ENABLED=0 go test -count=1 -v ./...` in `go/` with fresh static CRT `SIALKI_TEST_KERNEL`, `SIALKI_TEST_GATEWAY`, `SIALKI_TEST_RELEASE_GATEWAY` and `SIALKI_TEST_CLI` binaries | PASS. 43 tests and 53 subtests, zero skips or cached results. `TestReleaseBinaryDependencies` passed. The kernel imported `advapi32.dll`, `api-ms-win-core-synch-l1-2-0.dll`, `bcryptprimitives.dll`, `kernel32.dll` and `ntdll.dll`; each Go binary imported only `kernel32.dll` |
+| `buf lint` and `buf generate` in `proto/`, then `git status --porcelain --untracked-files=all -- proto crates/sialki-proto/src/gen go/gen` | Passed with no drift |
+| `cargo test --locked -p sialki-pdf --quiet` | 21 passed |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` | Passed |
+| `cargo test --workspace --locked` | 358 passed, zero failed, ignored or filtered |
+| `cargo audit --deny warnings` | Passed with the eight documented exceptions, 386 locked dependencies and yanked crate detection enabled |
+| `cargo build-kernel-release-windows` | Passed with static CRT |
+| `go vet ./...` and `go build ./...` in `go/` | Passed |
+| `go build -trimpath -o ../target/release/sialki-mcp.exe ./cmd/sialki-mcp` and `go build -trimpath -o ../target/release/sialki.exe ./cmd/sialki` | Fresh gateway and CLI |
+| `go test -count=1 -v ./...` | 44 tests and 53 subtests passed, zero skips or cached results. DLL checks passed. The maximum PDF JSON line measured 5,592,793 bytes. |
 
-The Go process test exports a PDF through the live `sialki-kerneld` and
-`sialki-mcp`, checks the `%PDF-` header and digest, repeats the export for byte
-equality, and confirms that an unauthenticated caller, a critic seat and a
-closed session are refused.
-
-### Not done
-
-Phase 2 Step 2, the cloud relay and HYBRID consent operation, has not started.
-`crates/sialki-crdt` and the Phase 3 desktop UI do not exist. OTIO export is
-still unimplemented. Local race tests remain blocked by the missing C
-compiler. No commit was pushed before the read only security audit.
+The process suite used absolute paths. `SIALKI_TEST_KERNEL` selected
+`target/x86_64-pc-windows-msvc/release/sialki-kerneld.exe`.
+`SIALKI_TEST_GATEWAY` and `SIALKI_TEST_RELEASE_GATEWAY` selected
+`target/release/sialki-mcp.exe`. `SIALKI_TEST_CLI` selected
+`target/release/sialki.exe`. The race suite runs in CI.
 
 ### Next step
 
-Run the founder read only security audit on the Phase 2 Step 1 commit, then
-push `main` after clearance.
+Verify the push on all three platforms and inspect the test logs for
+ignored Rust tests, skipped Go tests and cached Go results. Phase 2
+Step 2 has not started. The CRDT crate remains reserved for Phase 3.
 
 ## Current State (2026-12-12)
 
