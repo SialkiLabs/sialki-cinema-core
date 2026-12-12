@@ -1,0 +1,68 @@
+//go:build linux || darwin
+
+package hostconfig
+
+import (
+	"errors"
+	"os"
+	"syscall"
+
+	"golang.org/x/sys/unix"
+)
+
+func localVolume(root string) bool { return root == "/" }
+func validName(string) bool        { return true }
+func samePath(a, b string) bool    { return a == b }
+func redirected(info os.FileInfo) bool {
+	return info.Mode()&os.ModeSymlink != 0
+}
+
+func trustedDirectory(_ *os.Root, info os.FileInfo, final bool) bool {
+	stat := info.Sys().(*syscall.Stat_t)
+	if final {
+		return stat.Uid == uint32(os.Geteuid()) && info.Mode().Perm()&0o022 == 0
+	}
+	return (stat.Uid == 0 || stat.Uid == uint32(os.Geteuid())) &&
+		(info.Mode().Perm()&0o022 == 0 || info.Mode()&os.ModeSticky != 0)
+}
+
+func regularConfig(_ *os.File, info os.FileInfo) bool {
+	stat := info.Sys().(*syscall.Stat_t)
+	return info.Mode().IsRegular() && stat.Nlink == 1 &&
+		stat.Uid == uint32(os.Geteuid()) && info.Mode().Perm()&0o022 == 0
+}
+
+func openConfig(dir *os.Root, name string) (*os.File, error) {
+	return dir.OpenFile(name, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+}
+
+func createPrivate(dir *os.Root, name string) (*os.File, error) {
+	return dir.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+}
+
+func lockDirectory(dir *os.Root) (func(), error) {
+	file, err := dir.Open(".")
+	if err != nil {
+		return nil, err
+	}
+	for {
+		err = unix.Flock(int(file.Fd()), unix.LOCK_EX)
+		if !errors.Is(err, unix.EINTR) {
+			break
+		}
+	}
+	if err != nil {
+		_ = file.Close()
+		return nil, err
+	}
+	return func() { _ = file.Close() }, nil
+}
+
+func syncDirectory(dir *os.Root) error {
+	file, err := dir.Open(".")
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	return file.Sync()
+}

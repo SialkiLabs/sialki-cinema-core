@@ -33,9 +33,8 @@ const (
 	processHost    = "test-host"
 )
 
-func TestMCPProcesses(t *testing.T) {
-	gateway, kernel, repo := buildTestProcesses(t)
-	root := t.TempDir()
+func provisionProcessState(t *testing.T, kernel string) string {
+	t.Helper()
 	stateParent := t.TempDir()
 	if runtime.GOOS == "windows" {
 		home, err := os.UserHomeDir()
@@ -56,6 +55,13 @@ func TestMCPProcesses(t *testing.T) {
 	if output, err := exec.Command(kernel, "--provision-state", state).CombinedOutput(); err != nil {
 		t.Fatalf("provision test state: %v\n%s", err, output)
 	}
+	return state
+}
+
+func TestMCPProcesses(t *testing.T) {
+	gateway, kernel, repo := buildTestProcesses(t)
+	root := t.TempDir()
+	state := provisionProcessState(t, kernel)
 	controls := filepath.Join(state, "control")
 	proofPath := filepath.Join(controls, "controller")
 	endpoint := filepath.Join(controls, "endpoint")
@@ -453,12 +459,15 @@ func buildTestProcesses(t *testing.T) (gateway, kernel, repo string) {
 	} else if !filepath.IsAbs(target) {
 		target = filepath.Join(repo, target)
 	}
-	kernel = filepath.Join(target, "debug", kernel)
+	kernel = filepath.Join(target, "release", kernel)
 
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
 	defer cancel()
-	rust := exec.CommandContext(ctx, "cargo", "build", "--locked", "-p", "sialki-kerneld", "--target-dir", target)
+	rust := exec.CommandContext(ctx, "cargo", "build", "--release", "--locked", "-p", "sialki-kerneld", "--target-dir", target)
 	rust.Dir = repo
+	if runtime.GOOS == "windows" {
+		rust.Env = append(os.Environ(), "RUSTFLAGS=-C target-feature=+crt-static")
+	}
 	if output, err := rust.CombinedOutput(); err != nil {
 		t.Fatalf("build kernel: %v\n%s", err, output)
 	}

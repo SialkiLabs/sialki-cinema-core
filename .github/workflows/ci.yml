@@ -41,7 +41,7 @@ jobs:
       - name: Generated code drift check
         run: |
           (cd proto && buf generate)
-          drift=$(git status --porcelain --untracked-files=all -- crates/sialki-proto/src/gen go/gen)
+          drift=$(git status --porcelain --untracked-files=all -- proto crates/sialki-proto/src/gen go/gen)
           if [[ -n "$drift" ]]; then
             printf '%s\n' "$drift"
             exit 1
@@ -65,17 +65,29 @@ jobs:
           CGO_ENABLED: "0"
         run: go build ./...
 
-      - name: Build process test binaries
+      - name: Build release binaries for process tests
         env:
           CGO_ENABLED: "0"
         run: |
-          cargo build --locked -p sialki-kerneld
           suffix=""
-          if [[ "$RUNNER_OS" == "Windows" ]]; then suffix=".exe"; fi
-          (cd go && go build -o "../target/debug/sialki-mcp$suffix" ./cmd/sialki-mcp)
+          kernel_dir="target/release"
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            suffix=".exe"
+            kernel_dir="target/x86_64-pc-windows-msvc/release"
+            cargo build-kernel-release-windows
+          else
+            cargo build-kernel-release
+          fi
+          (
+            cd go
+            go build -trimpath -o "../target/release/sialki-mcp$suffix" ./cmd/sialki-mcp
+            go build -trimpath -o "../target/release/sialki$suffix" ./cmd/sialki
+          )
           {
-            printf 'SIALKI_TEST_GATEWAY=%s\n' "$GITHUB_WORKSPACE/target/debug/sialki-mcp$suffix"
-            printf 'SIALKI_TEST_KERNEL=%s\n' "$GITHUB_WORKSPACE/target/debug/sialki-kerneld$suffix"
+            printf 'SIALKI_TEST_GATEWAY=%s\n' "$GITHUB_WORKSPACE/target/release/sialki-mcp$suffix"
+            printf 'SIALKI_TEST_RELEASE_GATEWAY=%s\n' "$GITHUB_WORKSPACE/target/release/sialki-mcp$suffix"
+            printf 'SIALKI_TEST_KERNEL=%s\n' "$GITHUB_WORKSPACE/$kernel_dir/sialki-kerneld$suffix"
+            printf 'SIALKI_TEST_CLI=%s\n' "$GITHUB_WORKSPACE/target/release/sialki$suffix"
           } >> "$GITHUB_ENV"
 
       - name: Go tests and process integration (pure Go)
@@ -83,10 +95,10 @@ jobs:
         env:
           CGO_ENABLED: "0"
         run: |
-          : "${SIALKI_TEST_KERNEL:?required}" "${SIALKI_TEST_GATEWAY:?required}"
+          : "${SIALKI_TEST_KERNEL:?required}" "${SIALKI_TEST_GATEWAY:?required}" "${SIALKI_TEST_CLI:?required}"
           go test -count=1 -v ./...
 
-      # Exception for tests only: the Go race runtime requires cgo. Production
+      # The Go race runtime requires cgo. Production
       # artifacts never link C; this step only exercises the race detector.
       - name: Go race tests and process integration
         working-directory: go
@@ -97,5 +109,5 @@ jobs:
           if [[ "$RUNNER_OS" == "Windows" ]]; then suffix=".exe"; fi
           go build -race -o "../target/debug/sialki-mcp-race$suffix" ./cmd/sialki-mcp
           export SIALKI_TEST_GATEWAY="$GITHUB_WORKSPACE/target/debug/sialki-mcp-race$suffix"
-          : "${SIALKI_TEST_KERNEL:?required}" "${SIALKI_TEST_GATEWAY:?required}"
+          : "${SIALKI_TEST_KERNEL:?required}" "${SIALKI_TEST_GATEWAY:?required}" "${SIALKI_TEST_CLI:?required}"
           go test -race -count=1 -v ./...

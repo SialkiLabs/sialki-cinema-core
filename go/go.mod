@@ -5,6 +5,9 @@ go 1.27.0
 require (
 	github.com/Microsoft/go-winio v0.6.2
 	github.com/modelcontextprotocol/go-sdk v1.9.1
+	github.com/pelletier/go-toml/v2 v2.2.4
+	github.com/tailscale/hujson v0.0.0-20261208193648-91791f591629
+	go.yaml.in/yaml/v3 v3.0.4
 	golang.org/x/sys v0.41.0
 	google.golang.org/protobuf v1.36.12
 )

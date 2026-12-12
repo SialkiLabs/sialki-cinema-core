@@ -1,0 +1,7 @@
+[alias]
+build-kernel-release = ["build", "--release", "--locked", "-p", "sialki-kerneld"]
+build-kernel-release-windows = [
+    "build", "--release", "--locked", "-p", "sialki-kerneld",
+    "--target", "x86_64-pc-windows-msvc",
+    "--config", "target.x86_64-pc-windows-msvc.rustflags=['-C','target-feature=+crt-static']",
+]

@@ -5,6 +5,46 @@ Cold resume entry point. Read [AGENTS.md](../AGENTS.md) (six laws) and
 
 ## Current State (2026-12-12)
 
+Phase 1 Step 4 resumes from `563763c32b68a84bccec826211d946e14c38478e`.
+`sialki connect` supports eight hosts over stdio and Streamable HTTP.
+The process tests read each generated configuration and exercise all
+16 host and transport combinations against the native daemon. The
+Windows tests verify the directory ancestry before creating fixtures and
+fall back to the user profile when the temporary directory fails the
+privacy check. The Windows regression rejects an ancestor that grants
+Everyone permission to delete children. The release daemon links the
+CRT statically for `x86_64-pc-windows-msvc`.
+
+The Sialki enterprise architecture skill and private vault revision
+`00241a5bbe243db963237df9718e6304b353197b` guided the work. The vault
+packages were `rust-backend-service`, `go-backend-service`,
+`backend-contract-security-tests` and its regression matrix,
+`github-actions-templates`, `reviewing-code`, `writing-commit-messages`
+and `verifying-markdown-formatting`.
+
+| Local command | Result on Windows |
+|---|---|
+| `buf lint` and `buf generate` in `proto/` | PASS. Zero tracked or untracked drift |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` | PASS |
+| `CI=true cargo test --workspace --locked` | PASS. 328 tests, zero failures or ignores |
+| `cargo audit --deny warnings` | PASS |
+| `cargo build-kernel-release-windows` | PASS. Static CRT release daemon |
+| `CGO_ENABLED=0 go vet ./...` and `CGO_ENABLED=0 go build ./...` in `go/` | PASS |
+| `CGO_ENABLED=0 go build -trimpath -o <binary>` in `go/` for `./cmd/sialki-mcp` and `./cmd/sialki` | PASS |
+| `CGO_ENABLED=0 go list -deps -f '{{if .CgoFiles}}{{.ImportPath}}{{end}}' ./...` in `go/` | PASS. Zero packages with cgo files |
+| `CGO_ENABLED=0 go test -count=1 -v ./...` in `go/` | PASS. 28 tests and 46 subtests, zero skips or cached results |
+
+The Go suite ran with the existing `TEMP` and fresh binaries supplied
+through `SIALKI_TEST_KERNEL`, `SIALKI_TEST_GATEWAY` and `SIALKI_TEST_CLI`.
+The daemon imported `advapi32.dll`, `api-ms-win-core-synch-l1-2-0.dll`,
+`bcryptprimitives.dll`, `kernel32.dll` and `ntdll.dll`. Both Go binaries
+imported `kernel32.dll` and recorded `CGO_ENABLED=0` in their build info.
+
+The next step is to record the three platform CI results, then pause
+for the founder's read only Step 4 signoff on `main`.
+
+## Phase 1 Step 3 closeout (2026-12-12)
+
 Phase 1 Step 3 clearance closeout covers the four findings reported
 against `3a34fd8abe92da4e8842af868eb95a1f1cc4380a`.
 The remaining issue in Finding 2 from the signoff at `f97bc21` has been

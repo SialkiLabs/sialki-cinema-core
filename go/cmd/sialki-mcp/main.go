@@ -75,6 +75,7 @@ func defaultKernelPath() string {
 func serve(ctx context.Context, args []string) (status int, runErr error) {
 	flags := flag.NewFlagSet("sialki-mcp", flag.ContinueOnError)
 	httpAddr := flags.String("http", "", "serve Streamable HTTP on a 127.0.0.1 address; empty means stdio")
+	bridgeURL := flags.String("bridge-http", "", "serve tools over stdio from a running loopback gateway")
 	printVersion := flags.Bool("version", false, "print version and exit")
 	root := flags.String("root", ".", "local workspace root for the kernel")
 	stateDir := flags.String("state-dir", "", "operator private state directory, separate from the workspace")
@@ -93,6 +94,19 @@ func serve(ctx context.Context, args []string) (status int, runErr error) {
 	}
 	if *printVersion {
 		fmt.Println("sialki-mcp " + version)
+		return 0, nil
+	}
+	if *bridgeURL != "" {
+		conflict := false
+		flags.Visit(func(f *flag.Flag) {
+			conflict = conflict || f.Name != "bridge-http"
+		})
+		if conflict {
+			return 2, errors.New("--bridge-http must be used by itself")
+		}
+		if err := bridgeHTTP(ctx, *bridgeURL); err != nil && ctx.Err() == nil {
+			return 1, err
+		}
 		return 0, nil
 	}
 	if *attachEndpoint != "" && (*controlEndpoint != "" || *proofFile != "" || *stateDir != "") {

@@ -1,7 +1,7 @@
 # SIALKI Cinema Core Architecture
 
-Phase 1 Step 3 clearance closeout is pending the final read only signoff.
-See [HANDOFF.md](HANDOFF.md) for the verification record.
+Phase 1 Step 3 was cleared at `563763c`.
+See [HANDOFF.md](HANDOFF.md) for the Phase 1 Step 4 verification record.
 
 ## ADR Summary
 
@@ -178,12 +178,66 @@ Tier 1 SDK: `github.com/modelcontextprotocol/go-sdk`.
 | 11 | cinema_provenance_export | Export the verified journal as canonical JSON |
 | 12 | cinema_session_close | Close a session and revoke its seat tokens |
 
-Supported hosts for `sialki connect`: Claude Code, Claude Desktop, OpenAI
-Codex CLI, DeepSeek Harness, OpenCode, Cursor, Windsurf, Qoder.
-
 The gateway uses stateless Streamable HTTP for `2026-07-28` and accepts
 explicit seat tokens with tool requests. Operator commands `seat-issue`
 and `seat-revoke` use the private control endpoint.
+
+### Phase 1 Step 4 host configuration
+
+`sialki connect` installs the `sialki-cinema` entry. The workspace and
+operator state paths must be absolute. Put the private state outside the
+workspace and provision it with `sialki-kerneld --provision-state <path>`
+under the account that runs the gateway. By default the executables are
+resolved beside `sialki` and `sialki-mcp`. Use `--gateway` and `--kernel`
+for another layout.
+
+| `--host` | Settings path | Streamable HTTP form |
+|---|---|---|
+| `claude-code` | Workspace `.mcp.json` | `mcpServers` entry with `type = http` and `url` |
+| `claude-desktop` | `Claude/claude_desktop_config.json` in the OS user settings directory | Stdio command starts the native loopback bridge |
+| `codex-cli` | `~/.codex/config.toml` or `$CODEX_HOME/config.toml` | `[mcp_servers.sialki-cinema]` with `url`. Stdio uses `command` and `args` |
+| `deepseek-harness` | `~/.dsh/cordis.patch.yml` or `$DSH_HOME/cordis.patch.yml` | Cordis patch inserts a client with `transport: streamable-http` |
+| `opencode` | Workspace `opencode.jsonc` or existing `opencode.json` | `mcp.servers` entry with `type: remote` and `url`. An existing V1 server map stays under `mcp` |
+| `cursor` | Workspace `.cursor/mcp.json` | `mcpServers` entry with `url` |
+| `windsurf` | `~/.codeium/windsurf/mcp_config.json` | `mcpServers` entry with `serverUrl` |
+| `qoder` | `~/.qoder/settings.json` | `mcpServers` entry with `type: http`, `url` and `protocolVersion: "2026-07-28"` |
+
+`--transport stdio` lets each host start its gateway. For
+`--transport http --http 127.0.0.1:4137`, start the gateway separately with
+`sialki-mcp --http 127.0.0.1:4137 --root <workspace> --state-dir <path>`.
+The command prints the exact gateway arguments for this setup. Claude
+Desktop's bridge forwards cinema tool calls to that running gateway.
+It connects directly to the loopback URL without proxy or redirect
+support. Hosts do not receive controller proofs, seat tokens or signing
+secrets in their settings. An authorized operator supplies the proof
+for project initialization and session closure through the tool request.
+
+`--host all` checks every selected configuration before applying updates.
+Each file is published atomically. Use `--dry-run` to see which files
+would change, `--backup` to keep a private copy of changed existing
+settings, and `--remove` or `--uninstall` to remove the cinema entry.
+`--config-path` selects an isolated file for one host. The writers
+refuse malformed documents and redirected paths. Repeating a completed
+operation leaves the resulting file untouched.
+
+The release build checks compile and inspect all three executables on
+Windows, Ubuntu and macOS. SQLite and the Windows C runtime are built
+into the daemon. The Go release executables use `CGO_ENABLED=0`.
+On Windows, `cargo build-kernel-release-windows` selects the explicit
+`x86_64-pc-windows-msvc` target and applies `+crt-static` to that target.
+Host build scripts, procedural macros and ordinary workspace tests use
+their usual flags. The Windows import check allows the operating system
+synchronization API set `api-ms-win-core-synch-l1-2-0.dll` and rejects
+imports of the Visual C++ runtime or Universal CRT DLLs.
+
+Windows host configuration tests use the temporary directory when it
+passes the production directory checks and try the user profile when it
+fails. Each fixture directory is checked after creation. A regression
+test grants Everyone permission to delete children of a fixture ancestor
+and verifies that configuration is refused before any file is written.
+
+Process tests read each generated config, negotiate MCP `2026-07-28`,
+discover the 12 tools and run a project session against the real daemon.
 
 ## Privacy Modes
 
@@ -196,7 +250,7 @@ and `seat-revoke` use the private control endpoint.
 1. Phase 1: contracts, kernel (gates, Fountain/FDX AST, ledger, journal,
    seat tokens, IPC), MCP gateway. Step 1 was the bootstrap; Step 2 ports
    gate logic against the golden fixtures; Step 3 wires IPC and the MCP
-   gateway.
+   gateway. Step 4 adds host configuration and native release checks.
 2. Phase 2: export pipeline (`sialki-pdf`, Typst v0.15.1), cloud relay
    (`sialki-cloud`), HYBRID operation gated by consent.
 3. Phase 3: Tauri v2.13.x desktop with React 19 + TypeScript shared UI,
