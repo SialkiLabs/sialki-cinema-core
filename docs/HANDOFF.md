@@ -83,11 +83,32 @@ The process suite used absolute paths. `SIALKI_TEST_KERNEL` selected
 `target/release/sialki-mcp.exe`. `SIALKI_TEST_CLI` selected
 `target/release/sialki.exe`. The race suite runs in CI.
 
+### Phase 2 Step 1 verification
+
+The renderer and export wiring landed in
+`19f292dcf52841dfa827be5a9478ebbc4dbc9a20`. The resource, dependency,
+linker, transport and authorization fixes landed in
+`6a47a896a01c32fd6ad9a3941d7595afb20e4910`.
+[CI run 49001147480](https://github.com/SialkiLabs/sialki-cinema-core/actions/runs/49001147480)
+passed every step of `.github/workflows/ci.yml` on that revision.
+The Go columns show tests and subtests separately.
+
+| Runner | Rust tests | Pure Go tests | Pure Go subtests | Race tests | Race subtests |
+|---|---:|---:|---:|---:|---:|
+| `windows-latest` | 358 | 44 | 53 | 44 | 53 |
+| `ubuntu-latest` | 358 | 43 | 53 | 43 | 53 |
+| `macos-latest` | 358 | 44 | 56 | 44 | 56 |
+
+Each job passed Buf lint and regeneration, Clippy, Rust tests, Go vet,
+the pure Go build, release packaging and both process suites. The logs
+show zero ignored or filtered Rust tests, zero Go skips and zero cached
+Go results. Both Go suites used `-count=1`. Only the race suite enabled
+cgo. The maximum PDF round trip preserved every byte in all six Go runs.
+
 ### Next step
 
-Verify the push on all three platforms and inspect the test logs for
-ignored Rust tests, skipped Go tests and cached Go results. Phase 2
-Step 2 has not started. The CRDT crate remains reserved for Phase 3.
+Phase 2 Step 1 is cleared. Await separate instructions for Phase 2 Step 2.
+No cloud relay, payment or CRDT work was done in this step.
 
 ## Current State (2026-12-12)
 
