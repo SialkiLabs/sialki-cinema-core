@@ -3,6 +3,67 @@
 Cold resume entry point. Read [AGENTS.md](../AGENTS.md) (six laws) and
 [ARCHITECTURE.md](ARCHITECTURE.md) first.
 
+## Phase 3 Step 2 | Hosted CI verification and I2 Actions upgrade, 2026-12-19
+
+Documentation commit `7cd0d433bf644b29dae9db119b4fa0b9ae7022c4` passed all
+three operating systems on hosted
+[CI run 50387327748](https://github.com/SialkiLabs/sialki-cinema-core/actions/runs/50387327748).
+The `macos-latest` job passed on attempt 2 after one bounded hosted runner
+capacity retry; attempt 1 (`155455805562`) was cancelled before any step ran.
+
+| Runner | CI job | Duration | Outcome |
+|---|---:|---:|---|
+| `macos-latest` | `155467522251` | 12m42s | Passed after one bounded runner capacity retry |
+| `ubuntu-latest` | `155467525968` | 9m44s | Passed on attempt 1 |
+| `windows-latest` | `155467598744` | 16m22s | Passed on attempt 1 |
+
+### I2 CI Actions upgrade
+
+This local `main` commit hardens `.github/workflows/ci.yml` without modifying
+any Rust, Go, TypeScript, Protobuf, Taskfile, audit configuration, vendor or
+fixture files.
+
+- Added minimal top level `permissions: contents: read` and set
+  `persist-credentials: false` on `actions/checkout`.
+- Replaced deprecated `bufbuild/buf-setup-action@v1` with
+  `bufbuild/buf-action` configured with `version: 1.76.0`,
+  `setup_only: true` and `github_token: ${{ secrets.GITHUB_TOKEN }}`.
+- Upgraded Node runtime actions to Node 24 releases and pinned all six remote
+  actions to verified 40 character commit SHAs with trailing version comments.
+- Preserved every matrix runner (`windows-latest`, `macos-latest`,
+  `ubuntu-latest`) and every existing verification step, including Buf lint,
+  three language drift check, Studio UI, Linux WebView, Clippy deny warnings,
+  Rust workspace tests (`CI=true`), pure Go vet and build purity check,
+  release binaries, uncached pure Go tests (`-count=1`) and uncached Go race
+  tests (`-count=1`).
+- Added `cargo test --locked -p sialki-crdt --no-default-features` with
+  `CI=true` alongside the workspace Rust tests so pure Rust CRDT core
+  isolation runs on all three platforms.
+
+| Action | Previous ref | Resolved ref | Pinned 40 character commit SHA |
+|---|---|---|---|
+| `actions/checkout` | `v4` | `v7.0.1` | `3d3c42e5aac5ba805825da76410c181273ba90b1` |
+| `actions/setup-go` | `v5` | `v7.1.0` | `d8cbb8045d7f43706b9177cceb36c1f91a6644d5` |
+| `bufbuild/buf-action` | `bufbuild/buf-setup-action@v1` | `v1.7.0` | `37ac33d8960807670a6e9719080e885197b09cc6` |
+| `dtolnay/rust-toolchain` | `stable` | `stable` | `e3de266d830a87de7ef0d2a8fd0427848d6e58f1` |
+| `Swatinem/rust-cache` | `v2` | `v2.9.3` | `d1527c8f67ef9af357290475d4af4b0fab8f12e0` |
+| `actions/setup-node` | `v4` | `v7.2.0` | `8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce` |
+
+### Local verification
+
+- `git status --short` touched only `.github/workflows/ci.yml`,
+  `docs/HANDOFF.md` and `docs/ARCHITECTURE.md`.
+- `.github/workflows/ci.yml` parsed cleanly as YAML and every `uses:` commit
+  SHA matched the upstream release tag or branch verified through `gh api`
+  (including dereferencing the annotated `Swatinem/rust-cache` `v2.9.3` tag).
+- `git diff --check` and the Law 5 PowerShell regex scan over added lines in
+  all three modified files reported zero whitespace or prose dash violations.
+- Oracle `_SIALKI-CINEMA-ENGINE` remained clean at
+  `083c7841a0a905b2de27683a9f0d8d4b87904f88`.
+- Not done yet: pushing this local `main` commit and observing hosted three
+  OS CI on the upgraded workflow, interactive native save verification on
+  macOS and Linux, and Phase 4 work.
+
 ## Phase 3 Step 2 | Local remediation on Windows, 2026-12-19
 
 Audit baseline `74c6e5f7f4ae4bd163ed1aeecaa00c99460fb0c3`.
@@ -1627,10 +1688,11 @@ freeze outranks the dash law for fixtures.
 
 ## Next Concrete Step
 
-The owner controls the push of local `main`. Review Actions versions in
-a separate wave (I2). Verify the hosted matrix and exercise native saves
-on macOS and Linux before platform clearance. Phase 4 has not started.
-Live blind host confinement requires approval and provisioning of an
-external attester. Until that evidence is available, finding submission
-fails closed. The deferred dispatch, production plan, closure, standalone
-I-01 and I-03, and VOICE-01 gates also fail closed through MCP.
+The owner controls the push of local `main` containing the I2 Actions upgrade
+commit and watches the hosted three OS CI run on the pinned Node 24 workflow
+and the new `sialki-crdt` core isolation step. Exercise native saves on macOS
+and Linux before platform clearance. Phase 4 has not started. Live blind host
+confinement requires approval and provisioning of an external attester. Until
+that evidence is available, finding submission fails closed. The deferred
+dispatch, production plan, closure, standalone I-01 and I-03, and VOICE-01
+gates also fail closed through MCP.

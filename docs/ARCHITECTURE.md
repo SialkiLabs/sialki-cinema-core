@@ -279,6 +279,32 @@ links the completed file to a new name and removes the temporary name.
 Unsupported operations fail closed. No Blob download is required.
 See [HANDOFF.md](HANDOFF.md) for observed Windows results and limits.
 
+#### Hosted CI and workflow hardening
+
+Commit `7cd0d433bf644b29dae9db119b4fa0b9ae7022c4` passed all three operating
+systems on hosted
+[CI run 50387327748](https://github.com/SialkiLabs/sialki-cinema-core/actions/runs/50387327748):
+`macos-latest` job `155467522251` in 12m42s after one bounded runner capacity
+retry, `ubuntu-latest` job `155467525968` in 9m44s and `windows-latest` job
+`155467598744` in 16m22s.
+
+The follow up I2 workflow hardening commit updates `.github/workflows/ci.yml`
+with top level `permissions: contents: read`, `persist-credentials: false` on
+checkout, Node 24 action releases pinned to verified 40 character commit SHAs
+and `cargo test --locked -p sialki-crdt --no-default-features` across all
+three runners:
+
+* `actions/checkout` at `3d3c42e5aac5ba805825da76410c181273ba90b1` (`v7.0.1`)
+* `actions/setup-go` at `d8cbb8045d7f43706b9177cceb36c1f91a6644d5` (`v7.1.0`)
+* `bufbuild/buf-action` at `37ac33d8960807670a6e9719080e885197b09cc6`
+  (`v1.7.0`, replacing deprecated `bufbuild/buf-setup-action@v1`, configured
+  with `version: 1.76.0`, `setup_only: true` and
+  `github_token: ${{ secrets.GITHUB_TOKEN }}`)
+* `dtolnay/rust-toolchain` at `e3de266d830a87de7ef0d2a8fd0427848d6e58f1`
+  (`stable`)
+* `Swatinem/rust-cache` at `d1527c8f67ef9af357290475d4af4b0fab8f12e0` (`v2.9.3`)
+* `actions/setup-node` at `8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce` (`v7.2.0`)
+
 ### Phase 3 Step 1 | Offline studio
 
 `Document` owns one Loro 1.19.1 history. Give each independent writer a
