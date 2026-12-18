@@ -3,6 +3,66 @@
 Cold resume entry point. Read [AGENTS.md](../AGENTS.md) (six laws) and
 [ARCHITECTURE.md](ARCHITECTURE.md) first.
 
+## Phase 4A | Hosted CI run 50395861097 and Universal Agent Skill Packs, 2026-12-19
+
+Commit `b3a2233` (I2 CI workflow hardening and `sialki-crdt` core isolation)
+passed on attempt 1 across all three operating systems on hosted
+[CI run 50395861097](https://github.com/SialkiLabs/sialki-cinema-core/actions/runs/50395861097)
+with zero Node 20 deprecation annotations and `CRDT core tests (no default features)`
+green on every runner.
+
+| Runner | CI job | Duration | Outcome |
+|---|---:|---:|---|
+| `macos-latest` | `155485536397` | 9m14s | Passed on attempt 1, zero Node 20 annotations, CRDT core isolation green |
+| `ubuntu-latest` | `155485536875` | 6m22s | Passed on attempt 1, zero Node 20 annotations, CRDT core isolation green |
+| `windows-latest` | `155485537052` | 13m20s | Passed on attempt 1, zero Node 20 annotations, CRDT core isolation green |
+
+### Phase 4A deliverable (`packages/skills/`)
+
+Authored the universal agent skill packs clean room from
+`proto/sialki/cinema/v1/cinema.proto`, `go/internal/catalog/`,
+`go/internal/hostconfig/`, `go/cmd/sialki/`, `go/cmd/sialki-mcp/`,
+`crates/sialki-kerneld/`, and `crates/sialki-kernel/src/service/` without
+modifying any Rust, Go, TypeScript, Protobuf, CI, Taskfile, audit, vendor, or
+fixture files.
+
+- Replaced the placeholder in [packages/skills/README.md](../packages/skills/README.md)
+  with a pack index, installation guidance for all eight supported hosts
+  (`claude-code`, `claude-desktop`, `codex-cli`, `deepseek-harness`, `opencode`,
+  `cursor`, `windsurf`, `qoder`), quickstart `sialki connect` commands, and
+  explicit `SOVEREIGN` and fail closed boundaries.
+- Added [packages/skills/sialki-cinema-operator/SKILL.md](../packages/skills/sialki-cinema-operator/SKILL.md)
+  covering `cinema_project_init`, `cinema_mode_list`, `cinema_draft_submit`,
+  `cinema_gate_validate`, `cinema_canon_query`, `cinema_ledger_check`,
+  `cinema_export_interchange` (Fountain/FDX `I-16`, PDF single text response
+  omitting `structuredContent`, and `OTIO` `UNIMPLEMENTED`),
+  `cinema_provenance_export`, and `cinema_session_close` (`SESSION_UNSETTLED`
+  recovery and fail closed deferred gates).
+- Added [packages/skills/sialki-cinema-blind-review/SKILL.md](../packages/skills/sialki-cinema-blind-review/SKILL.md)
+  covering `cinema_packet_mint`, `cinema_packet_read`,
+  `cinema_blind_review_submit`, external `sialki-mcp seat-issue` and
+  `sialki-mcp seat-revoke` CLI commands, 300 second critic TTL bounds,
+  `<state-dir>/host-attesters.json` (`sialki-host-confinement-v1`), and strict
+  fail closed behavior (`HOST_CONFINEMENT_UNVERIFIED`) without a live attester.
+- Added [packages/skills/sialki-cinema-host-connect/SKILL.md](../packages/skills/sialki-cinema-host-connect/SKILL.md)
+  covering `sialki-kerneld --provision-state`, disjoint workspace and state
+  directory invariants, `sialki connect` across all eight hosts over `stdio` and
+  loopback Streamable HTTP (`2026-07-28`), `--dry-run`, `--backup`,
+  `--remove`/`--uninstall`, `--config-path`, and `SOVEREIGN`/`HYBRID`/`LITE`
+  launch rules (`cinema_mode_list` as the sole remote operation).
+
+### Remaining Phase 4 and platform items
+
+- Owner push of this local `main` Phase 4A commit.
+- Remaining Phase 4 work: certification deliverables and ecosystem hardening.
+- Interactive native save verification on macOS and Linux before platform
+  clearance.
+- Approval and provisioning of a live external blind host confinement attester
+  (`host-attesters.json`); until provisioned, blind finding submission fails
+  closed.
+- Implementation of deferred MCP gates (`dispatch_gate`, `production_plan`,
+  `closure`, standalone `I-01` and `I-03`, and `VOICE-01`) and `OTIO` export.
+
 ## Phase 3 Step 2 | Hosted CI verification and I2 Actions upgrade, 2026-12-19
 
 Documentation commit `7cd0d433bf644b29dae9db119b4fa0b9ae7022c4` passed all
@@ -1688,11 +1748,11 @@ freeze outranks the dash law for fixtures.
 
 ## Next Concrete Step
 
-The owner controls the push of local `main` containing the I2 Actions upgrade
-commit and watches the hosted three OS CI run on the pinned Node 24 workflow
-and the new `sialki-crdt` core isolation step. Exercise native saves on macOS
-and Linux before platform clearance. Phase 4 has not started. Live blind host
-confinement requires approval and provisioning of an external attester. Until
+The owner reviews and pushes local `main` containing the Phase 4A universal
+agent skill packs commit (`packages/skills/`). Next Phase 4 work covers
+certification deliverables and ecosystem hardening. Exercise native saves on
+macOS and Linux before platform clearance. Live blind host confinement requires
+approval and provisioning of an external attester (`host-attesters.json`); until
 that evidence is available, finding submission fails closed. The deferred
 dispatch, production plan, closure, standalone I-01 and I-03, and VOICE-01
-gates also fail closed through MCP.
+gates also fail closed through MCP, and `OTIO` export returns `UNIMPLEMENTED`.

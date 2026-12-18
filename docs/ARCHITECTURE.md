@@ -305,6 +305,37 @@ three runners:
 * `Swatinem/rust-cache` at `d1527c8f67ef9af357290475d4af4b0fab8f12e0` (`v2.9.3`)
 * `actions/setup-node` at `8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce` (`v7.2.0`)
 
+Commit `b3a2233` passed attempt 1 across all three operating systems on hosted
+[CI run 50395861097](https://github.com/SialkiLabs/sialki-cinema-core/actions/runs/50395861097)
+with zero Node 20 annotations and `CRDT core tests (no default features)` green
+everywhere: `macos-latest` job `155485536397` in 9m14s, `ubuntu-latest` job
+`155485536875` in 6m22s, and `windows-latest` job `155485537052` in 13m20s.
+
+### Phase 4A | Universal agent skill packs
+
+`packages/skills/` ships three portable `SKILL.md` packs authored clean room
+against `cinema.proto`, `go/internal/catalog/`, `go/internal/hostconfig/`, and
+the live `sialki`, `sialki-mcp`, and `sialki-kerneld` binaries:
+
+* `packages/skills/sialki-cinema-operator/SKILL.md`: production workflow across
+  `cinema_project_init`, `cinema_mode_list`, `cinema_draft_submit`,
+  `cinema_gate_validate`, `cinema_canon_query`, `cinema_ledger_check`,
+  `cinema_export_interchange` (including `I-16`, PDF single text response
+  omitting `structuredContent`, and `OTIO` `UNIMPLEMENTED`),
+  `cinema_provenance_export`, and `cinema_session_close` (`SESSION_UNSETTLED`
+  recovery and fail closed deferred gates).
+* `packages/skills/sialki-cinema-blind-review/SKILL.md`: SIALPHAW blind review
+  workflow across `cinema_packet_mint`, `cinema_packet_read`,
+  `cinema_blind_review_submit`, external `sialki-mcp seat-issue` and
+  `sialki-mcp seat-revoke` CLI control, 300 second TTL critic tokens, and the
+  `<state-dir>/host-attesters.json` (`sialki-host-confinement-v1`) contract.
+* `packages/skills/sialki-cinema-host-connect/SKILL.md`: private state
+  provisioning (`sialki-kerneld --provision-state`), `sialki connect` across
+  all eight hosts (`claude-code`, `claude-desktop`, `codex-cli`,
+  `deepseek-harness`, `opencode`, `cursor`, `windsurf`, `qoder`) over `stdio`
+  and loopback Streamable HTTP (`2026-07-28`), and `SOVEREIGN`/`HYBRID`/`LITE`
+  launch discipline (`cinema_mode_list` as the sole remote operation).
+
 ### Phase 3 Step 1 | Offline studio
 
 `Document` owns one Loro 1.19.1 history. Give each independent writer a
@@ -767,8 +798,8 @@ results.
    (`sialki-cloud`), HYBRID operation gated by consent.
 3. Phase 3: Tauri v2.13.x desktop with React 19 + TypeScript shared UI,
    Loro CRDT collaboration (`sialki-crdt`).
-4. Phase 4: certification, universal agent skill packs
-   (`packages/skills/`), ecosystem hardening.
+4. Phase 4: universal agent skill packs (`packages/skills/`, Phase 4A
+   complete), certification, ecosystem hardening.
 
 ## Phase 1 Step 2b Blueprint: Admission Validator Subsystem
 
