@@ -3,7 +3,160 @@
 Cold resume entry point. Read [AGENTS.md](../AGENTS.md) (six laws) and
 [ARCHITECTURE.md](ARCHITECTURE.md) first.
 
-## Phase 3 Step 2 | Local verification on 2026-12-13
+## Phase 3 Step 2 | Local remediation on Windows, 2026-12-19
+
+Audit baseline `74c6e5f7f4ae4bd163ed1aeecaa00c99460fb0c3`.
+Studio implementation `ffce4aaf27d8fd47f98c9ec93db9800d9be0491e`.
+Remediation parent `474e91ecb3f1952ff68224e7f01c564e50935362`.
+Verified code `17d0534e28622b8ff19c03ffae7d7cdb48f721d2`.
+The following documentation commit completes this wave on local `main`.
+The owner controls the push. No hosted CI, Actions upgrades (I2), Phase 4
+work or payment UI was included.
+
+### Current contract and corrections
+
+1. Build the production UI before the shell. `task test-rust` now does
+   this. CI already prepares the UI and installs Linux WebKitGTK headers.
+   Windows local results do not establish hosted or Unix results.
+   Law 2 allows the system WebView stack, including WebView2, WKWebView
+   and WebKitGTK. The four DLL checks cover the kernel and three Go
+   executables. They do not cover the desktop WebView.
+2. Studio accepts raw Protobuf up to 6 MiB. The permit begins at the
+   borrowed command body, after possible WebView and Tauri buffering.
+   Only local IPC endpoints are allowed for connections. Styles must come
+   from the app. React DOM production code contains references to
+   `__REACT_DEVTOOLS_GLOBAL_HOOK__` (I3). No Studio hook or mock is
+   installed. DevTools are disabled. There was no traffic capture.
+3. The oracle decision hash is unchanged. The timestamp is part of the
+   service hash. MCP schema `1.1.0` omits the optional end even with
+   default values enabled. Studio schema `2.0.0` hashes the end as zero
+   for unlocated evidence. FDX spans describe opening tags. See
+   [ARCHITECTURE.md](ARCHITECTURE.md) for the exact rules.
+4. The older Blob preview did not prove a disk save. Studio now writes
+   PDF, Fountain or FDX under `Sialki Studio Exports` in the user's home
+   folder. Only Rust selects names, prepares bytes and hashes the output.
+   The Windows integration suite verified file bytes, digest, collision
+   refusal and junction rejection. The session itself is volatile.
+   Export a trusted snapshot before closing or replacing a script.
+
+### Observed verification
+
+| Check | Result |
+|---|---|
+| Free space on C at entry | 15,490,560,000 bytes, 14.43 GiB |
+| Buf 1.76.0 | Lint and generation passed. Zero tracked or untracked drift across all four paths |
+| npm and Vite | 110 packages installed, 111 audited, zero vulnerabilities, types passed, 9 tests passed, 88 modules built |
+| Cargo audit | 1,662 advisories loaded, 687 dependencies scanned, exit 0 with warnings denied and yank checks enabled |
+| Clippy and builds | All targets passed. Desktop debug build and Windows release kernel built |
+| Rust workspace with CI enabled | 390 passed, zero ignored, including 3 desktop unit tests and 7 desktop integration tests |
+| CRDT without default features | 14 passed, zero ignored, counted separately |
+| Go | Vet and build passed. Zero dependencies with cgo files. 148 tests and subtests passed, zero skipped or cached |
+| Release binaries | Four DLL checks passed. All three Go build records show `CGO_ENABLED=0` |
+| Billing stress | 20 passes each for TestLifecycle and TestLifecycleWindowsReopen. The latter ran 640 open and close cycles with 20 linked file controls |
+| Integrity | 19 local fixture hashes matched. Frozen report source, fixtures, audit configuration and vendor patches unchanged from `74c6e5f`. Workflow unchanged from `474e91e` |
+
+The original billing failure at the old `billing_test.go:127` did not
+recur. Its cause remains unknown. Internal reason codes distinguish
+verification stages while callers receive the same generic error.
+No ACL relaxation or retry was added. Early native save tests exposed
+a Windows sharing conflict and missing metadata access. The fixed code
+uses an exclusive staging handle with attribute access and renames
+within the same directory. The initial registry check timed out during
+the yank query. The complete audit then succeeded with a longer timeout.
+
+### Windows measurements
+
+A temporary test harness drove the actual Vite UI in the debug desktop
+binary with isolated WebView2 profiles. It timed synthetic DOM input,
+button activation and animation frames with `performance.now()`. It
+polled completion at roughly 80 ms intervals. These are observations
+from individual runs. The harness was removed before the final build.
+The memory numbers are Windows `PeakWorkingSet64` for the native process
+and the largest individual WebView2 child through each operation in
+separate fresh sessions. They are neither aggregate nor private memory.
+
+| Workload | Native peak | Largest child peak | Timing |
+|---|---|---|---|
+| 4,194,304 byte Fountain, 64 lines of 21,845 copies of U+6625 and LF | 129,519,616 B | 190,402,560 B | Input through two frames 314.3 ms. Replace and validate 3,209.8 ms. Frame gap p95 10.1 ms, maximum 40.1 ms |
+| 500 page PDF, 499 repetitions of `Rain.\n\n===\n\n` then `Rain.\n` | 90,230,784 B | 112,791,552 B | Save 778.3 ms. Eight drawer clicks to verified state at the next frame, maximum 12.4 ms. Frame gap p95 11.3 ms, maximum 15.7 ms |
+
+The 371,310 byte PDF reached the page cap, below the artifact byte cap.
+Independent SHA-256 on disk matched the UI receipt
+`c9289fc23344d9458bcac1f771bdca3b8a3dd96e0ea2b8c37e01420fe752365a`.
+The equal size ASCII input with 65,535 letters and LF per line hit the
+separate Loro memory limit. The prior 5,994 byte script remained active.
+Large text input still has visible latency. No universal frame budget,
+device performance, signing, mobile support or store approval is claimed.
+
+### Reproduction
+
+Close Studio before building on Windows. The commands below reproduce
+the local gates from the root. The stress command runs separately.
+Regeneration was compared to the staged bindings before the code commit.
+
+```powershell
+Get-PSDrive C
+$env:CARGO_INCREMENTAL = '0'
+$env:CI = 'true'
+$env:CGO_ENABLED = '0'
+Push-Location proto
+buf lint
+buf generate
+Pop-Location
+git diff --exit-code -- proto crates/sialki-proto/src/gen go/gen packages/ui/src/gen
+git ls-files --others --exclude-standard -- proto crates/sialki-proto/src/gen go/gen packages/ui/src/gen
+Push-Location packages/ui
+npm ci
+npm run typecheck
+npm run test
+npm run build
+Pop-Location
+$env:CARGO_HTTP_TIMEOUT = '120'
+cargo audit --deny warnings
+git diff --exit-code 74c6e5f -- .cargo/audit.toml vendor/ crates/sialki-kernel/src/gates/report.rs testdata/
+git diff --exit-code 474e91e -- .github/workflows/ci.yml
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --locked -p sialki-crdt --no-default-features
+cargo test --workspace --locked
+cargo build -p sialki-desktop --locked
+cargo build-kernel-release-windows
+$root=$pwd.Path
+$env:SIALKI_TEST_KERNEL = Join-Path $root 'target/x86_64-pc-windows-msvc/release/sialki-kerneld.exe'
+$env:SIALKI_TEST_CLI = Join-Path $root 'target/release/sialki.exe'
+$env:SIALKI_TEST_GATEWAY = Join-Path $root 'target/release/sialki-mcp.exe'
+$env:SIALKI_TEST_RELEASE_GATEWAY = $env:SIALKI_TEST_GATEWAY
+$env:SIALKI_TEST_CLOUD = Join-Path $root 'target/release/sialki-cloud.exe'
+Push-Location go
+go vet ./...
+go build ./...
+go list -deps -f '{{if .CgoFiles}}{{.ImportPath}}{{end}}' ./...
+go build -trimpath -o $env:SIALKI_TEST_CLI ./cmd/sialki
+go build -trimpath -o $env:SIALKI_TEST_GATEWAY ./cmd/sialki-mcp
+go build -trimpath -o $env:SIALKI_TEST_CLOUD ./cmd/sialki-cloud
+go test -count=1 -v ./...
+go test -count=20 -v ./internal/billing -run '^TestLifecycle(WindowsReopen)?$'
+Pop-Location
+git diff --check
+git diff --cached --check
+git diff --check 74c6e5f HEAD
+git diff -U0 474e91e -- docs apps packages/ui crates go proto Taskfile.yml | Where-Object { $_ -match '^\+.*[\u2013\u2014]|^\+.*[A-Za-z]-[A-Za-z]' }
+git --no-optional-locks -C ../_SIALKI-CINEMA-ENGINE status --porcelain
+git --no-optional-locks -C ../_SIALKI-CINEMA-ENGINE rev-parse HEAD
+```
+
+Check each local path in column three of
+`testdata/golden-083c784/MANIFEST.sha256` with `Get-FileHash -Algorithm SHA256`.
+The Law 5 review found no new authored prose violations. Five Go binding
+index comments retain the original generator wording with updated
+indices. Editing them would cause Buf drift. The only Git exception for
+a final blank line is `packages/ui/src/gen/sialki/cinema/v1/cinema_pb.ts`.
+The two inherited proto comments are corrected in source and bindings.
+
+The oracle pin is `083c7841a0a905b2de27683a9f0d8d4b87904f88`. Check the
+pin and porcelain status at session entry and exit. The only oracle
+operations in this wave are the two read only Git queries above.
+
+## Phase 3 Step 2 | Historical verification on 2026-12-13
 
 Base `74c6e5f7f4ae4bd163ed1aeecaa00c99460fb0c3`.
 Implementation `ffce4aaf27d8fd47f98c9ec93db9800d9be0491e`.
@@ -14,8 +167,8 @@ pins @tauri-apps/api 2.13.0, React and React DOM 19.3.1, TypeScript
 6.0.3, Vite 8.4.2, Vitest 4.1.12, Testing Library React 16.3.3
 and @bufbuild/protobuf 2.17.0.
 
-Step 2 is on local main. The independent read only audit is next.
-No push, hosted CI, Phase 4 work or security clearance in this session.
+This entry records the original implementation before audit. Its build
+instructions and measurements apply to that revision only.
 
 Build the UI before checking or testing the Rust workspace. Open
 `target/debug/sialki-desktop.exe` after building it. Close Studio
@@ -45,7 +198,7 @@ Windows results at the implementation revision
 
 The native Windows smoke test showed SOVEREIGN, a numeric peer and
 an I-16 result. Applying one block with a scene heading and action
-updated the outline. PDF export showed one page, a Blob link and
+updated the outline. PDF export showed one page, a Blob link in the UI and
 digest `13fc92b4442799b2638657fb1dc5c394ffa44a7005876af3469a6e5c344e4425`.
 No file save, traffic capture, frame timing, device testing, macOS,
 Linux, iOS, signing or store review was performed. The UI has safe
@@ -63,7 +216,7 @@ A workspace rerun hit a locked executable during native inspection.
 Closing the test window allowed the complete suite to pass.
 
 Buf emitted protoc-gen-es 2.17.0 with a final blank separator.
-Only the generated cinema_pb.ts has the Git blank line at EOF
+Only the generated `packages/ui/src/gen/sialki/cinema/v1/cinema_pb.ts` has the Git blank line at EOF
 exception. Regeneration remains byte exact. The Tauri manifest uses
 the stable 2.8.0 build helper paired with 2.13.0. An unversioned
 metadata query cached a prerelease helper during discovery. It is
@@ -1474,8 +1627,9 @@ freeze outranks the dash law for fixtures.
 
 ## Next Concrete Step
 
-Run the independent read only Phase 3 Step 2 security audit before
-any push. Leave local `main` with the owner. Phase 4 has not started.
+The owner controls the push of local `main`. Review Actions versions in
+a separate wave (I2). Verify the hosted matrix and exercise native saves
+on macOS and Linux before platform clearance. Phase 4 has not started.
 Live blind host confinement requires approval and provisioning of an
 external attester. Until that evidence is available, finding submission
 fails closed. The deferred dispatch, production plan, closure, standalone

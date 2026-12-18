@@ -7,12 +7,15 @@ See [HANDOFF.md](HANDOFF.md) for the verification record.
 ## ADR Summary
 
 ### ADR-01: Strict Polyglot Quarantine Across Three Languages
-Rust owns all deterministic kernel work; Go owns the MCP gateway and host
-connectivity; Protobuf owns every payload that crosses language boundaries.
-Users get zero Python, Node.js, or PowerShell runtime dependencies. Go ships
-with `CGO_ENABLED=0` (no cgo, no C FFI). Rust statically compiles SQLite via
-the rusqlite `bundled` feature: real WAL + FTS5, one binary with no external
-dependencies at runtime. Approved by the founder on 2026-12-10.
+Rust owns deterministic kernel work. Go owns the MCP gateway and host
+connectivity. Protobuf owns every payload that crosses language boundaries.
+Law 2 prohibits application dependencies on Python, Node.js, PowerShell,
+cgo or external C libraries at runtime. Production Go uses `CGO_ENABLED=0`.
+The Rust kernel compiles SQLite with rusqlite `bundled` for WAL and FTS5.
+The approved desktop exception covers the native OS WebView stack only.
+Windows uses WebView2, macOS uses WKWebView and Linux uses WebKitGTK.
+Desktop deployment requires those platform components. Node.js prepares
+assets at build time.
 
 ### ADR-02: Contract First with Buf v2
 `proto/sialki/cinema/v1/cinema.proto` is the single source of truth.
@@ -171,54 +174,110 @@ pins @tauri-apps/api 2.13.0, React and React DOM 19.3.1, TypeScript
 6.0.3, Vite 8.4.2, Vitest 4.1.12, Testing Library React 16.3.3
 and @bufbuild/protobuf 2.17.0.
 
-Build `packages/ui/dist` before the Rust workspace. Tauri embeds the
-Vite output directly. The shell uses the system WebView. It has no
-development server, remote content, payment surface, shell plugin,
-filesystem plugin, HTTP plugin or daemon connection. A local window
-named `main` gets exactly 16 command permissions. Navigation accepts
-only the local entry page. New windows are denied. The CSP denies
-connections, objects, base changes and framing. The only native adapter
-is `packages/ui/src/bridge.ts`. Its test double lives outside the bundle.
+Build `packages/ui/dist` before the Rust workspace. The `studio-ui` task
+installs the npm lock, checks types, runs Vitest and builds Vite before
+`test-rust`. The production bundle includes the clipboard worker.
+`packages/ui/src/bridge.ts` is the sole native adapter. The test double
+lives outside the bundle. React DOM production code references
+`__REACT_DEVTOOLS_GLOBAL_HOOK__` if present. Studio installs no such hook
+and disables WebView DevTools. A search for the symbol alone will match.
 
-The Rust command name selects the operation. The adapter serializes
-StudioRequest and decodes StudioResponse with generated Protobuf
-bindings over base64. Decimal peer strings retain full precision.
-Errors expose only a fixed code and safe message. A single permit
-rejects overlapping operations before dispatch. The blocking pool owns
-decoding, execution and response encoding. The outer command limit
-is 8 MiB of base64. Decoding rejects repeated scalar fields and more
-than 256 history IDs. The CRDT limits below still apply. The permit
-does not limit WebView allocations before command dispatch.
+The shell embeds local assets. Only `main` receives the 16 Studio command
+permissions. Its navigation callback accepts the exact platform entry URL
+or its `index.html`. New window requests are denied. There is no remote
+capability, development server, application daemon, payment surface or
+shell, filesystem, HTTP, dialog or opener plugin. The CSP uses
+`style-src 'self'`, forbids objects, base changes and framing, and permits
+connections only to `ipc://localhost` and `http://ipc.localhost`. Tauri
+2.13.0 uses a local protocol fetch for binary IPC. Blocking it forces
+the framework to try its message fallback. Studio rejects nonraw bodies.
+These restrictions describe the app policy. Traffic capture and
+redirect testing on each WebView remain outstanding.
 
-AppState holds a session with an Arc of Studio. A fresh session,
-Fountain load or snapshot restore assigns a random writer ID. Mutations
-check the active peer and vector digest before applying. Blocks use
-stable container IDs. Update replaces the block text by Unicode scalar
-count. Delete uses the same staged admission as insert and move.
-The editor keeps an explicit draft until Apply. Validation refreshes
-after a successful commit. Preview shows the committed projection.
-The outline pages through 80 blocks at a time.
+#### Admission and recovery
 
-A session lives in memory only. Save a snapshot before closing.
-Restore replaces the whole session. To exchange changes, copy the
-receiver vector to the writer, export updates, then merge them on
-the receiver. Use trusted peers and a shared script lineage only.
-The envelope does not authenticate the writer or bind project identity.
-History preview checks raw IDs without changing the live document.
+The window and Rust binary must be built from the same contract.
+Generated `StudioRequest` and `StudioResponse` cross as bytes via
+`Uint8Array` and `ArrayBuffer`. Reserved tags prevent reuse of retired
+string fields. Failures carry only `KernelError`. The UI maps known
+codes to fixed text and ignores native message text. Transport failures
+and unknown codes show a generic message.
 
-Studio routes script checks through the kernel. GateViolation now
-carries the first available evidence span with line and line_end.
-Zero means no located evidence. Both fields enter the report hash,
-so report digests can change from the prior contract. Fountain and
-FDX exports require I-16. The existing bounded PDF worker returns
-the actual Typst page count with the bytes. Export creates a Blob
-download and shows its SHA-256 digest.
+Tauri receives the body before a command can inspect it. The WebView,
+protocol handler and framework may allocate or copy that buffer and
+schedule the invocation. The 6 MiB limit and single atomic permit bound
+application work from the first borrowed `Request` body check. They do
+not cap queued transport memory. Only the admitted operation copies
+the raw bytes for the blocking worker. It checks tags, wire types,
+lengths and scalar uniqueness before materializing each value. History
+accepts at most 256 points. Each peer is decimal with at most 20 digits.
+A missing counter means zero. An explicit counter must fit a nonnegative
+signed 32 bit integer.
 
-Windows verification passed 386 workspace tests including eight
-desktop tests, 14 CRDT tests without default features, five UI tests
-and 147 Go tests and subtests including all four DLL checks. See
-[HANDOFF.md](HANDOFF.md) for the local evidence and limits. Independent
-security clearance and hosted checks remain pending.
+The UI checks UTF8 sizes before accepting edits and again before Protobuf
+encoding. Fountain and sync envelopes allow up to 4 MiB each, block and
+title values 64 KiB and receiver vectors 3,110 bytes. History scanning
+stops at the first excess token. Only manual clipboard exchange uses
+base64. A worker converts the large packets. The document memory,
+snapshot and history limits below still apply to input within byte caps.
+
+The permit covers revision checks, execution, encoding and recovery.
+The session mutex protects only the current `Arc`. Mutations compare
+the active peer and vector digest before applying a staged change.
+Document reads use a separate lock. Rendering and gate validation use
+a source copy. After an unwind the worker returns a fixed error and
+releases its permit. A poisoned document must pass snapshot restoration
+before reuse. If recovery fails the slot is cleared and the next request
+starts a new session. Unsaved work can be lost.
+
+A session lives in memory. Export a snapshot before closing or replacing
+it. Restore assigns a fresh peer. Exchange updates only with trusted
+writers who share a script lineage. The checksum cannot authenticate
+writers or bind project identity. History preview leaves the document
+unchanged. Drafts require Apply and the outline displays 80 blocks at once.
+
+#### Report contracts
+
+The frozen decision hash in `gates/report.rs` and the 19 fixture files
+are unchanged. Neither service digest is the oracle decision hash.
+`GateReport.report_sha256` uses canonical JSON of the service projection
+excluding the digest itself. It includes numeric exit codes, ordered
+checks, counts, schema and engine versions, draft digest and
+`generated_at_unix`. A new timestamp can change the service digest.
+
+* MCP retains schema `1.1.0`. Check rows contain rule ID, numeric status,
+  message, line and column. Both positions are zero. Optional `line_end`
+  is absent even with ProtoJSON `EmitDefaultValues` and omitted from
+  the digest.
+* Studio uses schema `2.0.0`. Each hashed check also contains `line_end`.
+  Missing evidence hashes as zero for both line fields and leaves the
+  optional end unset on the wire. Column remains zero. Fixed vectors
+  in `crates/sialki-kernel/src/service/tests.rs` cover both projections.
+
+Studio takes the first valid evidence span in the exact form
+`L1-L2@0:4`. Lines start at one and include both ends. Byte offsets
+start at zero and exclude the end. They must match the raw line starts
+and ends, split on LF. FDX spans run from the Paragraph opening tag to
+the last Text opening tag as recorded by the XML reader. They do not
+claim coverage of later text lines or closing tags.
+
+#### Native exports
+
+Rust prepares the artifact, computes SHA-256 and saves it under
+`Sialki Studio Exports` in the user's home directory. The UI receives
+only a generated name, digest and page count. It never supplies a path.
+The filename is `screenplay-` plus 32 random hexadecimal digits and
+`.pdf`, `.fountain` or `.fdx`. The save limit is 4 MiB. Interchange
+requires lossless conversion. Typst runs on a dedicated worker with a
+4 MiB stack and a 500 page limit.
+
+Native code opens each directory component by handle and rejects links
+and Windows reparse points. It creates an exclusive staging file and
+flushes it before publication. Windows renames the handle in place with
+replacement disabled. Unix requires a private folder owned by the user,
+links the completed file to a new name and removes the temporary name.
+Unsupported operations fail closed. No Blob download is required.
+See [HANDOFF.md](HANDOFF.md) for observed Windows results and limits.
 
 ### Phase 3 Step 1 | Offline studio
 
