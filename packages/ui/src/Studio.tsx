@@ -1,6 +1,27 @@
-import { useEffect, useRef, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useTransition,
+} from "react";
 import { base64Encode } from "@bufbuild/protobuf/wire";
 import { convertPacket, readVector } from "./clipboard";
+import {
+  OUTLINE_PAGE_SIZE,
+  boundedRowCount,
+  buildDocumentIndex,
+  filterOutline,
+  formatSpanLabel,
+  locateFinding,
+  utf8Length,
+  type BlockEntry,
+  type DocumentIndex,
+  type FindingTarget,
+} from "./documentIndex";
 import {
   BLOB,
   FIELD,
@@ -29,9 +50,57 @@ import {
 
 type Tab = "Gates" | "Sync" | "Export";
 type Receipt = { name: string; digest: string; pages: number };
+type ActiveFinding = {
+  ruleId: string;
+  span: string;
+  label: string;
+};
+type FieldKind = "history" | "packet" | "vector";
+type AcceptedPaste = {
+  value: string;
+  cap: number;
+  kind?: FieldKind;
+};
+
+const FILTER_CAP = 256;
 const revision = (d: StudioDocument) => d.peer + ":" + d.vectorSha256;
 
-function Findings({ report }: { report?: GateReport }) {
+function fieldAllowed(value: string, cap: number, kind?: FieldKind): boolean {
+  if (!fits(value, cap)) return false;
+  if (kind === "history") {
+    try {
+      parsePoints(value, true);
+    } catch {
+      return false;
+    }
+  }
+  if (kind === "packet" || kind === "vector") {
+    return packetFits(value, kind === "packet" ? BLOB : VECTOR);
+  }
+  return true;
+}
+
+const CanonicalPreview = memo(function CanonicalPreview({
+  fountain,
+}: {
+  fountain: string;
+}) {
+  return <pre>{fountain}</pre>;
+});
+
+const Findings = memo(function Findings({
+  report,
+  docIndex,
+  locked,
+  busy,
+  onJump,
+}: {
+  report?: GateReport;
+  docIndex: DocumentIndex;
+  locked: boolean;
+  busy: boolean;
+  onJump: (ruleId: string, target: FindingTarget) => void;
+}) {
   if (!report) return <p>Validate the current script to inspect findings.</p>;
   return (
     <>
@@ -49,28 +118,292 @@ function Findings({ report }: { report?: GateReport }) {
           </tr>
         </thead>
         <tbody>
-          {report.checks.map((item, i) => (
-            <tr key={i}>
-              <td>
-                {item.ruleId}
-                {item.line > 0 && (
-                  <small>
-                    Lines {item.line} to {item.lineEnd || item.line}
-                  </small>
-                )}
-              </td>
-              <td>
-                <b>{CheckStatus[item.status]}</b>
-                <br />
-                {item.message}
-              </td>
-            </tr>
-          ))}
+          {report.checks.map((item, i) => {
+            const target = locateFinding(docIndex, item.line, item.lineEnd);
+            const span = formatSpanLabel(item.line, item.lineEnd);
+            return (
+              <tr key={i}>
+                <td>
+                  {item.ruleId}
+                  {span && <small className="finding-span">{span}</small>}
+                  {target?.kind === "block" && (
+                    <small className="finding-target">
+                      Block {target.blockIndex + 1}
+                    </small>
+                  )}
+                  {target?.kind === "title" && (
+                    <small className="finding-target">
+                      Title field {target.key}
+                    </small>
+                  )}
+                </td>
+                <td>
+                  <b>{CheckStatus[item.status]}</b>
+                  <br />
+                  {item.message}
+                  {target?.snippet && (
+                    <code className="finding-snippet">{target.snippet}</code>
+                  )}
+                  {target && (
+                    <div className="finding-actions">
+                      <button
+                        type="button"
+                        className="jump-button"
+                        disabled={target.kind === "title" ? busy : locked}
+                        onClick={() => onJump(item.ruleId, target)}
+                      >
+                        {target.kind === "block"
+                          ? `Jump to block ${target.blockIndex + 1}`
+                          : target.kind === "title"
+                            ? `Jump to ${target.key}`
+                            : `View line ${target.line}`}
+                      </button>
+                    </div>
+                  )}
+                </td>
+              </tr>
+            );
+          })}
         </tbody>
       </table>
     </>
   );
-}
+});
+
+const OutlinePanel = memo(function OutlinePanel({
+  blocks,
+  totalCount,
+  filteredCount,
+  selected,
+  dirty,
+  busy,
+  locked,
+  query,
+  filtering,
+  page,
+  pageCount,
+  onQueryChange,
+  onClearFilter,
+  onPageChange,
+  onSelect,
+}: {
+  blocks: BlockEntry[];
+  totalCount: number;
+  filteredCount: number;
+  selected: number;
+  dirty: boolean;
+  busy: boolean;
+  locked: boolean;
+  query: string;
+  filtering: boolean;
+  page: number;
+  pageCount: number;
+  onQueryChange: (value: string) => void;
+  onClearFilter: () => void;
+  onPageChange: (nextPage: number) => void;
+  onSelect: (index: number) => void;
+}) {
+  const hasFilter = query.trim().length > 0;
+  return (
+    <>
+      <div className="outline-filter">
+        <label>
+          Filter outline
+          <input
+            type="search"
+            value={query}
+            maxLength={FILTER_CAP}
+            disabled={busy}
+            placeholder="Search scenes or dialogue"
+            onChange={(e) => {
+              const next = e.currentTarget.value;
+              if (fits(next, FILTER_CAP)) onQueryChange(next);
+            }}
+          />
+        </label>
+        {query && (
+          <button
+            type="button"
+            className="compact-button"
+            disabled={busy}
+            onClick={onClearFilter}
+          >
+            Clear filter
+          </button>
+        )}
+      </div>
+      {(hasFilter || filtering || pageCount > 1) && (
+        <div className="outline-meta" role="status">
+          {filtering
+            ? "Filtering..."
+            : hasFilter
+              ? `Showing ${filteredCount} of ${totalCount} blocks`
+              : `Page ${page + 1} of ${pageCount}`}
+          {hasFilter && pageCount > 1 && ` · Page ${page + 1} of ${pageCount}`}
+        </div>
+      )}
+      {filteredCount > OUTLINE_PAGE_SIZE && (
+        <div className="row">
+          <button
+            type="button"
+            disabled={locked || page === 0}
+            onClick={() => onPageChange(page - 1)}
+          >
+            Previous
+          </button>
+          <button
+            type="button"
+            disabled={locked || page + 1 >= pageCount}
+            onClick={() => onPageChange(page + 1)}
+          >
+            Next
+          </button>
+        </div>
+      )}
+      <nav aria-label="Block outline">
+        {blocks.length === 0 ? (
+          <p className="outline-empty">
+            {hasFilter ? "No matching blocks." : "No blocks yet."}
+          </p>
+        ) : (
+          blocks.map((entry) => (
+            <button
+              type="button"
+              key={entry.id}
+              data-block-id={entry.id}
+              className={
+                dirty && selected === entry.index ? "outline-dirty" : undefined
+              }
+              disabled={locked}
+              aria-current={selected === entry.index}
+              onClick={() => onSelect(entry.index)}
+            >
+              <span>{entry.index + 1}</span>
+              {entry.preview}
+            </button>
+          ))
+        )}
+      </nav>
+    </>
+  );
+});
+
+const ImportDialog = memo(function ImportDialog({
+  dialogRef,
+  busy,
+  failure,
+  onClearFailure,
+  onLimitFailure,
+  onImport,
+}: {
+  dialogRef: React.RefObject<HTMLDialogElement | null>;
+  busy: boolean;
+  failure: string;
+  onClearFailure: () => void;
+  onLimitFailure: () => void;
+  onImport: (source: string) => Promise<boolean>;
+}) {
+  const [source, setSource] = useState("");
+  const deferredSource = useDeferredValue(source);
+  const lastAccepted = useRef<AcceptedPaste | null>(null);
+  const byteCount = useMemo(() => utf8Length(deferredSource), [deferredSource]);
+
+  function handlePaste(e: React.ClipboardEvent<HTMLTextAreaElement>) {
+    const text = e.clipboardData.getData("text/plain");
+    const el = e.currentTarget;
+    const combined =
+      el.value.slice(0, el.selectionStart ?? 0) +
+      text +
+      el.value.slice(el.selectionEnd ?? 0);
+    if (text.length > BLOB || !fits(combined, BLOB)) {
+      e.preventDefault();
+      lastAccepted.current = null;
+      onLimitFailure();
+      return;
+    }
+    lastAccepted.current = { value: combined, cap: BLOB };
+  }
+
+  function handleChange(e: React.ChangeEvent<HTMLTextAreaElement>) {
+    const text = e.currentTarget.value;
+    const cached = lastAccepted.current;
+    lastAccepted.current = null;
+    if (
+      !(cached && cached.cap === BLOB && cached.value === text) &&
+      !fits(text, BLOB)
+    ) {
+      onLimitFailure();
+      return;
+    }
+    onClearFailure();
+    setSource(text);
+  }
+
+  async function handleReplace() {
+    if (busy || !source) return;
+    if (!fits(source, BLOB)) {
+      onLimitFailure();
+      return;
+    }
+    const ok = await onImport(source);
+    if (ok) {
+      setSource("");
+      dialogRef.current?.close();
+    }
+  }
+
+  return (
+    <dialog
+      spellCheck={false}
+      ref={dialogRef}
+      aria-label="Import Fountain"
+      onCancel={(e) => {
+        if (busy) e.preventDefault();
+      }}
+    >
+      <h2>Import Fountain</h2>
+      <p>
+        Import replaces this session and its history. Keep a snapshot first.
+      </p>
+      <label>
+        Canonical Fountain
+        <textarea
+          rows={12}
+          disabled={busy}
+          maxLength={BLOB}
+          value={source}
+          onPaste={handlePaste}
+          onChange={handleChange}
+        />
+      </label>
+      <small className="dialog-meta">
+        {byteCount.toLocaleString("en-US")} of {BLOB.toLocaleString("en-US")}{" "}
+        bytes
+      </small>
+      {failure && dialogRef.current?.open && <p role="alert">{failure}</p>}
+      <div className="row">
+        <button
+          type="button"
+          disabled={busy || !source}
+          className="primary"
+          onClick={() => void handleReplace()}
+        >
+          Replace script
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => {
+            onClearFailure();
+            dialogRef.current?.close();
+          }}
+        >
+          Cancel
+        </button>
+      </div>
+    </dialog>
+  );
+});
 
 export function Studio({ bridge }: { bridge: StudioBridge }) {
   const [doc, setDoc] = useState<StudioDocument>();
@@ -82,61 +415,90 @@ export function Studio({ bridge }: { bridge: StudioBridge }) {
   const [preview, showPreview] = useState(false);
   const [report, setReport] = useState<GateReport>();
   const [failure, fail] = useState("");
+  const [staleRevision, setStaleRevision] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [source, setSource] = useState("");
   const [packet, setPacket] = useState("");
   const [vector, setVector] = useState("");
   const [ids, setIds] = useState("");
   const [past, setPast] = useState<string>();
   const [receipt, setReceipt] = useState<Receipt>();
   const [confirm, setConfirm] = useState<"delete" | "snapshot">();
+  const [outlineQuery, setOutlineQuery] = useState("");
+  const [outlinePage, setOutlinePage] = useState(0);
+  const [activeFinding, setActiveFinding] = useState<ActiveFinding>();
+  const [, startTransition] = useTransition();
   const modal = useRef<HTMLDialogElement>(null);
   const inspector = useRef<HTMLElement>(null);
+  const editorRef = useRef<HTMLTextAreaElement>(null);
+  const titleValueRef = useRef<HTMLInputElement>(null);
+  const lastAccepted = useRef<AcceptedPaste | null>(null);
   const working = useRef(false);
   const initialized = useRef(false);
+
+  const docIndex = useMemo(() => buildDocumentIndex(doc), [doc]);
+  const deferredQuery = useDeferredValue(outlineQuery);
+  const deferredFountain = useDeferredValue(doc?.fountain ?? "");
+  const localVector = useMemo(
+    () => (doc ? base64Encode(doc.vector) : ""),
+    [doc],
+  );
+  const filteredBlocks = useMemo(
+    () => filterOutline(docIndex.blocks, deferredQuery),
+    [docIndex.blocks, deferredQuery],
+  );
+  const pageCount = Math.max(
+    1,
+    Math.ceil(filteredBlocks.length / OUTLINE_PAGE_SIZE),
+  );
+  const safePage = Math.min(outlinePage, pageCount - 1);
+  const pageStart = safePage * OUTLINE_PAGE_SIZE;
+  const visibleBlocks = useMemo(
+    () => filteredBlocks.slice(pageStart, pageStart + OUTLINE_PAGE_SIZE),
+    [filteredBlocks, pageStart],
+  );
+
   const block = doc?.blocks[selected];
+  const blockMeta = docIndex.blocks[selected];
   const dirty = draft !== (block?.source ?? "");
   const locked = busy || dirty;
   const title = doc?.titles.Title || "Untitled screenplay";
+  const editorRows = useMemo(() => boundedRowCount(draft), [draft]);
 
   function field(
     cap: number,
     set: (value: string) => void,
-    kind?: "history" | "packet" | "vector",
+    kind?: FieldKind,
   ) {
-    function allowed(value: string) {
-      if (!fits(value, cap)) return false;
-      if (kind === "history") {
-        try {
-          parsePoints(value, true);
-        } catch {
-          return false;
-        }
-      }
-      if (kind === "packet" || kind === "vector")
-        return packetFits(value, kind === "packet" ? BLOB : VECTOR);
-      return true;
-    }
     return {
       maxLength: cap,
       onPaste(e: React.ClipboardEvent<HTMLInputElement | HTMLTextAreaElement>) {
         const text = e.clipboardData.getData("text/plain");
         const el = e.currentTarget;
-        if (
-          text.length > cap ||
-          !allowed(
-            el.value.slice(0, el.selectionStart ?? 0) +
-              text +
-              el.value.slice(el.selectionEnd ?? 0),
-          )
-        ) {
+        const combined =
+          el.value.slice(0, el.selectionStart ?? 0) +
+          text +
+          el.value.slice(el.selectionEnd ?? 0);
+        if (text.length > cap || !fieldAllowed(combined, cap, kind)) {
           e.preventDefault();
+          lastAccepted.current = null;
           fail(limit);
+          return;
         }
+        lastAccepted.current = { value: combined, cap, kind };
       },
       onChange(e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) {
         const text = e.currentTarget.value;
-        if (!allowed(text)) {
+        const cached = lastAccepted.current;
+        lastAccepted.current = null;
+        if (
+          !(
+            cached &&
+            cached.cap === cap &&
+            cached.kind === kind &&
+            cached.value === text
+          ) &&
+          !fieldAllowed(text, cap, kind)
+        ) {
           fail(limit);
           return;
         }
@@ -145,6 +507,7 @@ export function Studio({ bridge }: { bridge: StudioBridge }) {
       },
     };
   }
+
   useEffect(() => {
     if (!initialized.current) {
       initialized.current = true;
@@ -157,19 +520,30 @@ export function Studio({ bridge }: { bridge: StudioBridge }) {
     inspector.current?.scrollIntoView?.({ block: "nearest" });
   }
 
-  function choose(d: StudioDocument, index: number) {
-    const i = Math.max(0, Math.min(index, d.blocks.length - 1));
-    select(i);
-    edit(d.blocks[i]?.source ?? "");
-    showPreview(false);
-    setConfirm(undefined);
-  }
+  const choose = useCallback(
+    (d: StudioDocument, index: number, keepFilter = true) => {
+      const i = Math.max(0, Math.min(index, d.blocks.length - 1));
+      select(i);
+      edit(d.blocks[i]?.source ?? "");
+      showPreview(false);
+      setConfirm(undefined);
+      if (!keepFilter || !outlineQuery.trim()) {
+        setOutlinePage(Math.floor(i / OUTLINE_PAGE_SIZE));
+      }
+    },
+    [outlineQuery],
+  );
 
-  async function run(command: Command, input: Input = {}, index = selected) {
-    if (working.current) return;
+  async function run(
+    command: Command,
+    input: Input = {},
+    index = selected,
+  ): Promise<boolean> {
+    if (working.current) return false;
     working.current = true;
     setBusy(true);
     fail("");
+    setStaleRevision(false);
     setConfirm(undefined);
     try {
       if (command === "sync_import")
@@ -184,35 +558,37 @@ export function Studio({ bridge }: { bridge: StudioBridge }) {
       });
       if (response.error) {
         fail(safeMessage(response.error.code));
-        return;
+        if (response.error.code === "VECTOR") setStaleRevision(true);
+        return false;
       }
       const d = response.document;
       if (d) {
         if (d.privacy !== PrivacyMode.SOVEREIGN) {
           fail("Offline mode required.");
-          return;
+          return false;
         }
         setDoc(d);
-        choose(d, index);
         setReceipt(undefined);
         setReport(undefined);
         setPast(undefined);
+        setActiveFinding(undefined);
         if (d.peer !== doc?.peer) {
           setIds("");
           setVector("");
           setPacket("");
           setKey("Title");
           setValue(d.titles.Title ?? "");
-        }
-        if (command === "load_fountain") {
-          modal.current?.close();
-          setSource("");
+          setOutlineQuery("");
+          choose(d, index, false);
+        } else {
+          choose(d, index, true);
         }
         if (command === "sync_import" && doc?.peer === d.peer)
           setValue(d.titles[key] ?? "");
         const checked = await bridge.run("validate", { revision: revision(d) });
         if (checked.error) fail(safeMessage(checked.error.code));
         else setReport(checked.report);
+        return true;
       } else if (command === "validate") setReport(response.report);
       else if (command === "history_frontiers") {
         setIds(response.points.map((p) => p.peer + ":" + p.counter).join("\n"));
@@ -226,13 +602,33 @@ export function Studio({ bridge }: { bridge: StudioBridge }) {
           digest: response.sha256,
           pages: response.pageCount,
         });
-      else fail(generic);
+      else {
+        fail(generic);
+        return false;
+      }
+      return true;
     } catch {
       fail(generic);
+      return false;
     } finally {
       setBusy(false);
       working.current = false;
     }
+  }
+
+  function applyBlock() {
+    if (busy || !dirty) return;
+    void (block
+      ? run("update_block", { id: block.id, source: draft })
+      : run("insert_block", { source: draft }));
+  }
+
+  function discardDraft() {
+    if (busy || !dirty) return;
+    edit(block?.source ?? "");
+    fail("");
+    setStaleRevision(false);
+    editorRef.current?.focus();
   }
 
   function pdf() {
@@ -240,17 +636,104 @@ export function Studio({ bridge }: { bridge: StudioBridge }) {
     void run("export_pdf");
   }
 
+  const handleOutlineQuery = useCallback((next: string) => {
+    setOutlineQuery(next);
+    setOutlinePage(0);
+  }, []);
+
+  const handleClearFilter = useCallback(() => {
+    setOutlineQuery("");
+    setOutlinePage(Math.floor(selected / OUTLINE_PAGE_SIZE));
+  }, [selected]);
+
+  const handleOutlinePage = useCallback((nextPage: number) => {
+    startTransition(() => setOutlinePage(nextPage));
+  }, []);
+
+  const handleOutlineSelect = useCallback(
+    (index: number) => {
+      if (!doc || locked) return;
+      setActiveFinding(undefined);
+      choose(doc, index, true);
+    },
+    [doc, locked, choose],
+  );
+
+  const handleJumpFinding = useCallback(
+    (ruleId: string, target: FindingTarget) => {
+      if (!doc) return;
+      const span = formatSpanLabel(target.line, target.lineEnd);
+      if (target.kind === "title") {
+        if (busy) return;
+        setKey(target.key);
+        setValue(doc.titles[target.key] ?? "");
+        setActiveFinding({
+          ruleId,
+          span,
+          label: `Title field ${target.key}`,
+        });
+        titleValueRef.current?.focus();
+        return;
+      }
+      if (locked) return;
+      if (target.kind === "block") {
+        choose(doc, target.blockIndex, true);
+        if (outlineQuery.trim()) {
+          const pos = filteredBlocks.findIndex(
+            (entry) => entry.index === target.blockIndex,
+          );
+          if (pos >= 0) {
+            setOutlinePage(Math.floor(pos / OUTLINE_PAGE_SIZE));
+          } else {
+            setOutlineQuery("");
+            setOutlinePage(Math.floor(target.blockIndex / OUTLINE_PAGE_SIZE));
+          }
+        } else {
+          setOutlinePage(Math.floor(target.blockIndex / OUTLINE_PAGE_SIZE));
+        }
+        setActiveFinding({
+          ruleId,
+          span,
+          label: `Block ${target.blockIndex + 1}`,
+        });
+        editorRef.current?.focus();
+        return;
+      }
+      startTransition(() => showPreview(true));
+      setActiveFinding({
+        ruleId,
+        span,
+        label: span || `Line ${target.line}`,
+      });
+    },
+    [doc, busy, locked, choose, outlineQuery, filteredBlocks],
+  );
+
+  const handleImportFountain = useCallback(
+    (sourceText: string) => run("load_fountain", { source: sourceText }, 0),
+    [doc, selected, packet, vector, key],
+  );
+
+  const handleClearFailure = useCallback(() => fail(""), []);
+  const handleLimitFailure = useCallback(() => fail(limit), []);
+
   if (!doc)
     return (
       <main role="status">
         {failure || "Opening Studio…"}
-        {failure && <button onClick={() => run("status")}>Retry</button>}
+        {failure && (
+          <button type="button" onClick={() => void run("status")}>
+            Retry
+          </button>
+        )}
       </main>
     );
 
-  const start = Math.floor(selected / 80) * 80;
-  const group = doc.blocks.slice(start, start + 80);
   const addAt = block ? selected + 1 : 0;
+  const blockSpanLabel = blockMeta
+    ? formatSpanLabel(blockMeta.startLine, blockMeta.endLine)
+    : "";
+
   return (
     <>
       <header>
@@ -268,6 +751,7 @@ export function Studio({ bridge }: { bridge: StudioBridge }) {
         <code>Peer {doc.peer}</code>
         <div className="row">
           <button
+            type="button"
             disabled={locked}
             onClick={() => {
               inspect("Gates");
@@ -276,10 +760,16 @@ export function Studio({ bridge }: { bridge: StudioBridge }) {
           >
             Validate
           </button>
-          <button className="primary" disabled={locked} onClick={pdf}>
+          <button
+            type="button"
+            className="primary"
+            disabled={locked}
+            onClick={pdf}
+          >
             Save PDF
           </button>
           <button
+            type="button"
             aria-label="Toggle sync drawer"
             aria-pressed={tab === "Sync"}
             onClick={() => inspect(tab === "Sync" ? "Gates" : "Sync")}
@@ -288,28 +778,43 @@ export function Studio({ bridge }: { bridge: StudioBridge }) {
           </button>
         </div>
       </header>
-      <div className="notice" role="status">
+      <div className={dirty && !busy ? "notice dirty" : "notice"} role="status">
         {busy
           ? "Working…"
           : dirty
             ? "Unsaved block. Apply or discard your edit."
             : "Session in memory. Export a snapshot before closing."}
       </div>
-      {failure && <div role="alert">{failure}</div>}
+      {failure && (
+        <div className="alert-bar" role="alert">
+          <span>{failure}</span>
+          {staleRevision && (
+            <button
+              type="button"
+              className="compact-button"
+              disabled={busy}
+              onClick={() => void run("get_document")}
+            >
+              Refresh revision
+            </button>
+          )}
+        </div>
+      )}
       <main aria-busy={busy} spellCheck={false}>
         <aside>
           <h2>Title page</h2>
-          {Object.entries(doc.titles).map(([k, v]) => (
+          {docIndex.titles.map((entry) => (
             <button
+              type="button"
               className="metadata"
-              key={k}
+              key={entry.key}
               disabled={busy}
               onClick={() => {
-                setKey(k);
-                setValue(v);
+                setKey(entry.key);
+                setValue(entry.value);
               }}
             >
-              {k} · {v}
+              {entry.key} · {entry.value}
             </button>
           ))}
           <form
@@ -330,23 +835,26 @@ export function Studio({ bridge }: { bridge: StudioBridge }) {
             <label>
               Value
               <input
+                ref={titleValueRef}
                 required
-
                 value={value}
                 disabled={busy}
                 {...field(FIELD, setValue)}
               />
             </label>
-            <button disabled={locked}>Save field</button>
+            <button type="submit" disabled={locked}>
+              Save field
+            </button>
           </form>
           <h2>
             Outline <span>{doc.blockCount}</span>
           </h2>
           <div className="row">
             <button
+              type="button"
               disabled={locked || !selected}
               onClick={() =>
-                run(
+                void run(
                   "move_block",
                   { id: block?.id, index: selected - 1 },
                   selected - 1,
@@ -356,14 +864,16 @@ export function Studio({ bridge }: { bridge: StudioBridge }) {
               Up
             </button>
             <button
+              type="button"
               disabled={locked || addAt >= doc.blocks.length}
               onClick={() =>
-                run("move_block", { id: block?.id, index: addAt }, addAt)
+                void run("move_block", { id: block?.id, index: addAt }, addAt)
               }
             >
               Down
             </button>
             <button
+              type="button"
               disabled={locked || !block}
               onClick={() => setConfirm("delete")}
             >
@@ -374,47 +884,39 @@ export function Studio({ bridge }: { bridge: StudioBridge }) {
             <div>
               Delete block {selected + 1}?
               <button
+                type="button"
                 disabled={locked}
-                onClick={() => run("delete_block", { id: block?.id })}
+                onClick={() => void run("delete_block", { id: block?.id })}
               >
                 Confirm delete
               </button>
-              <button onClick={() => setConfirm(undefined)}>Cancel</button>
-            </div>
-          )}
-          {doc.blockCount > 80 && (
-            <div className="row">
-              <button
-                disabled={locked || !start}
-                onClick={() => choose(doc, start - 1)}
-              >
-                Previous
-              </button>
-              <button
-                disabled={locked || start + 80 >= doc.blockCount}
-                onClick={() => choose(doc, start + 80)}
-              >
-                Next
+              <button type="button" onClick={() => setConfirm(undefined)}>
+                Cancel
               </button>
             </div>
           )}
-          <nav aria-label="Block outline">
-            {group.map((b, i) => (
-              <button
-                key={b.id}
-                disabled={locked}
-                aria-current={selected === start + i}
-                onClick={() => choose(doc, start + i)}
-              >
-                <span>{start + i + 1}</span>
-                {b.source.trim().slice(0, 72) || "Blank line"}
-              </button>
-            ))}
-          </nav>
+          <OutlinePanel
+            blocks={visibleBlocks}
+            totalCount={doc.blocks.length}
+            filteredCount={filteredBlocks.length}
+            selected={selected}
+            dirty={dirty}
+            busy={busy}
+            locked={locked}
+            query={outlineQuery}
+            filtering={outlineQuery !== deferredQuery}
+            page={safePage}
+            pageCount={pageCount}
+            onQueryChange={handleOutlineQuery}
+            onClearFilter={handleClearFilter}
+            onPageChange={handleOutlinePage}
+            onSelect={handleOutlineSelect}
+          />
         </aside>
         <section className="desk">
           <div className="row tools">
             <button
+              type="button"
               disabled={locked}
               onClick={() => {
                 fail("");
@@ -424,15 +926,17 @@ export function Studio({ bridge }: { bridge: StudioBridge }) {
               Import Fountain
             </button>
             <button
+              type="button"
               disabled={locked}
-              onClick={() => run("insert_block", { index: addAt }, addAt)}
+              onClick={() => void run("insert_block", { index: addAt }, addAt)}
             >
               + Insert block
             </button>
             <button
+              type="button"
               disabled={locked}
               aria-pressed={preview}
-              onClick={() => showPreview(!preview)}
+              onClick={() => startTransition(() => showPreview(!preview))}
             >
               {preview ? "Edit" : "Preview"}
             </button>
@@ -442,8 +946,23 @@ export function Studio({ bridge }: { bridge: StudioBridge }) {
               {preview ? "CANONICAL FOUNTAIN" : "SCREENPLAY"} /{" "}
               {doc.sourceBytes} BYTES
             </small>
+            {activeFinding && (
+              <div className="finding-banner" role="status">
+                <span>
+                  Inspecting {activeFinding.ruleId}: {activeFinding.span} (
+                  {activeFinding.label})
+                </span>
+                <button
+                  type="button"
+                  className="compact-button"
+                  onClick={() => setActiveFinding(undefined)}
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
             {preview ? (
-              <pre>{doc.fountain}</pre>
+              <CanonicalPreview fountain={deferredFountain} />
             ) : (
               <>
                 <h2>{title}</h2>
@@ -457,38 +976,62 @@ export function Studio({ bridge }: { bridge: StudioBridge }) {
                   .map((b) => (
                     <pre key={b.id}>{b.source || " "}</pre>
                   ))}
+                <div className="row spread editor-header">
+                  {blockSpanLabel && <small>{blockSpanLabel}</small>}
+                  <span
+                    className={dirty ? "badge dirty-badge" : "badge"}
+                    role="status"
+                  >
+                    {dirty ? "Unsaved changes" : "Saved"}
+                  </span>
+                </div>
                 <label>
                   Block {selected + 1}
                   <textarea
+                    ref={editorRef}
+                    className={dirty ? "draft-dirty" : undefined}
                     disabled={busy}
-                    rows={Math.max(
-                      6,
-                      Math.min(24, draft.split("\n").length + 1),
-                    )}
-
+                    rows={editorRows}
                     value={draft}
+                    onKeyDown={(e) => {
+                      if (
+                        (e.ctrlKey || e.metaKey) &&
+                        e.key === "Enter" &&
+                        !busy &&
+                        dirty
+                      ) {
+                        e.preventDefault();
+                        applyBlock();
+                      } else if (e.key === "Escape" && !busy && dirty) {
+                        e.preventDefault();
+                        discardDraft();
+                      }
+                    }}
                     {...field(FIELD, edit)}
                   />
                 </label>
                 <div className="row">
                   <button
+                    type="button"
                     className="primary"
+                    aria-keyshortcuts="Control+Enter Meta+Enter"
                     disabled={busy || !dirty}
-                    onClick={() =>
-                      block
-                        ? run("update_block", { id: block.id, source: draft })
-                        : run("insert_block", { source: draft })
-                    }
+                    onClick={applyBlock}
                   >
                     Apply block
                   </button>
                   <button
+                    type="button"
+                    aria-keyshortcuts="Escape"
                     disabled={busy || !dirty}
-                    onClick={() => edit(block?.source ?? "")}
+                    onClick={discardDraft}
                   >
                     Discard
                   </button>
                 </div>
+                <small className="shortcut-hint">
+                  Keyboard: Ctrl+Enter to apply, Escape to discard.
+                </small>
                 {doc.blocks.slice(selected + 1, selected + 5).map((b) => (
                   <pre key={b.id}>{b.source || " "}</pre>
                 ))}
@@ -500,6 +1043,7 @@ export function Studio({ bridge }: { bridge: StudioBridge }) {
           <div className="row tabs" role="group" aria-label="Inspector">
             {(["Gates", "Sync", "Export"] as const).map((t) => (
               <button
+                type="button"
                 key={t}
                 aria-pressed={tab === t}
                 onClick={() => setTab(t)}
@@ -511,7 +1055,13 @@ export function Studio({ bridge }: { bridge: StudioBridge }) {
           {tab === "Gates" && (
             <>
               <h2>Script checks</h2>
-              <Findings report={report} />
+              <Findings
+                report={report}
+                docIndex={docIndex}
+                locked={locked}
+                busy={busy}
+                onJump={handleJumpFinding}
+              />
             </>
           )}
           {tab === "Sync" && (
@@ -523,7 +1073,7 @@ export function Studio({ bridge }: { bridge: StudioBridge }) {
               </p>
               <label>
                 Local vector
-                <textarea readOnly value={base64Encode(doc.vector)} />
+                <textarea readOnly value={localVector} />
               </label>
               <label>
                 Receiver vector
@@ -534,14 +1084,16 @@ export function Studio({ bridge }: { bridge: StudioBridge }) {
               </label>
               <div className="row">
                 <button
+                  type="button"
                   disabled={locked}
-                  onClick={() => run("sync_export_snapshot")}
+                  onClick={() => void run("sync_export_snapshot")}
                 >
                   Export snapshot
                 </button>
                 <button
+                  type="button"
                   disabled={locked || !vector}
-                  onClick={() => run("sync_export_updates")}
+                  onClick={() => void run("sync_export_updates")}
                 >
                   Export updates
                 </button>
@@ -564,9 +1116,10 @@ export function Studio({ bridge }: { bridge: StudioBridge }) {
               </label>
               <div className="row">
                 <button
+                  type="button"
                   disabled={locked || !packet}
                   onClick={() =>
-                    run("sync_import", {
+                    void run("sync_import", {
                       format: "updates",
                     })
                   }
@@ -574,6 +1127,7 @@ export function Studio({ bridge }: { bridge: StudioBridge }) {
                   Merge updates
                 </button>
                 <button
+                  type="button"
                   disabled={locked || !packet}
                   onClick={() => setConfirm("snapshot")}
                 >
@@ -584,20 +1138,24 @@ export function Studio({ bridge }: { bridge: StudioBridge }) {
                 <div>
                   Replace this session and its history?
                   <button
+                    type="button"
                     disabled={locked}
                     onClick={() =>
-                      run("sync_import", { format: "snapshot" }, 0)
+                      void run("sync_import", { format: "snapshot" }, 0)
                     }
                   >
                     Replace session
                   </button>
-                  <button onClick={() => setConfirm(undefined)}>Cancel</button>
+                  <button type="button" onClick={() => setConfirm(undefined)}>
+                    Cancel
+                  </button>
                 </div>
               )}
               <h2>History</h2>
               <button
+                type="button"
                 disabled={locked}
-                onClick={() => run("history_frontiers")}
+                onClick={() => void run("history_frontiers")}
               >
                 Read frontiers
               </button>
@@ -617,6 +1175,7 @@ export function Studio({ bridge }: { bridge: StudioBridge }) {
                 />
               </label>
               <button
+                type="button"
                 disabled={locked || !ids.trim()}
                 onClick={() => {
                   try {
@@ -639,14 +1198,15 @@ export function Studio({ bridge }: { bridge: StudioBridge }) {
             <>
               <h2>Save to Sialki Studio Exports</h2>
               <div className="row">
-                <button disabled={locked} onClick={pdf}>
+                <button type="button" disabled={locked} onClick={pdf}>
                   US Letter PDF
                 </button>
                 {["fountain", "fdx"].map((format) => (
                   <button
+                    type="button"
                     key={format}
                     disabled={locked}
-                    onClick={() => run("export_interchange", { format })}
+                    onClick={() => void run("export_interchange", { format })}
                   >
                     {format === "fdx" ? "FDX" : "Fountain"}
                   </button>
@@ -667,47 +1227,14 @@ export function Studio({ bridge }: { bridge: StudioBridge }) {
           )}
         </aside>
       </main>
-      <dialog
-        spellCheck={false}
-        ref={modal}
-        aria-label="Import Fountain"
-        onCancel={(e) => {
-          if (busy) e.preventDefault();
-        }}
-      >
-        <h2>Import Fountain</h2>
-        <p>
-          Import replaces this session and its history. Keep a snapshot first.
-        </p>
-        <label>
-          Canonical Fountain
-          <textarea
-            rows={12}
-            disabled={busy}
-            value={source}
-            {...field(BLOB, setSource)}
-          />
-        </label>
-        {failure && modal.current?.open && <p role="alert">{failure}</p>}
-        <div className="row">
-          <button
-            disabled={busy || !source}
-            className="primary"
-            onClick={() => run("load_fountain", { source }, 0)}
-          >
-            Replace script
-          </button>
-          <button
-            disabled={busy}
-            onClick={() => {
-              fail("");
-              modal.current?.close();
-            }}
-          >
-            Cancel
-          </button>
-        </div>
-      </dialog>
+      <ImportDialog
+        dialogRef={modal}
+        busy={busy}
+        failure={failure}
+        onClearFailure={handleClearFailure}
+        onLimitFailure={handleLimitFailure}
+        onImport={handleImportFountain}
+      />
     </>
   );
 }

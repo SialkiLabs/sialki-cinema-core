@@ -3,6 +3,79 @@
 Cold resume entry point. Read [AGENTS.md](../AGENTS.md) (six laws) and
 [ARCHITECTURE.md](ARCHITECTURE.md) first.
 
+## Task 5 | Hosted CI run 50401442820 and Desktop Studio React 19 UI polish, 2026-12-19
+
+Commit `a8aab92` (Phase 4A universal agent skill packs) passed on attempt 1
+across all three operating systems on hosted
+[CI run 50401442820](https://github.com/SialkiLabs/sialki-cinema-core/actions/runs/50401442820).
+
+| Runner | CI job | Duration | Outcome |
+|---|---:|---:|---|
+| `macos-latest` | `155504677000` | 8m19s | Passed on attempt 1 |
+| `ubuntu-latest` | `155504676905` | 6m41s | Passed on attempt 1 |
+| `windows-latest` | `155504676627` | 15m9s | Passed on attempt 1 |
+
+### Task 5 deliverable (`packages/ui/src/`)
+
+Polished Desktop Studio UI responsiveness, draft ergonomics, finding span
+navigation, and Vitest coverage strictly inside `packages/ui/src/` without
+modifying `packages/ui/src/bridge.ts`, `packages/ui/src/limits.ts`,
+`packages/ui/src/gen/`, `apps/desktop/src-tauri/`, `crates/`, `go/`, `proto/`,
+lockfiles, CI, or fixtures.
+
+- Added [packages/ui/src/documentIndex.ts](../packages/ui/src/documentIndex.ts)
+  with memoized canonical Fountain indexing, bounded textarea row counting
+  (`boundedRowCount`), `extractLineContext`, client side outline filtering
+  (`filterOutline`), and binary search `GateViolation` span resolution
+  (`locateFinding`) aligned with `crates/sialki-crdt` canonical line rules.
+- Updated [packages/ui/src/Studio.tsx](../packages/ui/src/Studio.tsx) with
+  memoized `OutlinePanel`, `Findings`, `CanonicalPreview`, and isolated
+  `ImportDialog` subcomponents; React 19 `useDeferredValue` and
+  `useTransition` for deferred outline search, pagination, and canonical
+  preview toggles; client side outline search preserving 80 block pagination
+  and stable Loro container IDs (`data-block-id`); explicit `Saved` and
+  `Unsaved changes` badges with `Ctrl+Enter` / `Cmd+Enter` apply and `Escape`
+  discard keyboard shortcuts; stale revision (`VECTOR`) draft preservation
+  with one click `Refresh revision` recovery; and clickable `GateViolation`
+  evidence span jumps (`line` / `line_end`) to matching blocks, title fields,
+  or preview lines without mutating the committed document. All existing UTF8
+  byte ceilings (`4 MiB` Fountain/envelope, `64 KiB` block/title, `3,110` byte
+  receiver vector, `256` history IDs) remain enforced before state commit or
+  serialization.
+- Updated [packages/ui/src/style.css](../packages/ui/src/style.css) for the
+  new outline filter, dirty draft indicators, alert bar recovery controls, and
+  validation finding span layouts while preserving strict `style-src 'self'`
+  CSP (zero inline `style` attributes) and App Store Guideline 3.1.3(f)
+  compliance.
+- Added [packages/ui/src/Studio.test.tsx](../packages/ui/src/Studio.test.tsx)
+  (9 new Vitest + Testing Library tests) alongside the 9 existing tests in
+  `packages/ui/tests/studio.test.tsx`, bringing total Studio UI coverage to
+  18 passing tests across 2 test files.
+
+### Local verification results (Task 5)
+
+- `npm run typecheck` in `packages/ui/`: passed (`tsc --noEmit`, exit 0).
+- `npm run test` in `packages/ui/`: 2 test files passed, 18 tests passed
+  (`tests/studio.test.tsx` 9 passed, `src/Studio.test.tsx` 9 passed).
+- `npm run build` in `packages/ui/`: Vite `8.4.2` built `packages/ui/dist/`
+  cleanly in 156ms with zero warnings, zero inline `style=` attributes in
+  `packages/ui/src/`, and zero leaked test doubles in `packages/ui/dist/`.
+- `git diff --check`, `git diff --cached --check`, and Law 5 prose hygiene
+  scan passed; `_SIALKI-CINEMA-ENGINE` verified clean at
+  `083c7841a0a905b2de27683a9f0d8d4b87904f88`.
+
+### Remaining Phase 4 and platform items
+
+- Owner push of this local `main` Task 5 commit.
+- Remaining Phase 4 work: certification deliverables and ecosystem hardening.
+- Interactive native save verification on macOS and Linux before platform
+  clearance.
+- Approval and provisioning of a live external blind host confinement attester
+  (`host-attesters.json`); until provisioned, blind finding submission fails
+  closed.
+- Implementation of deferred MCP gates (`dispatch_gate`, `production_plan`,
+  `closure`, standalone `I-01` and `I-03`, and `VOICE-01`) and `OTIO` export.
+
 ## Phase 4A | Hosted CI run 50395861097 and Universal Agent Skill Packs, 2026-12-19
 
 Commit `b3a2233` (I2 CI workflow hardening and `sialki-crdt` core isolation)
@@ -1748,8 +1821,7 @@ freeze outranks the dash law for fixtures.
 
 ## Next Concrete Step
 
-The owner reviews and pushes local `main` containing the Phase 4A universal
-agent skill packs commit (`packages/skills/`). Next Phase 4 work covers
+The owner reviews and pushes local `main` containing the Task 5 Desktop Studio UI polish commit (`packages/ui/src/`). Next Phase 4 work covers
 certification deliverables and ecosystem hardening. Exercise native saves on
 macOS and Linux before platform clearance. Live blind host confinement requires
 approval and provisioning of an external attester (`host-attesters.json`); until

@@ -236,6 +236,25 @@ writers who share a script lineage. The checksum cannot authenticate
 writers or bind project identity. History preview leaves the document
 unchanged. Drafts require Apply and the outline displays 80 blocks at once.
 
+#### Studio UI responsiveness, outline filtering, and finding navigation
+
+`packages/ui/src/documentIndex.ts` computes a memoized canonical Fountain line
+index aligned with `sialki-crdt` projection rules, bounded editor row counts,
+client side outline search across loaded blocks, and binary search span
+resolution for `GateViolation` findings. `packages/ui/src/Studio.tsx`
+isolates large 4 MiB Fountain imports inside a memoized dialog, memoizes the
+outline, canonical preview, and validation table, and uses React 19
+`useDeferredValue` and `useTransition` for outline filtering, 80 block
+pagination, and preview toggles while enforcing every UTF8 byte cap before
+state commit or serialization. Writers see explicit saved and dirty badges,
+can apply (`Ctrl+Enter` or `Cmd+Enter`) or discard (`Escape`) drafts from the
+keyboard, recover from stale revision (`VECTOR`) rejections with `Refresh
+revision` while keeping their draft intact, and jump from any located
+`GateViolation` span (`line` / `line_end`) to its matching block, title field,
+or preview line without mutating the committed document. Vitest covers the UI
+with 18 tests across `packages/ui/tests/studio.test.tsx` (9) and
+`packages/ui/src/Studio.test.tsx` (9).
+
 #### Report contracts
 
 The frozen decision hash in `gates/report.rs` and the 19 fixture files
@@ -335,6 +354,11 @@ the live `sialki`, `sialki-mcp`, and `sialki-kerneld` binaries:
   `deepseek-harness`, `opencode`, `cursor`, `windsurf`, `qoder`) over `stdio`
   and loopback Streamable HTTP (`2026-07-28`), and `SOVEREIGN`/`HYBRID`/`LITE`
   launch discipline (`cinema_mode_list` as the sole remote operation).
+
+Commit `a8aab92` passed attempt 1 across all three operating systems on hosted
+[CI run 50401442820](https://github.com/SialkiLabs/sialki-cinema-core/actions/runs/50401442820):
+`windows-latest` job `155504676627` in 15m9s, `ubuntu-latest` job
+`155504676905` in 6m41s, and `macos-latest` job `155504677000` in 8m19s.
 
 ### Phase 3 Step 1 | Offline studio
 

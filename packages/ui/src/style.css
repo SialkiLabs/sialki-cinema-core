@@ -78,6 +78,18 @@ code {
   padding: 7px 24px;
   color: var(--quiet);
 }
+.notice.dirty {
+  color: #f6d58f;
+  background: #332712;
+  border-bottom: 1px solid #6b5225;
+}
+.alert-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
 [role="alert"],
 .bad {
   color: #ffb8a5;
@@ -196,6 +208,30 @@ nav button,
 nav button[aria-current="true"] {
   border-left: 4px solid var(--mint);
 }
+nav button.outline-dirty[aria-current="true"] {
+  border-left-color: #efba65;
+}
+.outline-filter {
+  margin-top: 12px;
+}
+.outline-filter label {
+  margin: 0 0 8px;
+}
+.outline-meta {
+  color: var(--quiet);
+  font-size: 0.82rem;
+  margin: 8px 0;
+}
+.outline-empty {
+  color: var(--quiet);
+  font-size: 0.88rem;
+  margin: 8px 0;
+}
+.compact-button {
+  min-height: 36px;
+  padding: 6px 10px;
+  font-size: 0.82rem;
+}
 .desk {
   background: #2a3439;
   padding: 20px clamp(14px, 2vw, 40px) 36px;
@@ -221,6 +257,24 @@ article small,
 article label {
   color: #505e5d;
 }
+.editor-header {
+  margin-top: 16px;
+}
+.badge {
+  display: inline-block;
+  padding: 3px 9px;
+  border-radius: 16px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  background: #e4ece9;
+  color: #264a3e;
+  border: 1px solid #b5cdc4;
+}
+.dirty-badge {
+  background: #fdf0d5;
+  color: #6b4506;
+  border-color: #d7a64b;
+}
 article h2 {
   font:
     600 1.65rem/1.2 Georgia,
@@ -234,6 +288,60 @@ article textarea {
   border-left: 4px solid #297357;
   color: #20272a;
   line-height: 1.6;
+}
+article textarea.draft-dirty {
+  border-color: #b47816;
+  border-left-color: #c27b0e;
+  background: #fffcf2;
+}
+.shortcut-hint {
+  margin-top: 8px;
+  letter-spacing: 0.02em;
+}
+.finding-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 12px 0;
+  padding: 10px 12px;
+  border-radius: 5px;
+  background: #eef4f2;
+  border: 1px solid #8eb1a5;
+  color: #1c3a32;
+  font-size: 0.88rem;
+}
+.finding-span {
+  margin-top: 4px;
+  color: var(--mint);
+}
+.finding-target {
+  margin-top: 2px;
+  color: var(--quiet);
+}
+.finding-snippet {
+  display: block;
+  margin-top: 6px;
+  padding: 6px 8px;
+  border-radius: 4px;
+  background: #10181b;
+  border: 1px solid var(--rule);
+  color: #dbe6e5;
+  font-size: 0.8rem;
+}
+.finding-actions {
+  margin-top: 8px;
+}
+.jump-button {
+  min-height: 36px;
+  padding: 6px 10px;
+  font-size: 0.82rem;
+}
+.dialog-meta {
+  color: var(--quiet);
+  margin: -6px 0 12px;
+  letter-spacing: 0.02em;
 }
 article button {
   color: white;
