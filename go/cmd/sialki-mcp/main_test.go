@@ -77,6 +77,7 @@ func TestStreamableHandlerNegotiatesCurrentProtocol(t *testing.T) {
 			DraftId: "draft",
 			GateReport: &pb.GateReport{
 				ExitCode: pb.GateExitCode_GATE_EXIT_CODE_PASS,
+				Checks:   []*pb.GateViolation{{RuleId: "I-16"}},
 			},
 		}}}, nil
 	})
@@ -125,6 +126,13 @@ func TestStreamableHandlerNegotiatesCurrentProtocol(t *testing.T) {
 	}
 	if got := string(decoded.GateReport["process_exit_code"]); got != "0" {
 		t.Fatalf("process exit code = %q, want explicit 0", got)
+	}
+	var checks []map[string]json.RawMessage
+	if err := json.Unmarshal(decoded.GateReport["checks"], &checks); err != nil || len(checks) != 1 {
+		t.Fatal("missing MCP finding")
+	}
+	if _, emitted := checks[0]["line_end"]; emitted || string(checks[0]["line"]) != "0" {
+		t.Fatal("unexpected MCP schema change")
 	}
 }
 

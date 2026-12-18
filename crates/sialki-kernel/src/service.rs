@@ -9,7 +9,7 @@ mod tests;
 
 use crate::canonical::{canonicalize, parse_ijson, sha256_bytes, sha256_canonical};
 use crate::gates::containment::ProjectRoot;
-use crate::gates::report::{Finding, Status, ENGINE_VERSION, SCHEMA_VERSION};
+use crate::gates::report::{Finding, Status, ENGINE_VERSION};
 use crate::journal::{ReplayState, WorkJournal, MAX_ENTRIES};
 use crate::ledger::{Ledger, NewArtifact};
 use crate::seats::{sign_claims, verify_claims};
@@ -41,8 +41,15 @@ pub fn studio_export(fountain: &[u8], fdx: bool) -> Outcome<Vec<u8>> {
     interchange::convert(fountain, "fountain", if fdx { "fdx" } else { "fountain" })
 }
 
-pub fn studio_report(output: crate::gates::runner::RunnerOutput) -> Outcome<GateReport> {
-    gate_report(output.checks, &output.candidate.content_sha256)
+pub fn studio_report(raw: &[u8], format: &str) -> Outcome<GateReport> {
+    let output = crate::gates::runner::run_script_bytes(raw, format)
+        .map_err(|_| invalid("Invalid script"))?;
+    report_at(
+        output.checks,
+        &output.candidate.content_sha256,
+        now(),
+        Some(raw),
+    )
 }
 
 enum Dispatch {
@@ -148,11 +155,70 @@ fn mode_name(mode: i32) -> Outcome<&'static str> {
     }
 }
 
+const MCP_REPORT: &str = "1.1.0";
+const STUDIO_REPORT: &str = "2.0.0";
+
+#[derive(Debug, PartialEq)]
+struct EvidenceSpan {
+    first: u32,
+    last: u32,
+}
+
+impl EvidenceSpan {
+    fn parse(text: &str, source: &[u8]) -> Option<Self> {
+        fn decimal(s: &str) -> Option<u32> {
+            if s.is_empty()
+                || (s.len() > 1 && s.starts_with('0'))
+                || !s.bytes().all(|b| b.is_ascii_digit())
+            {
+                return None;
+            }
+            s.parse().ok()
+        }
+        let (lines, bytes) = text.strip_prefix('L')?.split_once('@')?;
+        let (a, b) = lines.split_once("-L")?;
+        let (start, end) = bytes.split_once(':')?;
+        let (first, last) = (decimal(a)?, decimal(b)?);
+        let (start, end) = (decimal(start)? as usize, decimal(end)? as usize);
+        if first == 0 || last < first || end < start || end > source.len() {
+            return None;
+        }
+        // Match the parser's full line offsets, including a possible final empty line.
+        let mut offset = 0;
+        for (i, line) in source.split(|&b| b == b'\n').enumerate() {
+            let n = i + 1;
+            if n == first as usize && offset != start {
+                return None;
+            }
+            offset += line.len();
+            if n == last as usize {
+                return (offset == end).then_some(Self { first, last });
+            }
+            offset += 1;
+        }
+        None
+    }
+}
+
 fn gate_report(checks: Vec<Finding>, sha: &str) -> Outcome<GateReport> {
+    report_at(checks, sha, now(), None)
+}
+
+fn report_at(
+    checks: Vec<Finding>,
+    sha: &str,
+    timestamp: i64,
+    source: Option<&[u8]>,
+) -> Outcome<GateReport> {
     let mut report = GateReport {
         draft_sha256: sha.into(),
-        generated_at_unix: now(),
-        schema_version: SCHEMA_VERSION.into(),
+        generated_at_unix: timestamp,
+        schema_version: if source.is_some() {
+            STUDIO_REPORT
+        } else {
+            MCP_REPORT
+        }
+        .into(),
         engine_version: ENGINE_VERSION.into(),
         ..GateReport::default()
     };
@@ -170,18 +236,14 @@ fn gate_report(checks: Vec<Finding>, sha: &str) -> Outcome<GateReport> {
             Status::Warn => CheckStatus::Warn,
             Status::Untested => CheckStatus::Untested,
         };
-        let (line, line_end) = item
-            .evidence
-            .iter()
-            .find_map(|s| {
-                let (span, _) = s.strip_prefix('L')?.split_once('@')?;
-                let (a, b) = span.split_once("-L")?;
-                Some((a.parse().ok()?, b.parse().ok()?))
-            })
-            .unwrap_or_default();
+        let span = source.and_then(|raw| {
+            item.evidence
+                .iter()
+                .find_map(|s| EvidenceSpan::parse(s, raw))
+        });
         report.checks.push(GateViolation {
-            line,
-            line_end,
+            line: span.as_ref().map_or(0, |s| s.first),
+            line_end: span.map(|s| s.last),
             rule_id: item.rule,
             status: status as i32,
             message: item.message,
@@ -197,10 +259,16 @@ fn gate_report(checks: Vec<Finding>, sha: &str) -> Outcome<GateReport> {
     };
     report.report_sha256 = sha256_canonical(&json!({
         "exit_code": report.exit_code, "process_exit_code": report.process_exit_code,
-        "checks": report.checks.iter().map(|row| json!({
-            "rule_id": row.rule_id, "status": row.status, "message": row.message,
-            "line": row.line, "line_end": row.line_end, "column": row.column
-        })).collect::<Vec<_>>(),
+        "checks": report.checks.iter().map(|row| {
+            let mut check = json!({
+                "rule_id": row.rule_id, "status": row.status, "message": row.message,
+                "line": row.line, "column": row.column
+            });
+            if source.is_some() {
+                check["line_end"] = json!(row.line_end.unwrap_or_default());
+            }
+            check
+        }).collect::<Vec<_>>(),
         "failure_count": report.failure_count, "blocked_count": report.blocked_count,
         "schema_version": report.schema_version, "engine_version": report.engine_version,
         "draft_sha256": report.draft_sha256, "generated_at_unix": report.generated_at_unix,

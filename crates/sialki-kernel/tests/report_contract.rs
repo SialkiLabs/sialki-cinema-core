@@ -53,6 +53,10 @@ fn all_pass_yields_exit_zero_and_valid_decision_hash() {
     assert_eq!(report["exit_code"], 0);
     assert_eq!(report["failures"], 0);
     assert_eq!(report["blocked"], 0);
+    assert_eq!(
+        report["report_sha256"],
+        "39fdb50553ceb2585781da804d1f2d18cf622b4d32418dae294e3c2560b24d7b"
+    );
     assert_eq!(report["report_sha256"], decision_hash(&report));
     assert!(verify_report_integrity(&report).is_ok());
 }

@@ -1,16 +1,34 @@
 import { useEffect, useRef, useState } from "react";
-import { bytes, type Command, type Input, type StudioBridge } from "./bridge";
+import { base64Encode } from "@bufbuild/protobuf/wire";
+import { convertPacket, readVector } from "./clipboard";
+import {
+  BLOB,
+  FIELD,
+  VECTOR,
+  HISTORY,
+  encoded,
+  fits,
+  packetFits,
+  parsePoints,
+} from "./limits";
+import {
+  generic,
+  safeMessage,
+  limit,
+  type Command,
+  type Input,
+  type StudioBridge,
+} from "./bridge";
 import {
   CheckStatus,
   GateExitCode,
   PrivacyMode,
   type StudioDocument,
-  type StudioResponse,
   type GateReport,
 } from "./gen/sialki/cinema/v1/cinema_pb";
 
 type Tab = "Gates" | "Sync" | "Export";
-type Download = { url: string; name: string; digest: string; pages: number };
+type Receipt = { name: string; digest: string; pages: number };
 const revision = (d: StudioDocument) => d.peer + ":" + d.vectorSha256;
 
 function Findings({ report }: { report?: GateReport }) {
@@ -54,18 +72,6 @@ function Findings({ report }: { report?: GateReport }) {
   );
 }
 
-function parsePoints(text: string) {
-  if (!text.trim()) return [];
-  const lines = text.trim().split(/\s+/);
-  if (lines.length > 256) throw Error("Too many history IDs.");
-  return lines.map((line) => {
-    const match = /^(\d{1,20}):(\d{1,10})$/.exec(line);
-    if (!match || Number(match[2]) > 2147483647)
-      throw Error("Use peer:counter for each history ID.");
-    return { peer: match[1], counter: Number(match[2]) };
-  });
-}
-
 export function Studio({ bridge }: { bridge: StudioBridge }) {
   const [doc, setDoc] = useState<StudioDocument>();
   const [tab, setTab] = useState<Tab>("Gates");
@@ -82,7 +88,7 @@ export function Studio({ bridge }: { bridge: StudioBridge }) {
   const [vector, setVector] = useState("");
   const [ids, setIds] = useState("");
   const [past, setPast] = useState<string>();
-  const [download, setDownload] = useState<Download>();
+  const [receipt, setReceipt] = useState<Receipt>();
   const [confirm, setConfirm] = useState<"delete" | "snapshot">();
   const modal = useRef<HTMLDialogElement>(null);
   const inspector = useRef<HTMLElement>(null);
@@ -93,12 +99,52 @@ export function Studio({ bridge }: { bridge: StudioBridge }) {
   const locked = busy || dirty;
   const title = doc?.titles.Title || "Untitled screenplay";
 
-  useEffect(
-    () => () => {
-      if (download) URL.revokeObjectURL(download.url);
-    },
-    [download],
-  );
+  function field(
+    cap: number,
+    set: (value: string) => void,
+    kind?: "history" | "packet" | "vector",
+  ) {
+    function allowed(value: string) {
+      if (!fits(value, cap)) return false;
+      if (kind === "history") {
+        try {
+          parsePoints(value, true);
+        } catch {
+          return false;
+        }
+      }
+      if (kind === "packet" || kind === "vector")
+        return packetFits(value, kind === "packet" ? BLOB : VECTOR);
+      return true;
+    }
+    return {
+      maxLength: cap,
+      onPaste(e: React.ClipboardEvent<HTMLInputElement | HTMLTextAreaElement>) {
+        const text = e.clipboardData.getData("text/plain");
+        const el = e.currentTarget;
+        if (
+          text.length > cap ||
+          !allowed(
+            el.value.slice(0, el.selectionStart ?? 0) +
+              text +
+              el.value.slice(el.selectionEnd ?? 0),
+          )
+        ) {
+          e.preventDefault();
+          fail(limit);
+        }
+      },
+      onChange(e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) {
+        const text = e.currentTarget.value;
+        if (!allowed(text)) {
+          fail(limit);
+          return;
+        }
+        fail("");
+        set(text);
+      },
+    };
+  }
   useEffect(() => {
     if (!initialized.current) {
       initialized.current = true;
@@ -126,17 +172,29 @@ export function Studio({ bridge }: { bridge: StudioBridge }) {
     fail("");
     setConfirm(undefined);
     try {
+      if (command === "sync_import")
+        input = { ...input, envelope: await convertPacket(packet) };
+      if (command === "sync_export_updates")
+        input = { ...input, envelope: readVector(vector) };
+      if (command === "export_pdf" || command === "export_interchange")
+        setReceipt(undefined);
       const response = await bridge.run(command, {
         ...input,
         revision: doc ? revision(doc) : "",
       });
+      if (response.error) {
+        fail(safeMessage(response.error.code));
+        return;
+      }
       const d = response.document;
       if (d) {
-        if (d.privacy !== PrivacyMode.SOVEREIGN)
-          throw Error("Offline mode required.");
+        if (d.privacy !== PrivacyMode.SOVEREIGN) {
+          fail("Offline mode required.");
+          return;
+        }
         setDoc(d);
         choose(d, index);
-        setDownload(undefined);
+        setReceipt(undefined);
         setReport(undefined);
         setPast(undefined);
         if (d.peer !== doc?.peer) {
@@ -153,46 +211,28 @@ export function Studio({ bridge }: { bridge: StudioBridge }) {
         if (command === "sync_import" && doc?.peer === d.peer)
           setValue(d.titles[key] ?? "");
         const checked = await bridge.run("validate", { revision: revision(d) });
-        setReport(checked.report);
+        if (checked.error) fail(safeMessage(checked.error.code));
+        else setReport(checked.report);
       } else if (command === "validate") setReport(response.report);
       else if (command === "history_frontiers") {
         setIds(response.points.map((p) => p.peer + ":" + p.counter).join("\n"));
         setPast(undefined);
       } else if (command === "history_checkout") setPast(response.preview);
       else if (command.startsWith("sync_export"))
-        setPacket(response.artifactBase64);
-      else prepareFile(response, input.format || "pdf");
-    } catch (err) {
-      fail(
-        typeof err === "object" &&
-          err &&
-          "message" in err &&
-          typeof err.message === "string"
-          ? err.message
-          : "Studio could not complete the request.",
-      );
+        setPacket(await convertPacket(response.envelope));
+      else if (response.savedName)
+        setReceipt({
+          name: response.savedName,
+          digest: response.sha256,
+          pages: response.pageCount,
+        });
+      else fail(generic);
+    } catch {
+      fail(generic);
     } finally {
       setBusy(false);
       working.current = false;
     }
-  }
-
-  function prepareFile(response: StudioResponse, format: string) {
-    const type =
-      format === "pdf"
-        ? "application/pdf"
-        : format === "fdx"
-          ? "application/xml"
-          : "text/plain";
-    const url = URL.createObjectURL(
-      new Blob([bytes(response.artifactBase64)], { type }),
-    );
-    setDownload({
-      url,
-      name: "screenplay." + format,
-      digest: response.sha256,
-      pages: response.pageCount,
-    });
   }
 
   function pdf() {
@@ -237,7 +277,7 @@ export function Studio({ bridge }: { bridge: StudioBridge }) {
             Validate
           </button>
           <button className="primary" disabled={locked} onClick={pdf}>
-            Export PDF
+            Save PDF
           </button>
           <button
             aria-label="Toggle sync drawer"
@@ -281,21 +321,20 @@ export function Studio({ bridge }: { bridge: StudioBridge }) {
             <label>
               Field
               <input
-                maxLength={64}
                 required
                 value={key}
                 disabled={busy}
-                onChange={(e) => setKey(e.target.value)}
+                {...field(64, setKey)}
               />
             </label>
             <label>
               Value
               <input
                 required
-                maxLength={65536}
+
                 value={value}
                 disabled={busy}
-                onChange={(e) => setValue(e.target.value)}
+                {...field(FIELD, setValue)}
               />
             </label>
             <button disabled={locked}>Save field</button>
@@ -426,9 +465,9 @@ export function Studio({ bridge }: { bridge: StudioBridge }) {
                       6,
                       Math.min(24, draft.split("\n").length + 1),
                     )}
-                    maxLength={65536}
+
                     value={draft}
-                    onChange={(e) => edit(e.target.value)}
+                    {...field(FIELD, edit)}
                   />
                 </label>
                 <div className="row">
@@ -484,13 +523,13 @@ export function Studio({ bridge }: { bridge: StudioBridge }) {
               </p>
               <label>
                 Local vector
-                <textarea readOnly value={doc.vectorBase64} />
+                <textarea readOnly value={base64Encode(doc.vector)} />
               </label>
               <label>
                 Receiver vector
                 <textarea
                   value={vector}
-                  onChange={(e) => setVector(e.target.value)}
+                  {...field(encoded(VECTOR), setVector, "vector")}
                 />
               </label>
               <div className="row">
@@ -502,11 +541,7 @@ export function Studio({ bridge }: { bridge: StudioBridge }) {
                 </button>
                 <button
                   disabled={locked || !vector}
-                  onClick={() =>
-                    run("sync_export_updates", {
-                      envelopeBase64: vector.trim(),
-                    })
-                  }
+                  onClick={() => run("sync_export_updates")}
                 >
                   Export updates
                 </button>
@@ -517,10 +552,14 @@ export function Studio({ bridge }: { bridge: StudioBridge }) {
                   rows={4}
                   disabled={busy}
                   value={packet}
-                  onChange={(e) => {
-                    setPacket(e.target.value);
-                    setConfirm(undefined);
-                  }}
+                  {...field(
+                    encoded(BLOB),
+                    (text) => {
+                      setPacket(text);
+                      setConfirm(undefined);
+                    },
+                    "packet",
+                  )}
                 />
               </label>
               <div className="row">
@@ -529,7 +568,6 @@ export function Studio({ bridge }: { bridge: StudioBridge }) {
                   onClick={() =>
                     run("sync_import", {
                       format: "updates",
-                      envelopeBase64: packet.trim(),
                     })
                   }
                 >
@@ -548,11 +586,7 @@ export function Studio({ bridge }: { bridge: StudioBridge }) {
                   <button
                     disabled={locked}
                     onClick={() =>
-                      run(
-                        "sync_import",
-                        { format: "snapshot", envelopeBase64: packet.trim() },
-                        0,
-                      )
+                      run("sync_import", { format: "snapshot" }, 0)
                     }
                   >
                     Replace session
@@ -572,10 +606,14 @@ export function Studio({ bridge }: { bridge: StudioBridge }) {
                 <textarea
                   value={ids}
                   disabled={busy}
-                  onChange={(e) => {
-                    setIds(e.target.value);
-                    setPast(undefined);
-                  }}
+                  {...field(
+                    HISTORY,
+                    (text) => {
+                      setIds(text);
+                      setPast(undefined);
+                    },
+                    "history",
+                  )}
                 />
               </label>
               <button
@@ -599,7 +637,7 @@ export function Studio({ bridge }: { bridge: StudioBridge }) {
           )}
           {tab === "Export" && (
             <>
-              <h2>Print and interchange</h2>
+              <h2>Save to Sialki Studio Exports</h2>
               <div className="row">
                 <button disabled={locked} onClick={pdf}>
                   US Letter PDF
@@ -614,15 +652,15 @@ export function Studio({ bridge }: { bridge: StudioBridge }) {
                   </button>
                 ))}
               </div>
-              {download && (
+              {receipt && (
                 <section>
-                  <h3>{download.name}</h3>
-                  {download.pages > 0 && <p>Pages {download.pages}</p>}
-                  <a download={download.name} href={download.url}>
-                    Download {download.name}
-                  </a>
+                  <h3>{receipt.name}</h3>
+                  {receipt.pages > 0 && <p>Pages {receipt.pages}</p>}
+                  <p role="status">
+                    Saved in Sialki Studio Exports in your home folder.
+                  </p>
                   <small>SHA-256</small>
-                  <code>{download.digest}</code>
+                  <code>{receipt.digest}</code>
                 </section>
               )}
             </>
@@ -647,7 +685,7 @@ export function Studio({ bridge }: { bridge: StudioBridge }) {
             rows={12}
             disabled={busy}
             value={source}
-            onChange={(e) => setSource(e.target.value)}
+            {...field(BLOB, setSource)}
           />
         </label>
         {failure && modal.current?.open && <p role="alert">{failure}</p>}

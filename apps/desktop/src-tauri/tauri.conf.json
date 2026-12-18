@@ -24,7 +24,7 @@
       "capabilities": [
         "default"
       ],
-      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; connect-src 'none'",
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; connect-src ipc://localhost http://ipc.localhost",
       "assetProtocol": {
         "enable": false,
         "scope": []

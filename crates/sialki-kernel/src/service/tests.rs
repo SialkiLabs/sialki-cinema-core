@@ -5,6 +5,66 @@ use std::fs;
 const PROJECT: &str = "PRJ-REMEDIATION";
 const PROOF: [u8; 32] = [21; 32];
 
+#[test]
+fn service_hash_vectors_preserve_mcp_and_version_studio() {
+    let check = |span: &str| Finding {
+        rule: "I-16".into(),
+        status: Status::Pass,
+        evidence: vec![span.into()],
+        message: "OK".into(),
+    };
+    let digest = "0".repeat(64);
+    let raw = b"A\nBC";
+    let located = "L1-L2@0:4";
+    for (source, evidence, expected) in [
+        (
+            None,
+            located,
+            "c64c89ed5e57dc3c9c22d1907d555f0a38f13dce859d1e948bc657908f6b0c96",
+        ),
+        (
+            Some(raw.as_slice()),
+            "unknown",
+            "0dbb0d340d795e1db2c4fc969644de081c5c1c818780a7af2fb0b4976741e1a2",
+        ),
+        (
+            Some(raw.as_slice()),
+            located,
+            "6e7570d3cb93e3311193130a8e52c8a464821b41a075b676bd205f8f9f369b20",
+        ),
+    ] {
+        let report = report_at(vec![check(evidence)], &digest, 1_700_000_000, source).unwrap();
+        assert_eq!(report.report_sha256, expected);
+        let located = source.is_some() && evidence == located;
+        assert_eq!(report.checks[0].line, u32::from(located));
+        assert_eq!(report.checks[0].line_end, located.then_some(2));
+    }
+}
+
+#[test]
+fn evidence_spans_must_match_complete_source_lines() {
+    for bad in [
+        "L0-L2@0:4",
+        "L2-L1@0:4",
+        "L1-L2@4:0",
+        "L1-L2@0:5",
+        "L1-L2@0:4x",
+        "L1-L2@0:3",
+        "L2-L2@1:4",
+        "L1-L3@0:4",
+        "L+1-L2@0:4",
+        "L01-L2@0:4",
+        "L1-L2@x",
+        "L1-L2@0:4:5",
+    ] {
+        assert_eq!(EvidenceSpan::parse(bad, b"A\nBC"), None, "{bad}");
+    }
+    assert_eq!(
+        EvidenceSpan::parse("L2-L2@2:4", b"A\nBC"),
+        Some(EvidenceSpan { first: 2, last: 2 })
+    );
+}
+
 fn call(
     service: &mut Service,
     operation: Operation,

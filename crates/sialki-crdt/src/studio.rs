@@ -119,6 +119,17 @@ impl Renderer {
 pub struct Studio(Mutex<Document>);
 
 impl Studio {
+    /// Revalidate the last committed snapshot after an unwind inside the lock.
+    pub fn recover(&self) -> Result<()> {
+        if let Err(poison) = self.0.lock() {
+            let mut doc = poison.into_inner();
+            let restored = super::isolated(|| Document::restore(doc.peer(), &doc.snapshot()?))?;
+            *doc = restored;
+            self.0.clear_poison();
+        }
+        Ok(())
+    }
+
     pub fn new(doc: Document) -> Self {
         Self(Mutex::new(doc))
     }

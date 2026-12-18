@@ -39,7 +39,7 @@ enum GateExitCode {
   GATE_EXIT_CODE_BLOCKED = 3;
 }
 
-// Per-check finding status, mirroring oracle CheckFinding semantics.
+// Finding status for each check, mirroring oracle CheckFinding semantics.
 enum CheckStatus {
   CHECK_STATUS_UNSPECIFIED = 0;
   CHECK_STATUS_PASS = 1;
@@ -65,7 +65,7 @@ enum ExportFormat {
   EXPORT_FORMAT_OTIO = 4;
 }
 
-// Capability-scoped seat token claims, Ed25519 signed (SIALPHAW).
+// Seat token claims restricted by capability, Ed25519 signed (SIALPHAW).
 // The token binds one seat to one draft hash for a bounded time window.
 message SeatTokenClaims {
   string token_id = 1;
@@ -90,11 +90,13 @@ message GateViolation {
   string message = 3;
   uint32 line = 4;
   uint32 column = 5;
-  uint32 line_end = 6;
+  // Studio schema 2.0.0 only. Absent on the original MCP contract.
+  optional uint32 line_end = 6;
 }
 
-// Aggregated deterministic gate report. report_sha256 is the RFC 8785
-// canonical JSON hash of the report body excluding the hash field itself.
+// Service digest covers the RFC 8785 body including generated_at_unix.
+// Schema 1.1.0 retains the original MCP projection. Schema 2.0.0
+// includes line_end on every check, with zero for missing evidence.
 message GateReport {
   GateExitCode exit_code = 1;
   repeated GateViolation checks = 2;
@@ -445,7 +447,9 @@ message StudioDocument {
   uint32 source_bytes = 6;
   uint32 block_count = 7;
   string vector_sha256 = 8;
-  string vector_base64 = 9;
+  reserved 9;
+  reserved "vector_base64";
+  bytes vector = 10;
 }
 
 message StudioRequest {
@@ -454,9 +458,11 @@ message StudioRequest {
   string key = 3;
   string id = 4;
   uint32 index = 5;
-  string envelope_base64 = 6;
+  reserved 6;
+  reserved "envelope_base64";
   repeated StudioPoint points = 7;
   string format = 8;
+  bytes envelope = 9;
 }
 
 message StudioResponse {
@@ -464,7 +470,12 @@ message StudioResponse {
   GateReport report = 2;
   repeated StudioPoint points = 3;
   string preview = 4;
-  string artifact_base64 = 5;
+  reserved 5;
+  reserved "artifact_base64";
   string sha256 = 6;
   uint32 page_count = 7;
+  bytes envelope = 8;
+  string saved_name = 9;
+  // On failure only error is populated.
+  KernelError error = 10;
 }

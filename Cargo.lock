@@ -4680,7 +4680,6 @@ dependencies = [
 name = "sialki-desktop"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
  "getrandom 0.4.4",
  "prost",
  "serde_json",

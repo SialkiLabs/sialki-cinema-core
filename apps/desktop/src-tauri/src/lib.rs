@@ -1,14 +1,14 @@
 #![forbid(unsafe_code)]
 
-use base64::{engine::general_purpose::STANDARD as B64, Engine};
+pub mod export;
 use prost::Message;
-use serde_json::{json, Value};
 use sialki_crdt::{
     decode_vector, encode_vector, studio::Studio, CrdtError, Document, Edit, ID, MAX_BLOB,
     MAX_FIELD,
 };
 use sialki_kernel::canonical::sha256_bytes as hash;
 use sialki_kernel::service;
+use sialki_proto::v1::KernelError;
 use sialki_proto::v1::{
     PrivacyMode, StudioBlock, StudioDocument, StudioPoint, StudioRequest as Request,
     StudioResponse as Response,
@@ -23,8 +23,49 @@ type Session = Arc<Mutex<Option<Arc<Studio>>>>;
 
 #[derive(Clone, Default)]
 pub struct AppState {
+    home: Option<Arc<std::path::PathBuf>>,
     session: Session,
     busy: Arc<AtomicBool>,
+}
+
+impl AppState {
+    pub fn with_export_home(home: std::path::PathBuf) -> Self {
+        Self {
+            home: Some(Arc::new(home)),
+            ..Default::default()
+        }
+    }
+
+    fn home(&self) -> Result<std::path::PathBuf> {
+        self.home
+            .as_deref()
+            .cloned()
+            .or_else(std::env::home_dir)
+            .ok_or(CrdtError::Worker)
+    }
+
+    // The permit serializes every session access. This lock protects only an Arc swap.
+    fn slot(&self) -> std::sync::MutexGuard<'_, Option<Arc<Studio>>> {
+        self.session.lock().unwrap_or_else(|err| {
+            self.session.clear_poison();
+            err.into_inner()
+        })
+    }
+
+    fn replace(&self, doc: Studio) -> Arc<Studio> {
+        let studio = Arc::new(doc);
+        let old = self.slot().replace(studio.clone());
+        drop(old);
+        studio
+    }
+
+    fn current(&self) -> Result<Arc<Studio>> {
+        let current = self.slot().clone();
+        match current {
+            Some(studio) => Ok(studio),
+            None => Ok(self.replace(Studio::new(Document::new(peer()?)?))),
+        }
+    }
 }
 
 fn peer() -> Result<u64> {
@@ -50,65 +91,121 @@ fn document(doc: &Document) -> Result<StudioDocument> {
         peer: doc.peer().to_string(),
         privacy: PrivacyMode::Sovereign as i32,
         vector_sha256: hash(&vector),
-        vector_base64: B64.encode(vector),
+        vector,
     })
 }
 
-fn artifact(bytes: Vec<u8>, pages: usize) -> Response {
+fn sync_packet(bytes: Vec<u8>) -> Response {
     Response {
         sha256: hash(&bytes),
-        artifact_base64: B64.encode(bytes),
-        page_count: pages as u32,
+        envelope: bytes,
         ..Default::default()
     }
 }
 
-fn decode(input: &str) -> Result<Vec<u8>> {
-    if input.len() > MAX_BLOB.div_ceil(3) * 4 {
-        return Err(CrdtError::BlobLimit);
+pub const MAX_REQUEST: usize = 6 * 1024 * 1024;
+const MAX_VECTOR: usize = 38 + 256 * 12;
+
+fn field<'a>(bytes: &mut &'a [u8], max: usize) -> Result<&'a [u8]> {
+    let len = prost::decode_length_delimiter(&mut *bytes).map_err(|_| CrdtError::Envelope)?;
+    if len > max {
+        return Err(CrdtError::FieldLimit);
     }
-    B64.decode(input).map_err(|_| CrdtError::Envelope)
+    let (data, tail) = bytes.split_at_checked(len).ok_or(CrdtError::Envelope)?;
+    *bytes = tail;
+    Ok(data)
 }
 
-// Limit repeated messages before allocating the next frontier.
-fn request(encoded: &str) -> Result<Request> {
-    use prost::encoding::{decode_key, DecodeContext};
-    if encoded.len() > 8 * 1024 * 1024 {
+fn point(mut bytes: &[u8]) -> Result<StudioPoint> {
+    use prost::encoding::{decode_key, decode_varint, WireType::*};
+    use CrdtError::Envelope;
+    let mut result = StudioPoint::default();
+    let mut seen = 0;
+    while !bytes.is_empty() {
+        let (tag, wire) = decode_key(&mut bytes).map_err(|_| Envelope)?;
+        match (tag, wire) {
+            (1, LengthDelimited) if seen & 1 == 0 => {
+                let peer = field(&mut bytes, 20)?;
+                if peer.is_empty() || !peer.iter().all(u8::is_ascii_digit) {
+                    return Err(Envelope);
+                }
+                result.peer = std::str::from_utf8(peer).map_err(|_| Envelope)?.to_owned();
+                if result.peer.parse::<u64>().is_err() {
+                    return Err(Envelope);
+                }
+                seen |= 1;
+            }
+            (2, Varint) if seen & 2 == 0 => {
+                result.counter = decode_varint(&mut bytes)
+                    .map_err(|_| Envelope)?
+                    .try_into()
+                    .map_err(|_| Envelope)?;
+                seen |= 2;
+            }
+            _ => return Err(Envelope),
+        }
+    }
+    // Zero counters are omitted in canonical proto3 messages.
+    if seen & 1 == 0 {
+        return Err(Envelope);
+    }
+    Ok(result)
+}
+
+fn request(mut bytes: &[u8], command: &str) -> Result<Request> {
+    use prost::encoding::{decode_key, decode_varint, DecodeContext, WireType::*};
+    use CrdtError::Envelope;
+    if bytes.len() > MAX_REQUEST {
         return Err(CrdtError::BlobLimit);
     }
-    let raw = B64.decode(encoded).map_err(|_| CrdtError::Envelope)?;
-    let mut bytes = raw.as_slice();
     let mut req = Request::default();
     let mut seen = 0u16;
     while !bytes.is_empty() {
-        let (tag, wire) = decode_key(&mut bytes).map_err(|_| CrdtError::Envelope)?;
-        if tag > 8 || (tag == 7 && req.points.len() >= 256) || (tag != 7 && seen & (1 << tag) != 0)
-        {
-            return Err(CrdtError::Envelope);
+        let (tag, wire) = decode_key(&mut bytes).map_err(|_| Envelope)?;
+        if tag > 9 || (tag != 7 && seen & (1 << tag) != 0) {
+            return Err(Envelope);
         }
         seen |= 1 << tag;
+        if tag == 5 && wire == Varint {
+            req.index = decode_varint(&mut bytes)
+                .map_err(|_| Envelope)?
+                .try_into()
+                .map_err(|_| Envelope)?;
+            continue;
+        }
+        if wire != LengthDelimited {
+            return Err(Envelope);
+        }
+        if tag == 7 {
+            if req.points.len() >= 256 {
+                return Err(Envelope);
+            }
+            req.points.push(point(field(&mut bytes, 33)?)?);
+            continue;
+        }
+        let limit = match tag {
+            1 => 96,
+            2 if matches!(command, "studio_load_fountain" | "studio_validate") => MAX_BLOB,
+            2 => MAX_FIELD,
+            3 => 64,
+            4 => 128,
+            8 => 16,
+            9 if command == "studio_sync_export_updates" => MAX_VECTOR,
+            9 if command == "studio_sync_import" => MAX_BLOB,
+            _ => return Err(Envelope),
+        };
+        // Inspect the borrowed length before Prost materializes the value.
+        let mut probe = bytes;
+        field(&mut probe, limit)?;
         req.merge_field(tag, wire, &mut bytes, DecodeContext::default())
-            .map_err(|_| CrdtError::Envelope)?;
-    }
-    if req.source.len() > MAX_BLOB
-        || req.key.len() > 64
-        || req.id.len() > 128
-        || req.format.len() > 16
-        || req.revision.len() > 96
-        || req.points.iter().any(|p| p.peer.len() > 20)
-    {
-        return Err(CrdtError::FieldLimit);
+            .map_err(|_| Envelope)?;
     }
     Ok(req)
 }
 
 fn execute(state: &AppState, command: &str, req: Request) -> Result<Response> {
     use CrdtError::*;
-    let mut session = state.session.lock().map_err(|_| Worker)?;
-    if session.is_none() {
-        *session = Some(Arc::new(Studio::new(Document::new(peer()?)?)));
-    }
-    let studio = session.as_ref().ok_or(Worker)?.clone();
+    let mut studio = state.current()?;
     let mut response = Response::default();
     if !matches!(command, "studio_status" | "studio_get_document") {
         let revision = studio.view(|d| {
@@ -126,7 +223,7 @@ fn execute(state: &AppState, command: &str, req: Request) -> Result<Response> {
     match command {
         "studio_status" | "studio_get_document" => {}
         "studio_load_fountain" => {
-            *session = Some(Arc::new(Studio::from_fountain(peer()?, &req.source)?))
+            studio = state.replace(Studio::from_fountain(peer()?, &req.source)?)
         }
         "studio_upsert_title" => studio.commit(&[Edit::Title {
             key: &req.key,
@@ -158,32 +255,25 @@ fn execute(state: &AppState, command: &str, req: Request) -> Result<Response> {
             }])?;
         }
         "studio_validate" => {
-            let output = match req.format.as_str() {
-                "" | "fountain" => studio.validate()?,
-                "fdx" => {
-                    sialki_kernel::gates::runner::run_script_bytes(req.source.as_bytes(), "fdx")
-                        .map_err(|_| Validation)?
+            let result = match req.format.as_str() {
+                "" | "fountain" => {
+                    service::studio_report(studio.fountain()?.as_bytes(), "fountain")
                 }
+                "fdx" => service::studio_report(req.source.as_bytes(), "fdx"),
                 _ => return Err(Validation),
             };
-            response.report = Some(service::studio_report(output).map_err(|_| Validation)?);
+            response.report = Some(result.map_err(|_| Validation)?);
             return Ok(response);
         }
-        "studio_sync_export_snapshot" => return Ok(artifact(studio.snapshot()?, 0)),
+        "studio_sync_export_snapshot" => return Ok(sync_packet(studio.snapshot()?)),
         "studio_sync_export_updates" => {
-            if req.envelope_base64.len() > 4200 {
-                return Err(InvalidVector);
-            }
-            return Ok(artifact(
-                studio.updates(&decode_vector(&decode(&req.envelope_base64)?)?)?,
-                0,
-            ));
+            return Ok(sync_packet(studio.updates(&decode_vector(&req.envelope)?)?));
         }
         "studio_sync_import" => {
-            let bytes = decode(&req.envelope_base64)?;
+            let bytes = req.envelope;
             match req.format.as_str() {
                 "snapshot" => {
-                    *session = Some(Arc::new(Studio::new(Document::restore(peer()?, &bytes)?)))
+                    studio = state.replace(Studio::new(Document::restore(peer()?, &bytes)?))
                 }
                 "updates" => studio.sync(&bytes)?,
                 _ => return Err(Envelope),
@@ -216,8 +306,11 @@ fn execute(state: &AppState, command: &str, req: Request) -> Result<Response> {
             return Ok(response);
         }
         "studio_export_pdf" => {
+            if !matches!(req.format.as_str(), "" | "pdf") {
+                return Err(Validation);
+            }
             let (bytes, pages) = studio.print()?;
-            return Ok(artifact(bytes, pages));
+            return export::artifact(&state.home()?, "pdf", bytes, pages);
         }
         "studio_export_interchange" => {
             let fdx = match req.format.as_str() {
@@ -225,19 +318,17 @@ fn execute(state: &AppState, command: &str, req: Request) -> Result<Response> {
                 "fountain" => false,
                 _ => return Err(Validation),
             };
-            return Ok(artifact(
-                service::studio_export(studio.fountain()?.as_bytes(), fdx)
-                    .map_err(|_| Validation)?,
-                0,
-            ));
+            let bytes = service::studio_export(studio.fountain()?.as_bytes(), fdx)
+                .map_err(|_| Validation)?;
+            return export::artifact(&state.home()?, &req.format, bytes, 0);
         }
         _ => return Err(Validation),
     }
-    response.document = Some(session.as_ref().ok_or(Worker)?.view(document)?);
+    response.document = Some(studio.view(document)?);
     Ok(response)
 }
 
-fn error(e: CrdtError) -> Value {
+fn error(e: CrdtError) -> KernelError {
     use CrdtError::*;
     let (code, message) = match e {
         Busy => ("BUSY", "Wait for the active command to finish."),
@@ -260,7 +351,10 @@ fn error(e: CrdtError) -> Value {
         ),
         InvalidDocument => ("DOCUMENT", "This edit would change the Fountain structure."),
     };
-    json!({"code":code,"message":message})
+    KernelError {
+        code: code.into(),
+        message: message.into(),
+    }
 }
 
 struct Permit(Arc<AtomicBool>);
@@ -270,24 +364,76 @@ impl Drop for Permit {
     }
 }
 
-pub async fn dispatch(
-    state: AppState,
-    command: &'static str,
-    payload: String,
-) -> std::result::Result<String, Value> {
-    if state.busy.swap(true, Ordering::Acquire) {
-        return Err(error(CrdtError::Busy));
+fn failed(err: CrdtError) -> Vec<u8> {
+    Response {
+        error: Some(error(err)),
+        ..Default::default()
     }
-    let permit = Permit(state.busy.clone());
+    .encode_to_vec()
+}
+
+fn admit(state: &AppState, body: &tauri::ipc::InvokeBody) -> Result<Permit> {
+    let tauri::ipc::InvokeBody::Raw(raw) = body else {
+        return Err(CrdtError::Envelope);
+    };
+    if raw.len() > MAX_REQUEST {
+        return Err(CrdtError::BlobLimit);
+    }
+    state
+        .busy
+        .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+        .map_err(|_| CrdtError::Busy)?;
+    Ok(Permit(state.busy.clone()))
+}
+
+pub async fn dispatch(
+    state: &AppState,
+    command: &'static str,
+    body: &tauri::ipc::InvokeBody,
+) -> Vec<u8> {
+    let permit = match admit(state, body) {
+        Ok(p) => p,
+        Err(err) => return failed(err),
+    };
+    let tauri::ipc::InvokeBody::Raw(raw) = body else {
+        return failed(CrdtError::Envelope);
+    };
+    // Request borrows Tauri storage. Only an admitted worker gets an owned copy.
+    let raw = raw.clone();
+    let state = state.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let _permit = permit;
-        request(&payload)
-            .and_then(|req| execute(&state, command, req))
-            .map(|reply| B64.encode(reply.encode_to_vec()))
-            .map_err(error)
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            #[cfg(test)]
+            if command == "panic_test" {
+                let _guard = state.slot();
+                panic!("test worker failure");
+            }
+            #[cfg(test)]
+            if command == "panic_doc" {
+                state
+                    .current()
+                    .unwrap()
+                    .view::<()>(|_| panic!("document failure"))
+                    .unwrap();
+            }
+            request(&raw, command)
+                .and_then(|req| execute(&state, command, req))
+                .map(|reply| reply.encode_to_vec())
+                .unwrap_or_else(failed)
+        }));
+        result.unwrap_or_else(|_| {
+            let current = state.slot().clone();
+            if let Some(studio) = current {
+                if studio.recover().is_err() {
+                    state.slot().take();
+                }
+            }
+            failed(CrdtError::Worker)
+        })
     })
     .await
-    .map_err(|_| error(CrdtError::Worker))?
+    .unwrap_or_else(|_| failed(CrdtError::Worker))
 }
 
 fn local_page(url: &tauri::Url) -> bool {
@@ -303,8 +449,8 @@ macro_rules! commands {
     ($($name:ident),+ $(,)?) => {
         $(
         #[tauri::command]
-        async fn $name(state:tauri::State<'_,AppState>,payload:String)->std::result::Result<String,Value>{
-            dispatch(state.inner().clone(),stringify!($name),payload).await
+        async fn $name(state:tauri::State<'_,AppState>,request:tauri::ipc::Request<'_>)->std::result::Result<tauri::ipc::Response,()>{
+            Ok(tauri::ipc::Response::new(dispatch(&state,stringify!($name),request.body()).await))
         }
         )+
         pub fn run(){
@@ -366,22 +512,68 @@ mod tests {
     }
 
     #[test]
-    fn reject_duplicate_fields_and_excess_frontiers() {
-        assert!(request(&B64.encode([10, 0, 10, 0])).is_err());
-        assert!(request(&B64.encode([58, 0].repeat(257))).is_err());
-        assert!(request("not base64").is_err());
-        assert!(request(&B64.encode([0])).is_err());
+    fn strict_wire_and_point_boundaries() {
+        let decode = |data: &[u8]| request(data, "studio_history_checkout");
+        for raw in [
+            &[10, 0, 10, 0][..],
+            &[0],
+            &[58, 4, 10],
+            &[58, 3, 10, 2, 49],
+            &[56, 0],
+            &[50, 0],
+        ] {
+            assert!(decode(raw).is_err());
+        }
+        let mut nested = vec![10, 1, b'1'];
+        for extra in [
+            &[10, 1, b'2'][..],
+            &[16, 1, 16, 2],
+            &[24, 1],
+            &[18, 0],
+            &[8, 0],
+            &[16, 128],
+        ] {
+            let item = [nested.as_slice(), extra].concat();
+            assert!(decode(&[&[58, item.len() as u8][..], &item].concat()).is_err());
+        }
+        nested = vec![10, 21];
+        nested.extend([b'1'; 21]);
+        assert!(point(&nested).is_err());
+        let raw = [58, 3, 10, 1, b'1'];
+        assert_eq!(decode(&raw.repeat(256)).unwrap().points.len(), 256);
+        assert!(decode(&raw.repeat(257)).is_err());
     }
 
     #[test]
-    fn errors_hide_details_and_busy_commands_fail_closed() {
-        assert!(!error(CrdtError::Render("private".into()))
-            .to_string()
-            .contains("private"));
+    fn transport_rejects_before_copy_and_recovers_after_panic() {
+        use tauri::ipc::InvokeBody;
         let state = AppState::default();
-        state.busy.store(true, Ordering::Release);
-        let err = tauri::async_runtime::block_on(dispatch(state, "studio_status", String::new()))
-            .unwrap_err();
-        assert_eq!(err["code"], "BUSY");
+        let body = InvokeBody::Raw(vec![]);
+        let call = |cmd, data: &InvokeBody| {
+            Response::decode(tauri::async_runtime::block_on(dispatch(&state, cmd, data)).as_slice())
+                .unwrap()
+        };
+        assert!(admit(&state, &InvokeBody::Raw(vec![0; MAX_REQUEST])).is_ok());
+        assert_eq!(
+            call("studio_status", &InvokeBody::Raw(vec![0; MAX_REQUEST + 1]))
+                .error
+                .unwrap()
+                .code,
+            "LIMIT"
+        );
+        assert!(call("studio_status", &InvokeBody::default())
+            .error
+            .is_some());
+        let guard = admit(&state, &body).unwrap();
+        assert_eq!(call("studio_status", &body).error.unwrap().code, "BUSY");
+        drop(guard);
+        let before = call("studio_status", &body).document.unwrap();
+        assert_eq!(call("panic_test", &body).error.unwrap().code, "WORKER");
+        assert_eq!(call("studio_status", &body).document.unwrap(), before);
+        assert_eq!(call("panic_doc", &body).error.unwrap().code, "WORKER");
+        assert_eq!(call("studio_status", &body).document.unwrap(), before);
+        assert!(!error(CrdtError::Render("private".into()))
+            .message
+            .contains("private"));
     }
 }

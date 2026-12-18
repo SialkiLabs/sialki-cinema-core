@@ -2,17 +2,27 @@ version: "3"
 
 tasks:
   proto:
-    desc: Lint contracts and regenerate committed Rust + Go code
+    desc: Lint contracts and regenerate Rust, Go and TypeScript bindings
     dir: proto
     cmds:
       - buf lint
       - buf generate
 
+  studio-ui:
+    desc: Prepare and verify the embedded Studio assets
+    dir: packages/ui
+    cmds:
+      - npm ci
+      - npm run typecheck
+      - npm run test
+      - npm run build
+
   test-rust:
     desc: Clippy (deny warnings) and full Rust workspace tests
     cmds:
-      - cargo clippy --workspace --all-targets -- -D warnings
-      - cargo test --workspace
+      - task: studio-ui
+      - cargo clippy --workspace --all-targets --locked -- -D warnings
+      - cargo test --workspace --locked
 
   test-go:
     desc: Pure Go vet and tests (CGO disabled)

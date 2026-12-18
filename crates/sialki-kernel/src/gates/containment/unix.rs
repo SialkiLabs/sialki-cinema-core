@@ -15,6 +15,27 @@ const DIRECTORY_FLAGS: OFlags = OFlags::RDONLY
 pub(super) struct Directory(Vec<File>);
 
 impl Directory {
+    pub(super) fn publish(&self, temp: &OsStr, name: &OsStr, bytes: &[u8]) -> io::Result<()> {
+        use std::io::Write;
+        use std::os::unix::fs::MetadataExt;
+        let dir = self.current();
+        let meta = dir.metadata()?;
+        if meta.uid() != rustix::process::geteuid().as_raw() || meta.mode() & 0o077 != 0 {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        let mut file = self.create_file(temp)?;
+        let result = (|| -> io::Result<()> {
+            file.write_all(bytes)?;
+            file.sync_all()?;
+            fs::linkat(dir, temp, dir, name, AtFlags::empty())?;
+            Ok(())
+        })();
+        let cleanup = self.remove_file(temp);
+        result?;
+        cleanup?;
+        dir.sync_all()
+    }
+
     pub(super) fn open_absolute(path: &Path) -> io::Result<Self> {
         let mut components = path.components();
         if components.next() != Some(Component::RootDir) {

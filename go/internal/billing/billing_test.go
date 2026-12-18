@@ -13,6 +13,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/sialki-labs/sialki-cinema-core/go/internal/hostconfig"
 )
 
 const key = "0123456789abcdef0123456789abcdef"
@@ -23,7 +25,7 @@ func openTest(t *testing.T, path string) *Store {
 	t.Helper()
 	s, err := Open(path, Config{"bus", "whsec_" + encoded(key), encoded(old), time.Now().Add(-time.Hour)})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("%s %v", hostconfig.PrivateFailureReason(err), err)
 	}
 	t.Cleanup(func() { s.Close() })
 	return s

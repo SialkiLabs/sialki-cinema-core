@@ -197,7 +197,7 @@ func (GateExitCode) EnumDescriptor() ([]byte, []int) {
 	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{2}
 }
 
-// Per-check finding status, mirroring oracle CheckFinding semantics.
+// Finding status for each check, mirroring oracle CheckFinding semantics.
 type CheckStatus int32
 
 const (
@@ -362,7 +362,7 @@ func (ExportFormat) EnumDescriptor() ([]byte, []int) {
 	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{5}
 }
 
-// Capability-scoped seat token claims, Ed25519 signed (SIALPHAW).
+// Seat token claims restricted by capability, Ed25519 signed (SIALPHAW).
 // The token binds one seat to one draft hash for a bounded time window.
 type SeatTokenClaims struct {
 	state            protoimpl.MessageState `protogen:"open.v1"`
@@ -506,13 +506,14 @@ func (x *SeatTokenClaims) GetPacketSha256() string {
 
 // One deterministic gate finding.
 type GateViolation struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	RuleId        string                 `protobuf:"bytes,1,opt,name=rule_id,json=ruleId,proto3" json:"rule_id,omitempty"`
-	Status        CheckStatus            `protobuf:"varint,2,opt,name=status,proto3,enum=sialki.cinema.v1.CheckStatus" json:"status,omitempty"`
-	Message       string                 `protobuf:"bytes,3,opt,name=message,proto3" json:"message,omitempty"`
-	Line          uint32                 `protobuf:"varint,4,opt,name=line,proto3" json:"line,omitempty"`
-	Column        uint32                 `protobuf:"varint,5,opt,name=column,proto3" json:"column,omitempty"`
-	LineEnd       uint32                 `protobuf:"varint,6,opt,name=line_end,json=lineEnd,proto3" json:"line_end,omitempty"`
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	RuleId  string                 `protobuf:"bytes,1,opt,name=rule_id,json=ruleId,proto3" json:"rule_id,omitempty"`
+	Status  CheckStatus            `protobuf:"varint,2,opt,name=status,proto3,enum=sialki.cinema.v1.CheckStatus" json:"status,omitempty"`
+	Message string                 `protobuf:"bytes,3,opt,name=message,proto3" json:"message,omitempty"`
+	Line    uint32                 `protobuf:"varint,4,opt,name=line,proto3" json:"line,omitempty"`
+	Column  uint32                 `protobuf:"varint,5,opt,name=column,proto3" json:"column,omitempty"`
+	// Studio schema 2.0.0 only. Absent on the original MCP contract.
+	LineEnd       *uint32 `protobuf:"varint,6,opt,name=line_end,json=lineEnd,proto3,oneof" json:"line_end,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -583,14 +584,15 @@ func (x *GateViolation) GetColumn() uint32 {
 }
 
 func (x *GateViolation) GetLineEnd() uint32 {
-	if x != nil {
-		return x.LineEnd
+	if x != nil && x.LineEnd != nil {
+		return *x.LineEnd
 	}
 	return 0
 }
 
-// Aggregated deterministic gate report. report_sha256 is the RFC 8785
-// canonical JSON hash of the report body excluding the hash field itself.
+// Service digest covers the RFC 8785 body including generated_at_unix.
+// Schema 1.1.0 retains the original MCP projection. Schema 2.0.0
+// includes line_end on every check, with zero for missing evidence.
 type GateReport struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
 	ExitCode        GateExitCode           `protobuf:"varint,1,opt,name=exit_code,json=exitCode,proto3,enum=sialki.cinema.v1.GateExitCode" json:"exit_code,omitempty"`
@@ -3927,7 +3929,7 @@ type StudioDocument struct {
 	SourceBytes   uint32                 `protobuf:"varint,6,opt,name=source_bytes,json=sourceBytes,proto3" json:"source_bytes,omitempty"`
 	BlockCount    uint32                 `protobuf:"varint,7,opt,name=block_count,json=blockCount,proto3" json:"block_count,omitempty"`
 	VectorSha256  string                 `protobuf:"bytes,8,opt,name=vector_sha256,json=vectorSha256,proto3" json:"vector_sha256,omitempty"`
-	VectorBase64  string                 `protobuf:"bytes,9,opt,name=vector_base64,json=vectorBase64,proto3" json:"vector_base64,omitempty"`
+	Vector        []byte                 `protobuf:"bytes,10,opt,name=vector,proto3" json:"vector,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4018,25 +4020,25 @@ func (x *StudioDocument) GetVectorSha256() string {
 	return ""
 }
 
-func (x *StudioDocument) GetVectorBase64() string {
+func (x *StudioDocument) GetVector() []byte {
 	if x != nil {
-		return x.VectorBase64
+		return x.Vector
 	}
-	return ""
+	return nil
 }
 
 type StudioRequest struct {
-	state          protoimpl.MessageState `protogen:"open.v1"`
-	Revision       string                 `protobuf:"bytes,1,opt,name=revision,proto3" json:"revision,omitempty"`
-	Source         string                 `protobuf:"bytes,2,opt,name=source,proto3" json:"source,omitempty"`
-	Key            string                 `protobuf:"bytes,3,opt,name=key,proto3" json:"key,omitempty"`
-	Id             string                 `protobuf:"bytes,4,opt,name=id,proto3" json:"id,omitempty"`
-	Index          uint32                 `protobuf:"varint,5,opt,name=index,proto3" json:"index,omitempty"`
-	EnvelopeBase64 string                 `protobuf:"bytes,6,opt,name=envelope_base64,json=envelopeBase64,proto3" json:"envelope_base64,omitempty"`
-	Points         []*StudioPoint         `protobuf:"bytes,7,rep,name=points,proto3" json:"points,omitempty"`
-	Format         string                 `protobuf:"bytes,8,opt,name=format,proto3" json:"format,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Revision      string                 `protobuf:"bytes,1,opt,name=revision,proto3" json:"revision,omitempty"`
+	Source        string                 `protobuf:"bytes,2,opt,name=source,proto3" json:"source,omitempty"`
+	Key           string                 `protobuf:"bytes,3,opt,name=key,proto3" json:"key,omitempty"`
+	Id            string                 `protobuf:"bytes,4,opt,name=id,proto3" json:"id,omitempty"`
+	Index         uint32                 `protobuf:"varint,5,opt,name=index,proto3" json:"index,omitempty"`
+	Points        []*StudioPoint         `protobuf:"bytes,7,rep,name=points,proto3" json:"points,omitempty"`
+	Format        string                 `protobuf:"bytes,8,opt,name=format,proto3" json:"format,omitempty"`
+	Envelope      []byte                 `protobuf:"bytes,9,opt,name=envelope,proto3" json:"envelope,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *StudioRequest) Reset() {
@@ -4104,13 +4106,6 @@ func (x *StudioRequest) GetIndex() uint32 {
 	return 0
 }
 
-func (x *StudioRequest) GetEnvelopeBase64() string {
-	if x != nil {
-		return x.EnvelopeBase64
-	}
-	return ""
-}
-
 func (x *StudioRequest) GetPoints() []*StudioPoint {
 	if x != nil {
 		return x.Points
@@ -4125,17 +4120,27 @@ func (x *StudioRequest) GetFormat() string {
 	return ""
 }
 
+func (x *StudioRequest) GetEnvelope() []byte {
+	if x != nil {
+		return x.Envelope
+	}
+	return nil
+}
+
 type StudioResponse struct {
-	state          protoimpl.MessageState `protogen:"open.v1"`
-	Document       *StudioDocument        `protobuf:"bytes,1,opt,name=document,proto3" json:"document,omitempty"`
-	Report         *GateReport            `protobuf:"bytes,2,opt,name=report,proto3" json:"report,omitempty"`
-	Points         []*StudioPoint         `protobuf:"bytes,3,rep,name=points,proto3" json:"points,omitempty"`
-	Preview        string                 `protobuf:"bytes,4,opt,name=preview,proto3" json:"preview,omitempty"`
-	ArtifactBase64 string                 `protobuf:"bytes,5,opt,name=artifact_base64,json=artifactBase64,proto3" json:"artifact_base64,omitempty"`
-	Sha256         string                 `protobuf:"bytes,6,opt,name=sha256,proto3" json:"sha256,omitempty"`
-	PageCount      uint32                 `protobuf:"varint,7,opt,name=page_count,json=pageCount,proto3" json:"page_count,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Document  *StudioDocument        `protobuf:"bytes,1,opt,name=document,proto3" json:"document,omitempty"`
+	Report    *GateReport            `protobuf:"bytes,2,opt,name=report,proto3" json:"report,omitempty"`
+	Points    []*StudioPoint         `protobuf:"bytes,3,rep,name=points,proto3" json:"points,omitempty"`
+	Preview   string                 `protobuf:"bytes,4,opt,name=preview,proto3" json:"preview,omitempty"`
+	Sha256    string                 `protobuf:"bytes,6,opt,name=sha256,proto3" json:"sha256,omitempty"`
+	PageCount uint32                 `protobuf:"varint,7,opt,name=page_count,json=pageCount,proto3" json:"page_count,omitempty"`
+	Envelope  []byte                 `protobuf:"bytes,8,opt,name=envelope,proto3" json:"envelope,omitempty"`
+	SavedName string                 `protobuf:"bytes,9,opt,name=saved_name,json=savedName,proto3" json:"saved_name,omitempty"`
+	// On failure only error is populated.
+	Error         *KernelError `protobuf:"bytes,10,opt,name=error,proto3" json:"error,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *StudioResponse) Reset() {
@@ -4196,13 +4201,6 @@ func (x *StudioResponse) GetPreview() string {
 	return ""
 }
 
-func (x *StudioResponse) GetArtifactBase64() string {
-	if x != nil {
-		return x.ArtifactBase64
-	}
-	return ""
-}
-
 func (x *StudioResponse) GetSha256() string {
 	if x != nil {
 		return x.Sha256
@@ -4215,6 +4213,27 @@ func (x *StudioResponse) GetPageCount() uint32 {
 		return x.PageCount
 	}
 	return 0
+}
+
+func (x *StudioResponse) GetEnvelope() []byte {
+	if x != nil {
+		return x.Envelope
+	}
+	return nil
+}
+
+func (x *StudioResponse) GetSavedName() string {
+	if x != nil {
+		return x.SavedName
+	}
+	return ""
+}
+
+func (x *StudioResponse) GetError() *KernelError {
+	if x != nil {
+		return x.Error
+	}
+	return nil
 }
 
 var File_sialki_cinema_v1_cinema_proto protoreflect.FileDescriptor
@@ -4238,14 +4257,15 @@ const file_sialki_cinema_v1_cinema_proto_rawDesc = "" +
 	"\n" +
 	"session_id\x18\v \x01(\tR\tsessionId\x12\x1b\n" +
 	"\tpacket_id\x18\f \x01(\tR\bpacketId\x12#\n" +
-	"\rpacket_sha256\x18\r \x01(\tR\fpacketSha256\"\xc0\x01\n" +
+	"\rpacket_sha256\x18\r \x01(\tR\fpacketSha256\"\xd2\x01\n" +
 	"\rGateViolation\x12\x17\n" +
 	"\arule_id\x18\x01 \x01(\tR\x06ruleId\x125\n" +
 	"\x06status\x18\x02 \x01(\x0e2\x1d.sialki.cinema.v1.CheckStatusR\x06status\x12\x18\n" +
 	"\amessage\x18\x03 \x01(\tR\amessage\x12\x12\n" +
 	"\x04line\x18\x04 \x01(\rR\x04line\x12\x16\n" +
-	"\x06column\x18\x05 \x01(\rR\x06column\x12\x19\n" +
-	"\bline_end\x18\x06 \x01(\rR\alineEnd\"\xba\x03\n" +
+	"\x06column\x18\x05 \x01(\rR\x06column\x12\x1e\n" +
+	"\bline_end\x18\x06 \x01(\rH\x00R\alineEnd\x88\x01\x01B\v\n" +
+	"\t_line_end\"\xba\x03\n" +
 	"\n" +
 	"GateReport\x12;\n" +
 	"\texit_code\x18\x01 \x01(\x0e2\x1e.sialki.cinema.v1.GateExitCodeR\bexitCode\x127\n" +
@@ -4505,7 +4525,7 @@ const file_sialki_cinema_v1_cinema_proto_rawDesc = "" +
 	"\acounter\x18\x02 \x01(\x05R\acounter\"5\n" +
 	"\vStudioBlock\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x16\n" +
-	"\x06source\x18\x02 \x01(\tR\x06source\"\xbf\x03\n" +
+	"\x06source\x18\x02 \x01(\tR\x06source\"\xc7\x03\n" +
 	"\x0eStudioDocument\x12D\n" +
 	"\x06titles\x18\x01 \x03(\v2,.sialki.cinema.v1.StudioDocument.TitlesEntryR\x06titles\x125\n" +
 	"\x06blocks\x18\x02 \x03(\v2\x1d.sialki.cinema.v1.StudioBlockR\x06blocks\x12\x1a\n" +
@@ -4515,29 +4535,35 @@ const file_sialki_cinema_v1_cinema_proto_rawDesc = "" +
 	"\fsource_bytes\x18\x06 \x01(\rR\vsourceBytes\x12\x1f\n" +
 	"\vblock_count\x18\a \x01(\rR\n" +
 	"blockCount\x12#\n" +
-	"\rvector_sha256\x18\b \x01(\tR\fvectorSha256\x12#\n" +
-	"\rvector_base64\x18\t \x01(\tR\fvectorBase64\x1a9\n" +
+	"\rvector_sha256\x18\b \x01(\tR\fvectorSha256\x12\x16\n" +
+	"\x06vector\x18\n" +
+	" \x01(\fR\x06vector\x1a9\n" +
 	"\vTitlesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xf3\x01\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01J\x04\b\t\x10\n" +
+	"R\rvector_base64\"\xfd\x01\n" +
 	"\rStudioRequest\x12\x1a\n" +
 	"\brevision\x18\x01 \x01(\tR\brevision\x12\x16\n" +
 	"\x06source\x18\x02 \x01(\tR\x06source\x12\x10\n" +
 	"\x03key\x18\x03 \x01(\tR\x03key\x12\x0e\n" +
 	"\x02id\x18\x04 \x01(\tR\x02id\x12\x14\n" +
-	"\x05index\x18\x05 \x01(\rR\x05index\x12'\n" +
-	"\x0fenvelope_base64\x18\x06 \x01(\tR\x0eenvelopeBase64\x125\n" +
+	"\x05index\x18\x05 \x01(\rR\x05index\x125\n" +
 	"\x06points\x18\a \x03(\v2\x1d.sialki.cinema.v1.StudioPointR\x06points\x12\x16\n" +
-	"\x06format\x18\b \x01(\tR\x06format\"\xb5\x02\n" +
+	"\x06format\x18\b \x01(\tR\x06format\x12\x1a\n" +
+	"\benvelope\x18\t \x01(\fR\benvelopeJ\x04\b\x06\x10\aR\x0fenvelope_base64\"\x93\x03\n" +
 	"\x0eStudioResponse\x12<\n" +
 	"\bdocument\x18\x01 \x01(\v2 .sialki.cinema.v1.StudioDocumentR\bdocument\x124\n" +
 	"\x06report\x18\x02 \x01(\v2\x1c.sialki.cinema.v1.GateReportR\x06report\x125\n" +
 	"\x06points\x18\x03 \x03(\v2\x1d.sialki.cinema.v1.StudioPointR\x06points\x12\x18\n" +
-	"\apreview\x18\x04 \x01(\tR\apreview\x12'\n" +
-	"\x0fartifact_base64\x18\x05 \x01(\tR\x0eartifactBase64\x12\x16\n" +
+	"\apreview\x18\x04 \x01(\tR\apreview\x12\x16\n" +
 	"\x06sha256\x18\x06 \x01(\tR\x06sha256\x12\x1d\n" +
 	"\n" +
-	"page_count\x18\a \x01(\rR\tpageCount*\x9c\x01\n" +
+	"page_count\x18\a \x01(\rR\tpageCount\x12\x1a\n" +
+	"\benvelope\x18\b \x01(\fR\benvelope\x12\x1d\n" +
+	"\n" +
+	"saved_name\x18\t \x01(\tR\tsavedName\x123\n" +
+	"\x05error\x18\n" +
+	" \x01(\v2\x1d.sialki.cinema.v1.KernelErrorR\x05errorJ\x04\b\x05\x10\x06R\x0fartifact_base64*\x9c\x01\n" +
 	"\bSeatRole\x12\x19\n" +
 	"\x15SEAT_ROLE_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fSEAT_ROLE_CHAIR\x10\x01\x12\x1d\n" +
@@ -4726,27 +4752,28 @@ var file_sialki_cinema_v1_cinema_proto_depIdxs = []int32{
 	57, // 62: sialki.cinema.v1.StudioResponse.document:type_name -> sialki.cinema.v1.StudioDocument
 	8,  // 63: sialki.cinema.v1.StudioResponse.report:type_name -> sialki.cinema.v1.GateReport
 	55, // 64: sialki.cinema.v1.StudioResponse.points:type_name -> sialki.cinema.v1.StudioPoint
-	10, // 65: sialki.cinema.v1.KernelService.SubmitDraft:input_type -> sialki.cinema.v1.SubmitDraftRequest
-	12, // 66: sialki.cinema.v1.KernelService.SubmitBlindReview:input_type -> sialki.cinema.v1.SubmitBlindReviewRequest
-	14, // 67: sialki.cinema.v1.KernelService.Export:input_type -> sialki.cinema.v1.ExportRequest
-	16, // 68: sialki.cinema.v1.KernelService.RunGates:input_type -> sialki.cinema.v1.RunGatesRequest
-	18, // 69: sialki.cinema.v1.KernelService.IssueSeatToken:input_type -> sialki.cinema.v1.IssueSeatTokenRequest
-	20, // 70: sialki.cinema.v1.KernelService.AppendJournal:input_type -> sialki.cinema.v1.AppendJournalRequest
-	22, // 71: sialki.cinema.v1.KernelService.QueryLedger:input_type -> sialki.cinema.v1.QueryLedgerRequest
-	28, // 72: sialki.cinema.v1.KernelService.Kernel:input_type -> sialki.cinema.v1.KernelRequest
-	11, // 73: sialki.cinema.v1.KernelService.SubmitDraft:output_type -> sialki.cinema.v1.SubmitDraftResponse
-	13, // 74: sialki.cinema.v1.KernelService.SubmitBlindReview:output_type -> sialki.cinema.v1.SubmitBlindReviewResponse
-	15, // 75: sialki.cinema.v1.KernelService.Export:output_type -> sialki.cinema.v1.ExportResponse
-	17, // 76: sialki.cinema.v1.KernelService.RunGates:output_type -> sialki.cinema.v1.RunGatesResponse
-	19, // 77: sialki.cinema.v1.KernelService.IssueSeatToken:output_type -> sialki.cinema.v1.IssueSeatTokenResponse
-	21, // 78: sialki.cinema.v1.KernelService.AppendJournal:output_type -> sialki.cinema.v1.AppendJournalResponse
-	24, // 79: sialki.cinema.v1.KernelService.QueryLedger:output_type -> sialki.cinema.v1.QueryLedgerResponse
-	29, // 80: sialki.cinema.v1.KernelService.Kernel:output_type -> sialki.cinema.v1.KernelResponse
-	73, // [73:81] is the sub-list for method output_type
-	65, // [65:73] is the sub-list for method input_type
-	65, // [65:65] is the sub-list for extension type_name
-	65, // [65:65] is the sub-list for extension extendee
-	0,  // [0:65] is the sub-list for field type_name
+	30, // 65: sialki.cinema.v1.StudioResponse.error:type_name -> sialki.cinema.v1.KernelError
+	10, // 66: sialki.cinema.v1.KernelService.SubmitDraft:input_type -> sialki.cinema.v1.SubmitDraftRequest
+	12, // 67: sialki.cinema.v1.KernelService.SubmitBlindReview:input_type -> sialki.cinema.v1.SubmitBlindReviewRequest
+	14, // 68: sialki.cinema.v1.KernelService.Export:input_type -> sialki.cinema.v1.ExportRequest
+	16, // 69: sialki.cinema.v1.KernelService.RunGates:input_type -> sialki.cinema.v1.RunGatesRequest
+	18, // 70: sialki.cinema.v1.KernelService.IssueSeatToken:input_type -> sialki.cinema.v1.IssueSeatTokenRequest
+	20, // 71: sialki.cinema.v1.KernelService.AppendJournal:input_type -> sialki.cinema.v1.AppendJournalRequest
+	22, // 72: sialki.cinema.v1.KernelService.QueryLedger:input_type -> sialki.cinema.v1.QueryLedgerRequest
+	28, // 73: sialki.cinema.v1.KernelService.Kernel:input_type -> sialki.cinema.v1.KernelRequest
+	11, // 74: sialki.cinema.v1.KernelService.SubmitDraft:output_type -> sialki.cinema.v1.SubmitDraftResponse
+	13, // 75: sialki.cinema.v1.KernelService.SubmitBlindReview:output_type -> sialki.cinema.v1.SubmitBlindReviewResponse
+	15, // 76: sialki.cinema.v1.KernelService.Export:output_type -> sialki.cinema.v1.ExportResponse
+	17, // 77: sialki.cinema.v1.KernelService.RunGates:output_type -> sialki.cinema.v1.RunGatesResponse
+	19, // 78: sialki.cinema.v1.KernelService.IssueSeatToken:output_type -> sialki.cinema.v1.IssueSeatTokenResponse
+	21, // 79: sialki.cinema.v1.KernelService.AppendJournal:output_type -> sialki.cinema.v1.AppendJournalResponse
+	24, // 80: sialki.cinema.v1.KernelService.QueryLedger:output_type -> sialki.cinema.v1.QueryLedgerResponse
+	29, // 81: sialki.cinema.v1.KernelService.Kernel:output_type -> sialki.cinema.v1.KernelResponse
+	74, // [74:82] is the sub-list for method output_type
+	66, // [66:74] is the sub-list for method input_type
+	66, // [66:66] is the sub-list for extension type_name
+	66, // [66:66] is the sub-list for extension extendee
+	0,  // [0:66] is the sub-list for field type_name
 }
 
 func init() { file_sialki_cinema_v1_cinema_proto_init() }
@@ -4754,6 +4781,7 @@ func file_sialki_cinema_v1_cinema_proto_init() {
 	if File_sialki_cinema_v1_cinema_proto != nil {
 		return
 	}
+	file_sialki_cinema_v1_cinema_proto_msgTypes[1].OneofWrappers = []any{}
 	file_sialki_cinema_v1_cinema_proto_msgTypes[22].OneofWrappers = []any{
 		(*KernelRequest_ProjectInit)(nil),
 		(*KernelRequest_ModeList)(nil),

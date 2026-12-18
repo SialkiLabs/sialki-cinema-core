@@ -31,6 +31,32 @@ const WIN_RESERVED_NAMES: [&str; 22] = [
 
 pub const MAX_CONTAINED_BYTES: usize = 64 * 1024 * 1024;
 
+/// Publish complete bytes without replacing an existing directory entry.
+/// Each component is opened relative to the previous directory handle.
+pub fn publish_new(
+    home: &Path,
+    folder: &str,
+    name: &str,
+    temporary: &str,
+    bytes: &[u8],
+) -> io::Result<()> {
+    for part in [folder, name, temporary] {
+        if part.is_empty()
+            || part.len() > 120
+            || part.ends_with(['.', ' '])
+            || !part
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b" ._-".contains(&b))
+            || check_windows_reserved_and_ads(part).is_err()
+        {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+    }
+    let mut dir = platform::Directory::open_absolute(home)?;
+    dir.enter(OsStr::new(folder), true)?;
+    dir.publish(OsStr::new(temporary), OsStr::new(name), bytes)
+}
+
 #[derive(Debug, Clone)]
 pub struct ContainmentError {
     pub message: String,

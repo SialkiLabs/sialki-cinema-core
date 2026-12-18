@@ -90,6 +90,16 @@ func syncDirectory(dir *os.Root) error {
 func privateFile(f *os.File, info os.FileInfo) bool {
 	return info.Mode() == 0o600 && info.Sys().(*syscall.Stat_t).Uid == uint32(os.Geteuid()) && checkFileACL(f, true)
 }
+
+func privateHandleReason(f *os.File, info os.FileInfo) string {
+	if !regularConfig(f, info) {
+		return "HANDLE_TYPE_OR_LINK"
+	}
+	if !privateFile(f, info) {
+		return "FILE_PRIVACY"
+	}
+	return ""
+}
 func openLedger(dir *os.Root, name string, create bool) (*os.File, error) {
 	flags := os.O_RDWR | unix.O_NOFOLLOW | unix.O_NONBLOCK
 	if create {

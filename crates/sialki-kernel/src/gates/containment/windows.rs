@@ -9,8 +9,8 @@ use std::path::{Component, Path, PathBuf, Prefix};
 use std::ptr::{null, null_mut};
 use windows_sys::Wdk::Foundation::OBJECT_ATTRIBUTES;
 use windows_sys::Wdk::Storage::FileSystem::{
-    FileDirectoryInformation, NtCreateFile, NtQueryDirectoryFile, FILE_CREATE,
-    FILE_DIRECTORY_FILE, FILE_DIRECTORY_INFORMATION, FILE_NON_DIRECTORY_FILE, FILE_OPEN, FILE_OPEN_IF,
+    FileDirectoryInformation, NtCreateFile, NtQueryDirectoryFile, FILE_CREATE, FILE_DIRECTORY_FILE,
+    FILE_DIRECTORY_INFORMATION, FILE_NON_DIRECTORY_FILE, FILE_OPEN, FILE_OPEN_IF,
     FILE_OPEN_REPARSE_POINT, FILE_SYNCHRONOUS_IO_NONALERT, NTCREATEFILE_CREATE_DISPOSITION,
     NTCREATEFILE_CREATE_OPTIONS,
 };
@@ -20,11 +20,12 @@ use windows_sys::Win32::Foundation::{
     STATUS_REPARSE_POINT_ENCOUNTERED, UNICODE_STRING,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    FileDispositionInfo, FileIdInfo, GetFileInformationByHandle, GetFileInformationByHandleEx, GetFileType, SetFileInformationByHandle,
-    BY_HANDLE_FILE_INFORMATION, DELETE, FILE_ACCESS_RIGHTS, FILE_ATTRIBUTE_NORMAL,
-    FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-    FILE_DISPOSITION_INFO, FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_ID_INFO, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE,
-    FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TYPE_DISK, SYNCHRONIZE,
+    FileDispositionInfo, FileIdInfo, GetFileInformationByHandle, GetFileInformationByHandleEx,
+    GetFileType, SetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, DELETE,
+    FILE_ACCESS_RIGHTS, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_REPARSE_POINT, FILE_DISPOSITION_INFO,
+    FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_GENERIC_READ,
+    FILE_GENERIC_WRITE, FILE_ID_INFO, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
+    FILE_SHARE_WRITE, FILE_TYPE_DISK, SYNCHRONIZE,
 };
 use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
 
@@ -132,6 +133,70 @@ fn open_relative(
 }
 
 impl Directory {
+    pub(super) fn publish(&self, temp: &OsStr, name: &OsStr, bytes: &[u8]) -> io::Result<()> {
+        use std::io::Write;
+        use windows_sys::Wdk::Storage::FileSystem::{
+            FileRenameInformation, NtSetInformationFile, FILE_RENAME_INFORMATION,
+        };
+        let units: Vec<u16> = name.encode_wide().collect();
+        let length = size_of_val(units.as_slice());
+        let size = offset_of!(FILE_RENAME_INFORMATION, FileName) + length;
+        // Allocate aligned, zeroed storage. ReplaceIfExists remains false.
+        let mut storage = vec![
+            0usize;
+            size.max(size_of::<FILE_RENAME_INFORMATION>())
+                .div_ceil(size_of::<usize>())
+        ];
+        let info = storage.as_mut_ptr().cast::<FILE_RENAME_INFORMATION>();
+        let (mut file, _) = open_relative(
+            self.current(),
+            temp,
+            FILE_GENERIC_WRITE | FILE_READ_ATTRIBUTES | DELETE,
+            FILE_CREATE,
+            FILE_NON_DIRECTORY_FILE,
+            0,
+        )?;
+        let result = (|| -> io::Result<()> {
+            file.write_all(bytes)?;
+            file.sync_all()?;
+            let mut status = IO_STATUS_BLOCK::default();
+            // Storage holds the header and UTF16 leaf. A null root renames within
+            // the same directory without a conflicting second directory open.
+            let code = unsafe {
+                (*info).FileNameLength = length as u32;
+                std::ptr::copy_nonoverlapping(
+                    units.as_ptr(),
+                    (&raw mut (*info).FileName).cast::<u16>(),
+                    units.len(),
+                );
+                NtSetInformationFile(
+                    file.as_raw_handle(),
+                    &mut status,
+                    info.cast(),
+                    size as u32,
+                    FileRenameInformation,
+                )
+            };
+            if code < 0 {
+                return Err(status_error(code));
+            }
+            Ok(())
+        })();
+        if result.is_err() {
+            let disposition = FILE_DISPOSITION_INFO { DeleteFile: true };
+            // Only the still exclusive staging handle can be marked for deletion.
+            unsafe {
+                SetFileInformationByHandle(
+                    file.as_raw_handle(),
+                    FileDispositionInfo,
+                    (&raw const disposition).cast(),
+                    size_of::<FILE_DISPOSITION_INFO>() as u32,
+                );
+            }
+        }
+        result
+    }
+
     pub(super) fn open_absolute(path: &Path) -> io::Result<Self> {
         let mut components = path.components();
         let (Some(Component::Prefix(prefix)), Some(Component::RootDir)) =

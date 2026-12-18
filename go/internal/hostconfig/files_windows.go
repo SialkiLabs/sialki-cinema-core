@@ -131,17 +131,36 @@ func openConfig(dir *os.Root, name string) (*os.File, error) {
 func createPrivate(dir *os.Root, name string) (*os.File, error) {
 	return createProtected(dir, name, windows.FILE_GENERIC_WRITE)
 }
-func privateFile(f *os.File, _ os.FileInfo) bool {
+func privateHandleReason(f *os.File, info os.FileInfo) string {
+	var attrs windows.ByHandleFileInformation
+	if !info.Mode().IsRegular() {
+		return "HANDLE_TYPE"
+	}
+	if windows.GetFileInformationByHandle(windows.Handle(f.Fd()), &attrs) != nil {
+		return "HANDLE_INFO"
+	}
+	if attrs.NumberOfLinks != 1 {
+		return "LINK_COUNT"
+	}
+	if attrs.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+		return "REPARSE"
+	}
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
-		return false
+		return "TOKEN_USER"
 	}
 	sd, err := windows.GetSecurityInfo(windows.Handle(f.Fd()), windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
 	if err != nil {
-		return false
+		return "OWNER_QUERY"
 	}
 	owner, _, err := sd.Owner()
-	return err == nil && owner != nil && owner.Equals(user.User.Sid) && trustedDACL(f, ^windows.ACCESS_MASK(0), false)
+	if err != nil || owner == nil || !owner.Equals(user.User.Sid) {
+		return "FILE_OWNER"
+	}
+	if !trustedDACL(f, ^windows.ACCESS_MASK(0), false) {
+		return "FILE_DACL"
+	}
+	return ""
 }
 func openLedger(dir *os.Root, name string, create bool) (*os.File, error) {
 	const access = windows.FILE_GENERIC_READ | windows.FILE_GENERIC_WRITE
