@@ -687,6 +687,15 @@ request ID and envelope. A longer ID consumes more of that space (L-06).
 Legacy Fountain and FDX responses duplicate content in `structuredContent`.
 That inherited behaviour remains separate work (M-05).
 
+[Task 7 hosted run 50510861473](https://github.com/SialkiLabs/sialki-cinema-core/actions/runs/50510861473)
+passed at `d6b0d3f52712099b1144b15454a02b7572b659a4`.
+[ubuntu-latest job 155854622568](https://github.com/SialkiLabs/sialki-cinema-core/actions/runs/50510861473/job/155854622568)
+completed in 7m39s,
+[macos-latest job 155854622820](https://github.com/SialkiLabs/sialki-cinema-core/actions/runs/50510861473/job/155854622820)
+completed in 12m8s, and
+[windows-latest job 155854622830](https://github.com/SialkiLabs/sialki-cinema-core/actions/runs/50510861473/job/155854622830)
+completed in 13m20s.
+
 Before remediation, Windows verification passed 397 workspace tests in 42 suites and 14
 CRDT tests in two suites without default features. Both had zero failures,
 ignored tests or filtered tests. Seven Go packages passed 68 top level
@@ -695,6 +704,50 @@ packages had no test files. The maximum OTIO response survived the HTTP
 bridge intact. The final JSON line check measured 5,592,793 bytes including
 the newline against 6,291,456 allowed. This is a measured example, not
 a fixed envelope length.
+
+### Task 8A | Live identity, whole graph, and voice gates
+
+`cinema_gate_validate` now admits `i-01`, `i-03`, and `voice-01` only during
+an active project session. Controller proof and the existing chair, architect,
+writer, and preproduction seats use the same evaluators. A critic receives
+`BLIND_ENVELOPE_VIOLATION`; a closed session returns `CAPABILITY_DENIED`.
+
+All three gates require one admitted script envelope matching the stored
+project, draft ID, source format, SHA-256, and contained bytes. Missing or
+ambiguous candidates block with process exit 3. Evaluators retain the actual
+envelope revision ID and dependency manifest digest rather than synthesizing
+candidate pins.
+
+I-01 validates the complete supported candidate schema, exact five field
+revision references, declaration ownership, semantic ID families, artifact
+history, authority proof, and references into the admitted index. External
+model, provider request, and tokenizer strings remain external identifiers.
+
+I-03 checks every admitted envelope and the current work journal head. It
+reuses `routing::check_dag` for revision and work graphs, so disconnected work
+cycles are visible. Depth 64 passes and depth 65 fails. `DERIVES_FROM` and
+`CONTAINS` propagate `TRANSITIVE_STALE`; `REFERENCES` requires reference
+revalidation; `RESPONDS_TO`, `APPROVES`, and `SUPERSEDES` are audit edges.
+Freshness includes exact PASS report coverage, approvals, revocations,
+tombstones, invalidation reports, predecessor completion, and final events.
+
+VOICE-01 uses a private pure Rust CPython compatible MT19937 replay. Integer
+seeds use CPython `init_by_array`; `getrandbits`, bounded draws, both sample
+branches, and shuffle are vector tested. Candidate lines and principals have
+stable ordering. NFKC masking covers normalized speaker aliases in profiles
+and dialogue. The answer key remains local and no unmasked dialogue enters a
+standalone gate report.
+
+The narrative evaluator preserves `UNTESTED` when no locked sample or verified
+reader result exists. Standalone `voice-01` adds a prerequisite BLOCKED result
+in that case. It requires one schema valid narrative ledger bound to the exact
+script revision, proven lock signer and answer key custody, and one independent
+reader review. Twenty samples contain ten per principal. PASS requires at least
+16 correct overall and at least 6 correct per principal; a verified lower score
+returns process exit 2. Missing or ambiguous ledgers and reviews return exit 3.
+
+The default, `script`, and `preflight` forms are unchanged. Task 8B dispatch,
+production plan, and closure gates remain fail closed with BLOCKED.
 
 ## MCP Contract With 12 Tools
 
@@ -1070,8 +1123,8 @@ order below. All ports are clean room against the frozen oracle at
    (I-04), causality (I-12), continuity (I-13), format truth (I-15),
    timing and closure (I-16), rights clearance (I-05), digests (I-02) and
    revocation (I-06). Narrative ledger gate ports the StoryGraph checks
-   (NAR-01/02/03, BEAT-01) with real FAIL rows; VOICE-01 stays UNTESTED
-   (see deviations). Storyboard and animatic gates port the exact field
+   (NAR-01/02/03, BEAT-01) with real FAIL rows. Task 8A adds deterministic
+   VOICE-01 sampling and verified reader scoring. Storyboard and animatic gates port the exact field
    closure, contiguous v1.1 sequence register, rational duration totals
    and anchor checks. Continuity export ports the change note preservation
    gate, which is where genuine I-17 FAIL rows originate (the HANDOFF
@@ -1099,10 +1152,6 @@ with an authenticated installation pin) alongside fail closed canaries.
   Buf STANDARD forbids enum aliases and a design that fails closed forbids
   UNSPECIFIED = PASS. The exact oracle process numbers (0, 2, 3) travel in
   `GateReport.process_exit_code`.
-- Step 2b VOICE-01: the oracle voice sampler uses Python `Random(seed)`
-  (MT19937 shuffle/sample). Exact parity is not ported; the kernel reports
-  VOICE-01 UNTESTED, which the report contract permits only for the
-  narrative subcommand. UNTESTED is never PASS.
 - Step 2b routing: the oracle library pins (286 files, 69 skills, 217
   references) are engine installation owned. Core ships the measurement
   machinery with installation owned approved baselines; skill packs
@@ -1119,7 +1168,3 @@ with an authenticated installation pin) alongside fail closed canaries.
   `icu_casemap` (pure Rust, no C FFI), added as workspace dependencies.
   Rust std provides neither, and the oracle uses Python
   `unicodedata.normalize("NFKC", ...)` plus `str.casefold()`.
-- Step 2b identity/graph: the full declaration aware I-01 identity gate
-  and the I-03 whole graph gate are not in the Step 2b layer list. The
-  identity resolution helpers they share are ported; the standalone gates
-  remain unported and are listed as not done in the handoff.

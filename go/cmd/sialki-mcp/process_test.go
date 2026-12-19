@@ -144,10 +144,36 @@ func TestMCPProcesses(t *testing.T) {
 	if err := os.Remove(contextFile); err != nil {
 		t.Fatal(err)
 	}
-	for _, deferred := range []string{"dispatch_gate", "production_plan_gate", "closure_gate", "I-01", "I-03", "VOICE-01"} {
+	for _, deferred := range []string{"dispatch_gate", "production_plan_gate", "closure_gate"} {
 		owner.call("cinema_gate_validate", &pb.GateValidateRequest{ProjectId: processProject, DraftId: draft.GetDraftId(),
 			Gate: deferred}, &gate)
 		assertGate(t, gate.GetGateReport(), 3, deferred)
+	}
+	for _, live := range []string{"I-01", "I-03", "VOICE-01"} {
+		owner.call("cinema_gate_validate", &pb.GateValidateRequest{ProjectId: processProject, DraftId: draft.GetDraftId(),
+			Gate: live}, &gate)
+		assertGate(t, gate.GetGateReport(), 3, live)
+	}
+	writeLiveProcessContext(t, contextDir, state, &draft, clean, "clean")
+	for _, live := range []string{"I-01", "I-03"} {
+		owner.call("cinema_gate_validate", &pb.GateValidateRequest{ProjectId: processProject, DraftId: draft.GetDraftId(),
+			Gate: live}, &gate)
+		assertGate(t, gate.GetGateReport(), 0, live)
+	}
+	owner.call("cinema_gate_validate", &pb.GateValidateRequest{ProjectId: processProject, DraftId: draft.GetDraftId(),
+		Gate: "VOICE-01"}, &gate)
+	assertGate(t, gate.GetGateReport(), 3, "narrative ledger")
+	writeLiveProcessContext(t, contextDir, state, &draft, clean, "dangling")
+	for _, live := range []string{"I-01", "I-03"} {
+		owner.call("cinema_gate_validate", &pb.GateValidateRequest{ProjectId: processProject, DraftId: draft.GetDraftId(),
+			Gate: live}, &gate)
+		assertGate(t, gate.GetGateReport(), 2, live)
+	}
+	writeLiveProcessContext(t, contextDir, state, &draft, clean, "ambiguous")
+	for _, live := range []string{"I-01", "I-03", "VOICE-01"} {
+		owner.call("cinema_gate_validate", &pb.GateValidateRequest{ProjectId: processProject, DraftId: draft.GetDraftId(),
+			Gate: live}, &gate)
+		assertGate(t, gate.GetGateReport(), 3, live)
 	}
 
 	var canon pb.QueryLedgerResponse
@@ -219,6 +245,10 @@ func TestMCPProcesses(t *testing.T) {
 		t.Fatal("issued critic token omitted a packet or session binding")
 	}
 	critic := processTools{t: t, ctx: ctx, session: session, token: issued.GetClaims()}
+	for _, live := range []string{"I-01", "I-03", "VOICE-01"} {
+		critic.reject("cinema_gate_validate", &pb.GateValidateRequest{ProjectId: processProject, DraftId: draft.GetDraftId(),
+			Gate: live}, "BLIND_ENVELOPE_VIOLATION")
+	}
 	critic.reject("cinema_export_interchange", pdfReq, "BLIND_ENVELOPE_VIOLATION")
 	critic.reject("cinema_export_interchange", exportReq, "BLIND_ENVELOPE_VIOLATION")
 	critic.reject("cinema_canon_query", &pb.QueryLedgerRequest{ProjectId: processProject, Query: "latch"},
@@ -356,6 +386,10 @@ func TestMCPProcesses(t *testing.T) {
 	preprod.reject("cinema_export_interchange", exportReq, "CAPABILITY_DENIED")
 	owner.call("cinema_session_close", &pb.SessionCloseRequest{ProjectId: processProject, SessionId: project.GetSessionId()},
 		&pb.SessionCloseResult{})
+	for _, live := range []string{"I-01", "I-03", "VOICE-01"} {
+		owner.reject("cinema_gate_validate", &pb.GateValidateRequest{ProjectId: processProject, DraftId: draft.GetDraftId(),
+			Gate: live}, "CAPABILITY_DENIED")
+	}
 	for _, format := range []pb.ExportFormat{pb.ExportFormat_EXPORT_FORMAT_FOUNTAIN, pb.ExportFormat_EXPORT_FORMAT_FDX, pb.ExportFormat_EXPORT_FORMAT_PDF, pb.ExportFormat_EXPORT_FORMAT_OTIO} {
 		closed := proto.CloneOf(exportReq)
 		closed.Format = format
@@ -582,6 +616,84 @@ func maximumExport(t *testing.T, format pb.ExportFormat, artifact []byte) {
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
+}
+
+func writeLiveProcessContext(
+	t *testing.T,
+	contextDir, state string,
+	draft *pb.SubmitDraftResponse,
+	source []byte,
+	mutation string,
+) {
+	t.Helper()
+	root := filepath.Dir(contextDir)
+	write := func(path string, raw []byte) {
+		t.Helper()
+		if err := os.WriteFile(path, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	encode := func(value any) []byte {
+		t.Helper()
+		raw, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	at := time.Now().UTC().Truncate(time.Second).Format(time.RFC3339)
+	var dependencies any = []any{}
+	if mutation == "dangling" {
+		dependencies = []any{map[string]any{
+			"edge": "REFERENCES", "invalidation_policy": "REVALIDATE_REFERENCE",
+			"target": map[string]any{
+				"project_id": processProject, "artifact_id": "ART-MISSING", "revision_id": "REV-MISSING",
+				"content_sha256": strings.Repeat("a", 64), "dependency_manifest_sha256": digestHex([]byte("[]")),
+			},
+		}}
+	}
+	script := map[string]any{
+		"schema_version": "1.1.0", "project_id": processProject, "format": "feature", "kind": "script",
+		"artifact_id": draft.GetDraftId(), "revision_id": "REV-LIVE-SCRIPT",
+		"content_sha256": digestHex(source), "dependency_manifest_sha256": digestHex(encode(dependencies)),
+		"content_path": "live-draft.fountain", "media_type": "text/plain", "lifecycle_state": "DRAFT",
+		"dependencies": dependencies, "created_at": at,
+		"creator": map[string]any{"seat": 0, "model": "Kimi-K3.1-Pro", "provider": "qoder_hosted",
+			"correlation_group": "moonshot-kimi", "run_id": "RUN-LIVE", "host": "qoder_desktop", "skills": []string{}},
+		"provenance": []string{}, "rights_refs": []string{}, "approval_refs": []string{},
+		"data_classification": "INTERNAL", "permitted_providers": []string{"local_only"},
+		"retention": map[string]any{"policy_id": "POL-LIVE", "delete_after": nil}, "validation_report_ref": nil,
+	}
+	write(filepath.Join(root, "live-draft.fountain"), source)
+	raw := encode(script)
+	write(filepath.Join(root, "live-script.json"), raw)
+	records := []map[string]string{{"path": "live-script.json", "content_sha256": digestHex(raw)}}
+	if mutation == "ambiguous" {
+		second := make(map[string]any, len(script))
+		for key, value := range script {
+			second[key] = value
+		}
+		second["revision_id"] = "REV-LIVE-OTHER"
+		raw = encode(second)
+		write(filepath.Join(root, "live-script-other.json"), raw)
+		records = append(records, map[string]string{"path": "live-script-other.json", "content_sha256": digestHex(raw)})
+	}
+	context := encode(map[string]any{
+		"schema_version": "1.1.0", "project_id": processProject, "decision_at": at, "check_stage": "ADMISSION",
+		"operation": "validate", "holder_run_id": nil, "current_fencing_token": nil,
+		"records": records, "graph_complete": true, "requested_purpose": "local_authoring",
+		"requested_medium": "text", "requested_provider": "local_only", "requested_territory": "WORLDWIDE",
+		"retention_until": nil, "model_id": nil, "region": nil, "meter": nil,
+	})
+	write(filepath.Join(contextDir, "context.json"), context)
+	private := filepath.Join(state, ".cinema-council")
+	if err := os.MkdirAll(private, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write(filepath.Join(private, "trusted-evidence.json"), encode(map[string]any{
+		"schema_version": "1.1.0", "evidence": []map[string]string{},
+		"contexts": []map[string]string{{"project_id": processProject, "content_sha256": digestHex(context)}},
+	}))
 }
 
 func readFountainFixture(t *testing.T, repo, name string) []byte {

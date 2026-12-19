@@ -58,16 +58,33 @@ closed sessions fail credential validation with `CAPABILITY_DENIED`.
    `gate_report`.
 4. **Validate deterministic gates**: Call `cinema_gate_validate` with
    `project_id`, `draft_id`, and optional `gate`:
-   - Active values: `""`, `"script"`, `"preflight"`.
+   - Active values: `""`, `"script"`, `"preflight"`, `"i-01"`, `"i-03"`,
+     and `"voice-01"`.
+   - The three live standalone gates require an active project session for
+     controller proof and allowed seats. Each requires exactly one admitted
+     `script` envelope matching the project, stored draft ID, source format,
+     draft SHA-256, and contained bytes. Missing or ambiguous binding returns
+     `CHECK_STATUS_BLOCKED` and process exit `3`.
+   - `"i-01"` validates declarations, logical references, exact five field
+     revision pointers, and external identifier exclusions. `"i-03"` evaluates
+     every admitted revision and the current work graph, including disconnected
+     work cycles. Its maximum measured dependency depth is 64.
+   - `"voice-01"` also requires exactly one schema valid narrative ledger bound
+     to that script revision. A verified independent reader review must contain
+     20 guesses and produce PASS or FAIL, with at least 16 correct overall and
+     at least 6 correct for each principal for PASS. Missing evidence, unproven
+     custody, dependent readers, and ambiguous reviews return process exit `3`.
+     Reports contain scores and digests only, never answer keys or unmasked
+     dialogue.
    - Interpret `gate_report` using `exit_code` and `process_exit_code`:
      `GATE_EXIT_CODE_PASS` (`0`), `GATE_EXIT_CODE_VALIDATION_FAIL` (`2`),
      `GATE_EXIT_CODE_BLOCKED` (`3`). Any `CHECK_STATUS_BLOCKED` finding forces
      exit code `3` and dominates failures.
-   - Deferred gates fail closed with `CHECK_STATUS_BLOCKED` (`process_exit_code`
-     `3`): `"dispatch_gate"`, `"dispatch"`, `"production plan"`,
-     `"production_plan"`, `"production_plan_gate"`, `"closure"`,
-     `"closure_gate"`, `"i-01"`, `"i-03"`, `"voice-01"`. Any other `gate` value
-     returns `INVALID_ARGUMENT`. Never fabricate or override a blocked gate.
+   - Task 8B deferred gates fail closed with `CHECK_STATUS_BLOCKED`
+     (`process_exit_code` `3`): `"dispatch_gate"`, `"dispatch"`,
+     `"production plan"`, `"production_plan"`, `"production_plan_gate"`,
+     `"closure"`, and `"closure_gate"`. Any other `gate` value returns
+     `INVALID_ARGUMENT`. Never fabricate or override a blocked gate.
 5. **Query canon and verify ledger**:
    - Call `cinema_canon_query` with `project_id`, `query`, and optional `limit`
      to search the SQLite WAL + FTS5 Narrative Causal Ledger.

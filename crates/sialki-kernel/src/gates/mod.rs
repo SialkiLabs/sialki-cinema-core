@@ -1,7 +1,8 @@
 //! Deterministic validation gates ported clean room from the frozen oracle.
 
-pub mod blind;
+pub mod approvals;
 pub mod bible;
+pub mod blind;
 pub mod causality;
 pub mod containment;
 pub mod context;
@@ -11,6 +12,7 @@ pub mod digests;
 pub mod fdx;
 pub mod formats;
 pub mod fountain;
+pub mod graph;
 pub mod identity;
 pub mod narrative;
 pub mod paginator;
@@ -25,4 +27,4 @@ pub mod runner;
 pub mod schemas;
 pub mod sidecar;
 pub mod timing;
-pub mod approvals;
+mod voice_rng;

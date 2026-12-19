@@ -185,6 +185,72 @@ Next, after owner publication, compare the pinned digest on hosted
 macOS and Linux with Windows. Task 7 hosted CI, import in an external
 editor and device runtime checks remain unverified.
 
+## Task 8A | Live identity, whole graph, and voice gates
+
+Base on local `main` was `d6b0d3f52712099b1144b15454a02b7572b659a4`.
+No push was performed.
+
+`cinema_gate_validate` now admits `i-01`, `i-03`, and `voice-01` during
+an active project session. Controller proof and the existing chair,
+architect, writer, and preproduction seats use the same evaluators. A
+critic receives `BLIND_ENVELOPE_VIOLATION`; a closed session returns
+`CAPABILITY_DENIED`.
+
+All three gates require one admitted script envelope matching the stored
+project, draft ID, source format, SHA-256, and contained bytes. Missing
+or ambiguous candidates block with process exit 3. Evaluators retain the
+actual envelope revision ID and dependency manifest digest rather than
+synthesizing candidate pins.
+
+I-01 validates the complete supported candidate schema, exact five field
+revision references, declaration ownership, semantic ID families,
+artifact history, authority proof, and references into the admitted
+index. External model, provider request, and tokenizer strings remain
+external identifiers. Ten identity gate tests cover declaration parity,
+reference validation, and schema field discovery.
+
+I-03 checks every admitted envelope and the current work journal head.
+It reuses `routing::check_dag` for revision and work graphs, so
+disconnected work cycles are visible. Depth 64 passes and depth 65
+fails. `DERIVES_FROM` and `CONTAINS` propagate `TRANSITIVE_STALE`;
+`REFERENCES` requires reference revalidation; `RESPONDS_TO`, `APPROVES`,
+and `SUPERSEDES` are audit edges. Nine graph tests cover the depth
+boundary, stale propagation, and work graph validation.
+
+VOICE-01 uses a private pure Rust CPython compatible MT19937 replay.
+Integer seeds use CPython `init_by_array`; `getrandbits`, bounded draws,
+both sample branches, and shuffle are vector tested. NFKC masking covers
+normalized speaker aliases in profiles and dialogue. The answer key
+remains local and no unmasked dialogue enters a standalone gate report.
+The narrative evaluator preserves `UNTESTED` when no locked sample or
+verified review exists; standalone blocks without a verified PASS/FAIL
+review. Eighteen narrative tests cover voice sampling, masking, and
+reader review thresholds.
+
+Service integration enforces D1 (unique admitted script envelope), D2
+(unique schema-valid narrative ledger), D4 (VOICE-01 prerequisite
+blocking), and D6 (active project session). Four service tests cover
+live gate admission, envelope binding, and critic denial. Go process
+tests exercise the live gates through the actual gateway and kernel with
+clean, dangling, and ambiguous contexts.
+
+### Task 8A verification on Windows
+
+Windows verification passed 434 workspace tests in 44 suites and 14
+CRDT tests in two suites without default features. Both had zero
+failures, ignored tests or filtered tests. Seven Go packages passed 147
+subtests with 2 failures (pre-existing baseline `TestReleaseBinary-
+Dependencies/sialki-kerneld` UCRT DLL detection, not introduced by Task
+8A). Three packages had no test files. Clippy, Cargo audit under the
+existing policy (1,663 advisories and 687 dependencies), the Windows
+kernel release, all three Go release builds, Go vet and Go build passed.
+The cgo dependency listing was empty. The protected paths had no diff.
+Law 5 scan found no em dashes, en dashes, or prose hyphen violations.
+The oracle stayed clean at `083c7841a0a905b2de27683a9f0d8d4b87904f88`.
+
+See the Task 8A section of [ARCHITECTURE.md](ARCHITECTURE.md) for the
+full gate specification.
+
 ## Task 6 | iOS App Sandbox and hosted compilation
 
 Base on `main` was `96bfe0295595e79ac21440329d3b7f6c12751728`.
@@ -2177,16 +2243,19 @@ freeze outranks the dash law for fixtures.
 - `dispatch_gate.py` (dispatch store gate), production plan gate and
   closure gate: unported; anything needing them fails closed.
 - Full declaration aware I-01 identity gate and I-03 whole graph gate:
-  the shared identity resolution helpers are ported; the standalone gates
-  remain unported.
+  ported in Task 8A. I-01 validates declaration ownership, semantic ID
+  families, authority proof, and five field revision references. I-03
+  checks every admitted envelope and the work journal head with depth
+  64/65 boundary validation.
 - Routing library pins (286 files, 69 skills, 217 references) are engine
   installation owned; Core ships the measurement machinery with
   installation owned approved baselines. Skill packs arrive in Phase 4.
   With no tokenizer the handoff budget check reports I-18 BLOCKED.
 - Blind read receipt Ed25519 host confinement verification lands with
   Step 3 IPC.
-- VOICE-01 narrative voice sampling: UNTESTED (Python MT19937 PRNG not
-  ported). Narrative beat disposition exception path is ported but has no
+- VOICE-01 narrative voice sampling: ported in Task 8A with CPython
+  compatible MT19937, NFKC masking, and verified reader review scoring.
+  Narrative beat disposition exception path is ported but has no
   dedicated negative test yet.
 - Authenticated local IPC (Named Pipe / UDS); kerneld only opens the ledger.
 - Seat token brokering over IPC; `sialki connect` host config writers.
@@ -2243,10 +2312,13 @@ freeze outranks the dash law for fixtures.
 
 ## Next Concrete Step
 
-Task 7 audit remediation cleared locally on Windows. Owner publication
-of local `main` and hosted CI are pending. Compare the pinned OTIO
-digest on macOS and Linux with Windows after publication. Tasks 8 to 10
-remain open. Keep M-05 separate. External editor import, native saves
-on macOS and Linux, device runtime and live blind host confinement
-remain unverified. Finding submission requires a provisioned external
-attester under `host-attesters.json`.
+Task 8A live identity, whole graph, and voice gates cleared locally on
+Windows. Owner publication of local `main` and hosted CI are pending.
+Task 8B deferred MCP gates remain open. Tasks 9 and 10 remain open.
+Keep M-05 separate. External editor import, native saves on macOS and
+Linux, device runtime and live blind host confinement remain unverified.
+Finding submission requires a provisioned external attester under
+`host-attesters.json`. The pre-existing `TestReleaseBinaryDependencies/
+sialki-kerneld` UCRT DLL detection failure at baseline needs a separate
+fix to add `api-ms-win-crt-*` DLLs to the Windows system library
+allowlist in `packaging_test.go`.

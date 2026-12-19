@@ -4,14 +4,14 @@
 //! wording, statuses and the graph/state/beat decision logic mirror the oracle;
 //! the implementation is original idiomatic Rust.
 //!
-//! VOICE-01 is intentionally UNTESTED: the oracle samples voices with Python
-//! random.Random (MT19937). That PRNG is deliberately not ported, so
-//! sample_voice always returns None and the voice rule reports UNTESTED with the
-//! oracle target/observed shape.
+//! VOICE-01 uses a private CPython compatible MT19937 replay, masked review
+//! packets, independently authenticated custody and exactly one eligible reader.
 
-use crate::canonical::parse_ijson;
-use crate::gates::approvals::check_authenticated_human;
+use super::voice_rng::VoiceRandom;
+use crate::canonical::{parse_ijson, sha256_canonical};
+use crate::gates::approvals::{check_authenticated_human, check_human_approval};
 use crate::gates::context::DecisionContext;
+use crate::gates::identity::revision_pointer;
 use crate::gates::report::Status as GateStatus;
 use crate::gates::schemas::KernelSchemas;
 use crate::gates::sidecar::{
@@ -19,7 +19,7 @@ use crate::gates::sidecar::{
 };
 use icu_casemap::CaseMapper;
 use icu_normalizer::ComposingNormalizer;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 const SCHEMA: &str = "narrative-ledger";
@@ -698,7 +698,9 @@ fn history(
     }
     while let Some(current) = todo.pop() {
         if let Some((value, witness)) = updates.get(&current) {
-            outcomes.entry(value.clone()).or_insert(Some(witness.clone()));
+            outcomes
+                .entry(value.clone())
+                .or_insert(Some(witness.clone()));
             continue;
         }
         let previous = graph.immediate_previous(&current, budget)?;
@@ -851,14 +853,18 @@ fn states(
         return findings;
     }
 
-    let mut partitions: BTreeMap<StateKey, BTreeMap<String, Vec<(Outcome, Value)>>> = BTreeMap::new();
+    let mut partitions: BTreeMap<StateKey, BTreeMap<String, Vec<(Outcome, Value)>>> =
+        BTreeMap::new();
     let mut same_slot: SameSlot = BTreeMap::new();
     for (key, group) in &updates {
         let mut by_timeline: BTreeMap<String, Vec<(Outcome, Value)>> = BTreeMap::new();
         for (identity, entry) in group {
             let event = &graph.events[identity];
             let timeline = str_of(&event["timeline"]).to_string();
-            by_timeline.entry(timeline.clone()).or_default().push(entry.clone());
+            by_timeline
+                .entry(timeline.clone())
+                .or_default()
+                .push(entry.clone());
             same_slot
                 .entry((key.clone(), timeline, tick(event)))
                 .or_default()
@@ -987,12 +993,7 @@ fn outcome_of(item: &Value, group: &BTreeMap<String, (Outcome, Value)>) -> Outco
         .unwrap_or(Outcome::None)
 }
 
-fn authenticated(
-    record: &Value,
-    who: &str,
-    subject: &Value,
-    context: &DecisionContext,
-) -> bool {
+fn authenticated(record: &Value, who: &str, subject: &Value, context: &DecisionContext) -> bool {
     let evidence_ids = vec![str_of(&record["authentication_evidence_id"]).to_string()];
     let checks = check_authenticated_human(
         Some(&record[who]),
@@ -1346,23 +1347,296 @@ fn name(value: &str) -> String {
     CaseMapper::new().fold_string(&spaced).trim().to_string()
 }
 
-/// VOICE-01 sampling is deliberately not ported. The oracle draws a blinded
-/// sample with Python random.Random (MT19937); reproducing that PRNG is out of
-/// scope, so this always returns None and the voice rule stays UNTESTED.
+/// A masked reader packet and its local scoring key. Callers must never export
+/// the key or substitute it for the masked packet in a report.
+#[derive(Debug, Clone)]
+pub struct VoiceSample {
+    pub packet: Value,
+    pub key: Vec<(String, String, Value)>,
+}
+
+struct VoiceMask {
+    patterns: Vec<regex::Regex>,
+}
+
+impl VoiceMask {
+    fn new(aliases: &[String]) -> Self {
+        let patterns = aliases
+            .iter()
+            .map(|alias| {
+                let escaped = alias
+                    .split(' ')
+                    .map(regex::escape)
+                    .collect::<Vec<_>>()
+                    .join(r"[\s_-]+");
+                regex::RegexBuilder::new(&escaped)
+                    .case_insensitive(true)
+                    .build()
+                    .expect("escaped voice alias is a valid regex")
+            })
+            .collect();
+        VoiceMask { patterns }
+    }
+
+    fn matches(&self, text: &str) -> Vec<(usize, usize)> {
+        let mut candidates = Vec::new();
+        for (rank, pattern) in self.patterns.iter().enumerate() {
+            for found in pattern.find_iter(text) {
+                let before = text[..found.start()].chars().next_back();
+                let after = text[found.end()..].chars().next();
+                let word = |character: char| character.is_alphanumeric() || character == '_';
+                if before.is_some_and(word) || after.is_some_and(word) {
+                    continue;
+                }
+                candidates.push((found.start(), rank, found.end()));
+            }
+        }
+        candidates.sort_unstable();
+        let mut selected = Vec::new();
+        let mut end = 0usize;
+        for (start, _, finish) in candidates {
+            if start < end {
+                continue;
+            }
+            selected.push((start, finish));
+            end = finish;
+        }
+        selected
+    }
+
+    fn mask(&self, text: &str) -> String {
+        let normalized = ComposingNormalizer::new_nfkc().normalize(text).into_owned();
+        let direct = self.matches(&normalized);
+        if direct.is_empty() {
+            let folded = CaseMapper::new().fold_string(&normalized);
+            return if self.matches(&folded).is_empty() {
+                normalized
+            } else {
+                "[…]".to_string()
+            };
+        }
+        let mut masked = String::with_capacity(normalized.len());
+        let mut prior = 0usize;
+        for (start, end) in direct {
+            masked.push_str(&normalized[prior..start]);
+            masked.push_str("[…]");
+            prior = end;
+        }
+        masked.push_str(&normalized[prior..]);
+        let folded = CaseMapper::new().fold_string(&masked);
+        if self.matches(&folded).is_empty() {
+            masked
+        } else {
+            "[…]".to_string()
+        }
+    }
+}
+
+fn usable_dialogue(text: &str) -> bool {
+    !text
+        .trim_matches(|character| matches!(character, ' ' | '[' | ']' | '…' | '\n'))
+        .is_empty()
+}
+
+fn usable_profile(text: &str) -> bool {
+    !text
+        .trim_matches(|character| matches!(character, ' ' | '[' | ']' | '…'))
+        .is_empty()
+}
+
+/// Replay the locked blind sample with deterministic candidate ordering.
 pub fn sample_voice(
-    _lines: &[Value],
-    _dialogue: &BTreeMap<String, String>,
-    _spec: &Value,
-    _script_names: &BTreeSet<String>,
-) -> Option<Value> {
-    None
+    lines: &[Value],
+    dialogue: &BTreeMap<String, String>,
+    spec: &Value,
+    script_names: &BTreeSet<String>,
+) -> Option<VoiceSample> {
+    let mut principals = spec["principals"].as_array()?.clone();
+    principals.sort_by(|left, right| str_of(&left["speaker"]).cmp(str_of(&right["speaker"])));
+    if principals.len() != 2
+        || principals
+            .iter()
+            .map(|principal| name(str_of(&principal["speaker"])))
+            .collect::<BTreeSet<_>>()
+            .len()
+            != 2
+    {
+        return None;
+    }
+    let identities = lines
+        .iter()
+        .flat_map(|line| [str_of(&line["speaker"]), str_of(&line["recipient"])])
+        .chain(script_names.iter().map(String::as_str));
+    let mut aliases: Vec<String> = identities
+        .map(name)
+        .filter(|identity| !identity.is_empty())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    aliases.sort_by(|left, right| {
+        right
+            .chars()
+            .count()
+            .cmp(&left.chars().count())
+            .then_with(|| left.cmp(right))
+    });
+    let mask = VoiceMask::new(&aliases);
+    let mut rng = VoiceRandom::new(spec["seed"].as_u64()?);
+    rng.shuffle(&mut principals);
+    let mut profiles = Map::new();
+    let mut chosen = Vec::new();
+    for (alias, principal) in ["A", "B"].into_iter().zip(principals) {
+        let profile = mask.mask(str_of(&principal["profile"]));
+        let mut candidates: Vec<(Value, String)> = lines
+            .iter()
+            .filter(|line| line["speaker"] == principal["speaker"])
+            .filter_map(|line| {
+                let identity = str_of(&line["id"]);
+                let source = dialogue.get(identity).filter(|source| !source.is_empty())?;
+                let masked = mask.mask(source);
+                usable_dialogue(&masked).then(|| (line.clone(), masked))
+            })
+            .collect();
+        candidates.sort_by(|(left, _), (right, _)| {
+            str_of(&left["id"])
+                .cmp(str_of(&right["id"]))
+                .then_with(|| span_key(&left["span"]).cmp(&span_key(&right["span"])))
+        });
+        if candidates.len() < 10 || !usable_profile(&profile) {
+            return None;
+        }
+        profiles.insert(alias.to_string(), json!(profile));
+        chosen.extend(
+            rng.sample(&candidates, 10)?
+                .into_iter()
+                .map(|(line, masked)| (alias.to_string(), line, masked)),
+        );
+    }
+    rng.shuffle(&mut chosen);
+    let key: Vec<(String, String, Value)> = chosen
+        .iter()
+        .map(|(alias, line, _)| {
+            (
+                alias.clone(),
+                str_of(&line["id"]).to_string(),
+                line["span"].clone(),
+            )
+        })
+        .collect();
+    let selection_sha256 = sha256_canonical(&json!(key)).ok()?;
+    let packet = json!({
+        "profiles": Value::Object(profiles),
+        "selection_sha256": selection_sha256,
+        "lines": chosen.iter().enumerate().map(|(index, (_, _, dialogue))| json!({
+            "sample_id": format!("V{:02}", index + 1), "dialogue": dialogue,
+        })).collect::<Vec<_>>(),
+    });
+    Some(VoiceSample { packet, key })
+}
+
+fn voice_lock_signers(
+    envelope: &Value,
+    reference: &Value,
+    context: &DecisionContext,
+) -> BTreeMap<String, BTreeSet<String>> {
+    let mut signers: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for identity in envelope["approval_refs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
+        let approval = context
+            .record(identity)
+            .filter(|approval| approval["approval_type"] == json!("story_contract_lock"));
+        let Some(approval) = approval else {
+            continue;
+        };
+        let checks =
+            check_human_approval(Some(&approval), Some(reference), None, Some(context), None);
+        if checks.is_empty() || checks.iter().any(|check| check.status != GateStatus::Pass) {
+            continue;
+        }
+        let human = &approval["approver"];
+        let keys = signers
+            .entry(str_of(&human["human_id"]).to_string())
+            .or_default();
+        for evidence_id in approval["evidence_refs"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+        {
+            let checks = check_authenticated_human(
+                Some(human),
+                &[evidence_id.to_string()],
+                reference,
+                Some(context),
+                "I-04",
+                None,
+            );
+            let proof = context.evidence(evidence_id);
+            if !checks.is_empty()
+                && checks.iter().all(|check| check.status == GateStatus::Pass)
+                && proof.is_some()
+            {
+                if let Some(key) = proof
+                    .and_then(|proof| {
+                        proof.record()["details"]["signer_key_id"]
+                            .as_str()
+                            .map(str::to_string)
+                    })
+                    .filter(|key| !key.is_empty())
+                {
+                    keys.insert(key);
+                }
+            }
+        }
+    }
+    signers
+}
+
+fn voice_custody_proven(spec: &Value, contract: &Value, context: &DecisionContext) -> bool {
+    let custodian = &spec["answer_key_custodian"];
+    if custodian.is_null() {
+        return false;
+    }
+    for (identity, proof) in context.trusted_evidence() {
+        if proof["kind"] != json!("human_authentication") || proof["subject"] != *contract {
+            continue;
+        }
+        let details = &proof["details"];
+        if details["human_id"] != custodian["human_id"]
+            || details["signer_key_id"] != custodian["signer_key_id"]
+        {
+            continue;
+        }
+        let human = json!({
+            "approver_type": "human", "human_id": details["human_id"],
+            "authority": details["authority"],
+        });
+        let checks = check_authenticated_human(
+            Some(&human),
+            &[identity],
+            contract,
+            Some(context),
+            "I-04",
+            None,
+        );
+        if !checks.is_empty() && checks.iter().all(|check| check.status == GateStatus::Pass) {
+            return true;
+        }
+    }
+    false
 }
 
 fn voice(
     data: &Value,
     locked: &Value,
+    contract_envelope: &Value,
     dialogue: &BTreeMap<String, String>,
     script_names: &BTreeSet<String>,
+    context: &DecisionContext,
 ) -> Finding {
     let target = json!({"overall": 16, "per_principal": 6, "sample_size": 20});
     let spec = &locked["voice"];
@@ -1371,16 +1645,136 @@ fn voice(
     } else {
         sample_voice(rows_of(data, "lines"), dialogue, spec, script_names)
     };
-    // sample_voice always yields None, so the oracle's sampled review path is
-    // unreachable here and VOICE-01 is reported UNTESTED.
-    let _ = sample;
+    let Some(sample) = sample else {
+        return finding(
+            "VOICE-01",
+            Status::Untested,
+            &[],
+            &[],
+            target,
+            json!("Fewer than ten usable lines or no locked profiles"),
+        );
+    };
+    let digest = match sha256_canonical(&sample.packet) {
+        Ok(digest) => digest,
+        Err(_) => {
+            return finding(
+                "VOICE-01",
+                Status::Untested,
+                &[],
+                &[],
+                target,
+                json!("Masked sample cannot be canonically committed"),
+            )
+        }
+    };
+    let signers = voice_lock_signers(contract_envelope, &data["contract"], context);
+    let custody = voice_custody_proven(spec, &data["contract"], context);
+    if !custody || signers.is_empty() || signers.values().any(BTreeSet::is_empty) {
+        return finding(
+            "VOICE-01",
+            Status::Untested,
+            &[],
+            &[],
+            target,
+            json!("Lock signer or answer-key custodian is unproven"),
+        );
+    }
+    let custodian = &spec["answer_key_custodian"];
+    let mut excluded_people: BTreeSet<String> = signers.keys().cloned().collect();
+    excluded_people.insert(str_of(&custodian["human_id"]).to_string());
+    let mut excluded_keys: BTreeSet<String> = signers.values().flatten().cloned().collect();
+    excluded_keys.insert(str_of(&custodian["signer_key_id"]).to_string());
+
+    let mut reviews = Vec::new();
+    for (_, envelope) in context.records() {
+        if envelope["kind"] != json!("review")
+            || envelope["media_type"] != json!("application/json")
+        {
+            continue;
+        }
+        let Some(reference) = revision_pointer(&envelope) else {
+            continue;
+        };
+        let Some(record) = context.content_record(&reference) else {
+            continue;
+        };
+        if record["sample_sha256"] != json!(digest)
+            || !validate(&record, Some("VoiceReview")).is_empty()
+            || record["script"] != data["script"]
+            || record["contract"] != data["contract"]
+            || revision(
+                Some(context),
+                str_of(&data["project_id"]),
+                &reference,
+                "review",
+                None,
+            )
+            .is_err()
+        {
+            continue;
+        }
+        let evidence_id = str_of(&record["authentication_evidence_id"]);
+        let proof = context.evidence(evidence_id);
+        let authenticated = check_authenticated_human(
+            Some(&record["reader"]),
+            &[evidence_id.to_string()],
+            &reference,
+            Some(context),
+            "I-04",
+            None,
+        );
+        if proof.is_some_and(|proof| {
+            proof.record()["details"]["signer_key_id"] == record["reader_key_id"]
+        }) && !authenticated.is_empty()
+            && authenticated
+                .iter()
+                .all(|check| check.status == GateStatus::Pass)
+            && !excluded_people.contains(str_of(&record["reader"]["human_id"]))
+            && !excluded_keys.contains(str_of(&record["reader_key_id"]))
+        {
+            reviews.push(record);
+        }
+    }
+    if reviews.len() != 1 {
+        return finding(
+            "VOICE-01",
+            Status::Untested,
+            &[],
+            &[],
+            target,
+            json!({"reason": "Unique independent reader evidence unavailable",
+                   "sample_sha256": digest, "packet": sample.packet}),
+        );
+    }
+    let mut scores = BTreeMap::from([("A", 0usize), ("B", 0usize)]);
+    let mut examples = Vec::new();
+    for (index, ((actual, _, _), guess)) in sample
+        .key
+        .iter()
+        .zip(reviews[0]["guesses"].as_array().into_iter().flatten())
+        .enumerate()
+    {
+        if guess.as_str() == Some(actual.as_str()) {
+            *scores.entry(actual.as_str()).or_insert(0) += 1;
+        } else {
+            examples.push(format!("V{:02}", index + 1));
+        }
+    }
+    let overall = scores.values().sum::<usize>();
+    let status = if overall >= 16 && scores.values().min().copied().unwrap_or(0) >= 6 {
+        Status::Pass
+    } else {
+        Status::Fail
+    };
     finding(
         "VOICE-01",
-        Status::Untested,
+        status,
         &[],
         &[],
         target,
-        json!("Fewer than ten usable lines or no locked profiles"),
+        json!({"overall": overall, "per_principal": scores,
+               "sample_sha256": digest, "examples": examples}),
     )
 }
 
@@ -1403,48 +1797,46 @@ pub fn check_narrative(data: &Value, context: Option<&DecisionContext>) -> Vec<F
         )];
     }
 
-    let loaded = (|| -> Result<
-        (ScriptSpans, Value, Value, BTreeMap<String, String>),
-        EvidenceError,
-    > {
-        let project = str_of(&data["project_id"]);
-        let source = ScriptSpans::read(context, project, &data["script"])?;
-        let (contract_envelope, raw) = revision(
-            context,
-            project,
-            &data["contract"],
-            "story_contract",
-            Some("story_contract_lock"),
-        )?;
-        let context = context.ok_or_else(|| {
-            EvidenceError::blocked("Complete authenticated project evidence is unavailable")
-        })?;
-        let bible = locked_bible(context, project, &data["bible"], &data["script"])?;
-        let cast_names: BTreeMap<String, String> = rows_of(&bible, "characters")
-            .iter()
-            .map(|row| {
-                (
-                    str_of(&row["character_id"]).to_string(),
-                    str_of(&row["canonical_name"]).to_string(),
-                )
-            })
-            .collect();
-        let text = std::str::from_utf8(&raw).map_err(|_| {
-            EvidenceError::InvalidValue("Contract bytes are not UTF-8".to_string())
-        })?;
-        let contract = parse_ijson(text).map_err(EvidenceError::InvalidValue)?;
-        let locked = contract.get("narrative").cloned();
-        let locked = match locked {
-            Some(locked) if validate(&locked, Some("LockedNarrative")).is_empty() => locked,
-            _ => {
-                return Err(EvidenceError::blocked(
-                    "Locked contract has no evaluable v1 narrative projection",
-                ))
-            }
-        };
-        Ok((source, contract_envelope, locked, cast_names))
-    })();
-    let (source, _contract_envelope, locked, cast_names) = match loaded {
+    let loaded =
+        (|| -> Result<(ScriptSpans, Value, Value, BTreeMap<String, String>), EvidenceError> {
+            let project = str_of(&data["project_id"]);
+            let source = ScriptSpans::read(context, project, &data["script"])?;
+            let (contract_envelope, raw) = revision(
+                context,
+                project,
+                &data["contract"],
+                "story_contract",
+                Some("story_contract_lock"),
+            )?;
+            let context = context.ok_or_else(|| {
+                EvidenceError::blocked("Complete authenticated project evidence is unavailable")
+            })?;
+            let bible = locked_bible(context, project, &data["bible"], &data["script"])?;
+            let cast_names: BTreeMap<String, String> = rows_of(&bible, "characters")
+                .iter()
+                .map(|row| {
+                    (
+                        str_of(&row["character_id"]).to_string(),
+                        str_of(&row["canonical_name"]).to_string(),
+                    )
+                })
+                .collect();
+            let text = std::str::from_utf8(&raw).map_err(|_| {
+                EvidenceError::InvalidValue("Contract bytes are not UTF-8".to_string())
+            })?;
+            let contract = parse_ijson(text).map_err(EvidenceError::InvalidValue)?;
+            let locked = contract.get("narrative").cloned();
+            let locked = match locked {
+                Some(locked) if validate(&locked, Some("LockedNarrative")).is_empty() => locked,
+                _ => {
+                    return Err(EvidenceError::blocked(
+                        "Locked contract has no evaluable v1 narrative projection",
+                    ))
+                }
+            };
+            Ok((source, contract_envelope, locked, cast_names))
+        })();
+    let (source, contract_envelope, locked, cast_names) = match loaded {
         Ok(tuple) => tuple,
         Err(EvidenceError::InvalidValue(_)) => {
             return vec![finding(
@@ -1473,8 +1865,7 @@ pub fn check_narrative(data: &Value, context: Option<&DecisionContext>) -> Vec<F
     indexed(rows_of(data, "lines"), "VOICE-01", &mut findings, true);
     let scenes: BTreeMap<String, Value> = scenes_rows.into_iter().collect();
     let events: BTreeMap<String, Value> = events_rows.clone().into_iter().collect();
-    let (source_findings, dialogue) =
-        source_checks(data, &source, &scenes, &events, &cast_names);
+    let (source_findings, dialogue) = source_checks(data, &source, &scenes, &events, &cast_names);
     findings.extend(source_findings);
     if findings
         .iter()
@@ -1487,7 +1878,13 @@ pub fn check_narrative(data: &Value, context: Option<&DecisionContext>) -> Vec<F
     let mut budget = EdgeBudget::new();
     let (edges, ordering_complete) = edge_checks(data, &mut graph, &scenes, &mut budget);
     findings.extend(edges);
-    findings.extend(states(data, &locked, &mut graph, &mut budget, ordering_complete));
+    findings.extend(states(
+        data,
+        &locked,
+        &mut graph,
+        &mut budget,
+        ordering_complete,
+    ));
     findings.extend(beats(
         data,
         &locked,
@@ -1531,7 +1928,9 @@ pub fn check_narrative(data: &Value, context: Option<&DecisionContext>) -> Vec<F
             .get(&key)
             .map(|set| {
                 set.iter()
-                    .filter(|cause| locked_events.contains(*cause) && graph.events.contains_key(*cause))
+                    .filter(|cause| {
+                        locked_events.contains(*cause) && graph.events.contains_key(*cause)
+                    })
                     .cloned()
                     .collect()
             })
@@ -1585,7 +1984,14 @@ pub fn check_narrative(data: &Value, context: Option<&DecisionContext>) -> Vec<F
             script_names.insert(element.text.split('(').next().unwrap_or("").to_string());
         }
     }
-    findings.push(voice(data, &locked, &dialogue, &script_names));
+    findings.push(voice(
+        data,
+        &locked,
+        &contract_envelope,
+        &dialogue,
+        &script_names,
+        context.unwrap(),
+    ));
     if !ordering_complete && !findings.iter().any(|item| item.rule == "BEAT-01") {
         findings.push(finding(
             "BEAT-01",
@@ -1597,9 +2003,9 @@ pub fn check_narrative(data: &Value, context: Option<&DecisionContext>) -> Vec<F
         ));
     }
     for rule in ["NAR-01", "NAR-02", "NAR-03", "BEAT-01"] {
-        let has_failure = findings.iter().any(|item| {
-            item.rule == rule && matches!(item.status, Status::Fail | Status::Blocked)
-        });
+        let has_failure = findings
+            .iter()
+            .any(|item| item.rule == rule && matches!(item.status, Status::Fail | Status::Blocked));
         if (ordering_complete || rule == "NAR-01") && !has_failure {
             findings.push(finding(
                 rule,

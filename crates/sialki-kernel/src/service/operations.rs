@@ -1,6 +1,10 @@
 use super::*;
 use crate::gates::context::{load_private_context, DecisionContext};
+use crate::gates::graph::check_graph_dependencies;
+use crate::gates::identity::{check_identity, revision_pointer};
+use crate::gates::narrative::check_narrative;
 use crate::gates::runner::run_script_bytes;
+use crate::gates::schemas::KernelSchemas;
 use crate::journal::JOURNAL_FORMAT;
 use std::collections::BTreeSet;
 
@@ -60,7 +64,9 @@ impl Service {
                 if !session_close_committed(&replay, &prior) {
                     return Err(problem(
                         "SESSION_UNSETTLED",
-                        &format!("The controller must close prior session {prior} before reopening"),
+                        &format!(
+                            "The controller must close prior session {prior} before reopening"
+                        ),
                     ));
                 }
                 self.ledger
@@ -222,7 +228,9 @@ impl Service {
         self.reconcile_audit(project)
             .map_err(|_| audit_write_failed())?;
         let journal = self.journal(project).map_err(|_| audit_write_failed())?;
-        let replay = self.replay(project, &journal).map_err(|_| audit_write_failed())?;
+        let replay = self
+            .replay(project, &journal)
+            .map_err(|_| audit_write_failed())?;
         if !session_close_committed(&replay, session) {
             let mut outstanding = BTreeSet::new();
             for record in &replay.records {
@@ -271,17 +279,20 @@ impl Service {
 
     pub(super) fn check_context(&self, project: &str) -> Outcome<Option<Finding>> {
         Ok(self.admitted_context(project).err().map(|_| {
-                blocked(
-                    "CONTEXT_INVALID",
-                    "Runtime context or evidence admission failed",
-                )
-            }))
+            blocked(
+                "CONTEXT_INVALID",
+                "Runtime context or evidence admission failed",
+            )
+        }))
     }
 
     pub(super) fn admitted_context(&self, project: &str) -> Outcome<Option<DecisionContext>> {
         let root = self.project_root(project)?;
         load_private_context(&root, &self.private).map_err(|_| {
-            problem("CONTEXT_INVALID", "Runtime context or evidence admission failed")
+            problem(
+                "CONTEXT_INVALID",
+                "Runtime context or evidence admission failed",
+            )
         })
     }
 }
@@ -371,12 +382,20 @@ impl Service {
         req: GateValidateRequest,
         token: Option<&SeatTokenClaims>,
     ) -> Outcome<Reply> {
+        let gate = req.gate.trim().to_ascii_lowercase();
+        let live = matches!(gate.as_str(), "i-01" | "i-03" | "voice-01");
+        if live && !self.sessions.contains_key(&req.project_id) {
+            return Err(denied());
+        }
         let (kind, sha, bytes) = self.draft(&req.project_id, &req.draft_id, token)?;
-        let mut checks = match req.gate.trim().to_ascii_lowercase().as_str() {
+        let mut checks = match gate.as_str() {
             "" | "script" | "preflight" => {
                 run_script_bytes(&bytes, &kind)
                     .map_err(|_| storage())?
                     .checks
+            }
+            "i-01" | "i-03" | "voice-01" => {
+                self.evaluate_live_gate(&req, &gate, &kind, &sha, &bytes)
             }
             "dispatch_gate"
             | "dispatch"
@@ -384,10 +403,7 @@ impl Service {
             | "production_plan"
             | "production_plan_gate"
             | "closure"
-            | "closure_gate"
-            | "i-01"
-            | "i-03"
-            | "voice-01" => {
+            | "closure_gate" => {
                 vec![blocked(
                     &req.gate,
                     "The requested gate has no admitted evaluator",
@@ -395,12 +411,175 @@ impl Service {
             }
             _ => return Err(invalid("Unknown gate")),
         };
-        if let Some(context) = self.check_context(&req.project_id)? {
-            checks.push(context);
+        if !live {
+            if let Some(context) = self.check_context(&req.project_id)? {
+                checks.push(context);
+            }
         }
         Ok(Reply::GateValidate(RunGatesResponse {
             gate_report: Some(gate_report(checks, &sha)?),
         }))
+    }
+
+    fn evaluate_live_gate(
+        &self,
+        req: &GateValidateRequest,
+        gate: &str,
+        draft_format: &str,
+        draft_sha256: &str,
+        draft_bytes: &[u8],
+    ) -> Vec<Finding> {
+        let rule = match gate {
+            "i-01" => "I-01",
+            "i-03" => "I-03",
+            _ => "VOICE-01",
+        };
+        let context = match self.admitted_context(&req.project_id) {
+            Ok(Some(context)) => context,
+            Ok(None) => {
+                return vec![blocked(
+                    rule,
+                    "A complete admitted decision context is required for this live gate",
+                )]
+            }
+            Err(_) => {
+                return vec![
+                    blocked(
+                        "CONTEXT_INVALID",
+                        "Runtime context or evidence admission failed",
+                    ),
+                    blocked(
+                        rule,
+                        "The live gate cannot run without an admitted decision context",
+                    ),
+                ]
+            }
+        };
+        let mut candidates: Vec<Value> = context
+            .records()
+            .into_iter()
+            .map(|(_, record)| record)
+            .filter(|record| {
+                record["kind"] == json!("script")
+                    && record["project_id"] == json!(req.project_id)
+                    && record["artifact_id"] == json!(req.draft_id)
+                    && record["content_sha256"] == json!(draft_sha256)
+                    && Path::new(record["content_path"].as_str().unwrap_or(""))
+                        .extension()
+                        .and_then(|extension| extension.to_str())
+                        .is_some_and(|extension| extension.eq_ignore_ascii_case(draft_format))
+                    && revision_pointer(record).is_some_and(|reference| {
+                        context.content_bytes(&reference) == Some(draft_bytes)
+                    })
+            })
+            .collect();
+        if candidates.len() != 1 {
+            return vec![blocked(
+                rule,
+                "A unique admitted script envelope bound to the stored draft, format, digest and bytes is required",
+            )];
+        }
+        let script = candidates.remove(0);
+        let Some(script_reference) = revision_pointer(&script) else {
+            return vec![blocked(
+                rule,
+                "The admitted script envelope lacks an exact revision",
+            )];
+        };
+        match gate {
+            "i-01" => check_identity(&script, Some(&context)),
+            "i-03" => check_graph_dependencies(
+                &script_reference,
+                script["dependencies"]
+                    .as_array()
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[]),
+                Some(&context),
+            ),
+            _ => self.evaluate_voice(&context, &script_reference),
+        }
+    }
+
+    fn evaluate_voice(&self, context: &DecisionContext, script: &Value) -> Vec<Finding> {
+        let mut ledgers = Vec::new();
+        for (_, envelope) in context.records() {
+            if envelope["media_type"] != json!("application/json") {
+                continue;
+            }
+            let Some(reference) = revision_pointer(&envelope) else {
+                continue;
+            };
+            let Some(ledger) = context.content_record(&reference) else {
+                continue;
+            };
+            if KernelSchemas::shared()
+                .validate(&ledger, "narrative-ledger", None)
+                .is_empty()
+                && ledger["script"] == *script
+            {
+                ledgers.push(ledger);
+            }
+        }
+        if ledgers.len() != 1 {
+            return vec![blocked(
+                "VOICE-01",
+                "A unique schema valid narrative ledger for the exact script revision is required",
+            )];
+        }
+        let reviews: Vec<_> = check_narrative(&ledgers[0], Some(context))
+            .into_iter()
+            .filter(|finding| finding.rule == "VOICE-01")
+            .collect();
+        if reviews.len() != 1 {
+            return vec![blocked(
+                "VOICE-01",
+                "A verified PASS or FAIL independent reader review is required",
+            )];
+        }
+        let review = &reviews[0];
+        let verified = review
+            .observed
+            .get("overall")
+            .and_then(Value::as_u64)
+            .is_some()
+            && review
+                .observed
+                .get("per_principal")
+                .is_some_and(Value::is_object)
+            && review
+                .observed
+                .get("sample_sha256")
+                .and_then(Value::as_str)
+                .is_some_and(|digest| digest.len() == 64);
+        if !verified {
+            return vec![blocked(
+                "VOICE-01",
+                "A verified PASS or FAIL independent reader review is required",
+            )];
+        }
+        let (status, message) = match review.status {
+            crate::gates::sidecar::Status::Pass => (
+                Status::Pass,
+                "Verified independent reader review satisfies VOICE-01 thresholds",
+            ),
+            crate::gates::sidecar::Status::Fail => (
+                Status::Fail,
+                "Verified independent reader review does not satisfy VOICE-01 thresholds",
+            ),
+            _ => (
+                Status::Blocked,
+                "A verified PASS or FAIL independent reader review is required",
+            ),
+        };
+        vec![Finding {
+            rule: "VOICE-01".to_string(),
+            status,
+            evidence: review.observed["sample_sha256"]
+                .as_str()
+                .map(|digest| vec![digest.to_string()])
+                .unwrap_or_default(),
+            message: message.to_string(),
+        }]
     }
 
     pub(super) fn query(&self, req: QueryLedgerRequest) -> Outcome<Reply> {

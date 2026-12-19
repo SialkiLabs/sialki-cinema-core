@@ -472,7 +472,10 @@ fn lost_queue_insert_keeps_prior_session_blocked_across_launches() {
 #[test]
 fn recovery_drains_pending_revocations_at_the_ordinary_limit() {
     let (fixture, mut service, session) = setup();
-    let revoked = [issued(&mut service, &session), issued(&mut service, &session)];
+    let revoked = [
+        issued(&mut service, &session),
+        issued(&mut service, &session),
+    ];
     let live = issued(&mut service, &session);
     let expired = "TOK-00000000000000000000000000000000";
     service.record(PROJECT, &json!({
@@ -482,7 +485,10 @@ fn recovery_drains_pending_revocations_at_the_ordinary_limit() {
     let ordinary_limit = service.replay(PROJECT, &journal).unwrap().records.len();
     service.journal_event_limit = ordinary_limit;
     assert_eq!(
-        service.record(PROJECT, &json!({"action": "ordinary"})).unwrap_err().code,
+        service
+            .record(PROJECT, &json!({"action": "ordinary"}))
+            .unwrap_err()
+            .code,
         "JOURNAL_LIMIT"
     );
     for token in &revoked {
@@ -496,20 +502,43 @@ fn recovery_drains_pending_revocations_at_the_ordinary_limit() {
         Service::open(&fixture.workspace, &fixture.private, [38; 32], PROOF).unwrap();
     restarted.journal_event_limit = ordinary_limit;
     let journal = restarted.journal(PROJECT).unwrap();
-    assert_eq!(restarted.replay(PROJECT, &journal).unwrap().records.len(), ordinary_limit);
-    assert_eq!(restarted.ledger.pending_audit(PROJECT).unwrap().len(), revoked.len());
-    let fault = rusqlite::Connection::open(fixture.private.join(crate::state::LEDGER_FILE)).unwrap();
-    fault.execute_batch(
-        "CREATE TRIGGER fail_audit_clear BEFORE DELETE ON protected_pending_audit
-         BEGIN SELECT RAISE(ABORT, 'test storage fault'); END;",
-    ).unwrap();
     assert_eq!(
-        call(&mut restarted, close_request(&session), None).unwrap_err().code,
+        restarted.replay(PROJECT, &journal).unwrap().records.len(),
+        ordinary_limit
+    );
+    assert_eq!(
+        restarted.ledger.pending_audit(PROJECT).unwrap().len(),
+        revoked.len()
+    );
+    let fault =
+        rusqlite::Connection::open(fixture.private.join(crate::state::LEDGER_FILE)).unwrap();
+    fault
+        .execute_batch(
+            "CREATE TRIGGER fail_audit_clear BEFORE DELETE ON protected_pending_audit
+         BEGIN SELECT RAISE(ABORT, 'test storage fault'); END;",
+        )
+        .unwrap();
+    assert_eq!(
+        call(&mut restarted, close_request(&session), None)
+            .unwrap_err()
+            .code,
         "AUDIT_WRITE_FAILED"
     );
-    assert_eq!(restarted.replay(PROJECT, &journal).unwrap().records.len(), ordinary_limit + 1);
-    assert_eq!(restarted.ledger.unsettled_session(PROJECT).unwrap().as_deref(), Some(session.as_str()));
-    fault.execute_batch("DROP TRIGGER fail_audit_clear").unwrap();
+    assert_eq!(
+        restarted.replay(PROJECT, &journal).unwrap().records.len(),
+        ordinary_limit + 1
+    );
+    assert_eq!(
+        restarted
+            .ledger
+            .unsettled_session(PROJECT)
+            .unwrap()
+            .as_deref(),
+        Some(session.as_str())
+    );
+    fault
+        .execute_batch("DROP TRIGGER fail_audit_clear")
+        .unwrap();
     call(&mut restarted, close_request(&session), None).unwrap();
     assert_eq!(restarted.ledger.unsettled_session(PROJECT).unwrap(), None);
     assert!(restarted.ledger.pending_audit(PROJECT).unwrap().is_empty());
@@ -543,13 +572,20 @@ fn recovery_drains_pending_revocations_at_the_ordinary_limit() {
     }
     fs::write(journal.event_path(hard_ceiling as i64 + 1).unwrap(), []).unwrap();
     assert_eq!(journal.replay().unwrap_err().reason, "JOURNAL_LIMIT");
-    assert_eq!(provenance(&mut restarted).unwrap_err().code, "JOURNAL_BLOCKED");
+    assert_eq!(
+        provenance(&mut restarted).unwrap_err().code,
+        "JOURNAL_BLOCKED"
+    );
 }
 
 fn queue_revocation(service: &mut Service, session: &str, token: &SeatTokenClaims) {
     service.issued.remove(&token.token_id).unwrap();
-    let payload = json!({"action": "seat_revoked", "session_id": session, "token_id": token.token_id});
-    service.ledger.queue_audit(PROJECT, &canonicalize(&payload).unwrap()).unwrap();
+    let payload =
+        json!({"action": "seat_revoked", "session_id": session, "token_id": token.token_id});
+    service
+        .ledger
+        .queue_audit(PROJECT, &canonicalize(&payload).unwrap())
+        .unwrap();
 }
 
 fn write_packet_context(fixture: &StateFixture) -> Value {
@@ -630,8 +666,11 @@ fn write_packet_context(fixture: &StateFixture) -> Value {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(trust_path.parent().unwrap(), fs::Permissions::from_mode(0o700))
-            .unwrap();
+        fs::set_permissions(
+            trust_path.parent().unwrap(),
+            fs::Permissions::from_mode(0o700),
+        )
+        .unwrap();
         fs::set_permissions(trust_path, fs::Permissions::from_mode(0o600)).unwrap();
     }
     revision
@@ -654,12 +693,14 @@ fn packet_mint_request(service: &mut Service, revision: &Value) -> (PacketMintRe
     .unwrap() else {
         panic!("expected draft");
     };
-    let evidence = ["EVD-FIRST", "EVD-SECOND"].map(|evidence_id| json!({
-        "evidence_id": evidence_id, "revision": revision,
-        "span": {"path": "parent.json", "start_line": 1, "end_line": 1,
-            "scene_id": null, "start_page": null, "end_page": null},
-        "reason_for_inclusion": "Parent contract reference",
-    }));
+    let evidence = ["EVD-FIRST", "EVD-SECOND"].map(|evidence_id| {
+        json!({
+            "evidence_id": evidence_id, "revision": revision,
+            "span": {"path": "parent.json", "start_line": 1, "end_line": 1,
+                "scene_id": null, "start_page": null, "end_page": null},
+            "reason_for_inclusion": "Parent contract reference",
+        })
+    });
     let projection = json!({
         "format": "feature",
         "locked_parent_contract": {"revision": revision, "lock_approval_id": "APR-01", "lock_type": "story_contract_lock"},
@@ -680,12 +721,8 @@ fn packet_mint_request(service: &mut Service, revision: &Value) -> (PacketMintRe
 }
 
 fn mint_test_packet(service: &mut Service, mint: PacketMintRequest) -> PacketMintResult {
-    let Reply::PacketMint(packet) = call(
-        service,
-        Operation::PacketMint(mint),
-        None,
-    )
-    .unwrap() else {
+    let Reply::PacketMint(packet) = call(service, Operation::PacketMint(mint), None).unwrap()
+    else {
         panic!("expected minted packet");
     };
     packet
@@ -787,20 +824,31 @@ fn packet_evidence_reuses_the_single_decode_of_each_indexed_record() {
         let context = service.admitted_context(PROJECT).unwrap().unwrap();
         let mut actual = RECORD_DECODES.replace(Some(Vec::new())).unwrap();
         assert_eq!(
-            actual.iter().filter(|digest| **digest == approval_sha).count(),
+            actual
+                .iter()
+                .filter(|digest| **digest == approval_sha)
+                .count(),
             1,
             "approval first: {approval_first}"
         );
         actual.sort_unstable();
         assert_eq!(actual, expected, "approval first: {approval_first}");
-        assert_eq!(context.revision(&revision).unwrap()["creator"]["seat"].as_u64(), Some(0));
+        assert_eq!(
+            context.revision(&revision).unwrap()["creator"]["seat"].as_u64(),
+            Some(0)
+        );
 
-        assert!(mint_findings(&packet["packet"], Some(&context)).0.is_empty());
+        assert!(mint_findings(&packet["packet"], Some(&context))
+            .0
+            .is_empty());
         assert_eq!(
             context.content_record(&approval_revision).unwrap()["approval_id"],
             "APR-01"
         );
-        assert!(RECORD_DECODES.take().unwrap().is_empty(), "approval first: {approval_first}");
+        assert!(
+            RECORD_DECODES.take().unwrap().is_empty(),
+            "approval first: {approval_first}"
+        );
     }
 }
 
@@ -818,35 +866,46 @@ fn mint_denies_capability_that_expires_during_audit_reconciliation() {
             ..issue(&session, 300, SeatRole::Chair)
         }),
         None,
-    ).unwrap() else {
+    )
+    .unwrap() else {
         panic!("expected chair token");
     };
     let chair = chair.claims.unwrap();
     let revoked = issued(&mut service, &session);
-    let Dispatch::Packet(work) = service.dispatch(request(Operation::PacketMint(mint), Some(chair.clone()))).unwrap() else {
+    let Dispatch::Packet(work) = service
+        .dispatch(request(Operation::PacketMint(mint), Some(chair.clone())))
+        .unwrap()
+    else {
         panic!("expected packet work");
     };
     let checked = work.validate().unwrap();
     queue_revocation(&mut service, &session, &revoked);
     assert_eq!(service.ledger.pending_audit(PROJECT).unwrap().len(), 1);
 
-    let error = service.finish_packet_with(checked, |service| {
-        let drained = service.ledger.pending_audit(PROJECT).unwrap().is_empty();
-        let seconds = chair.expires_at_unix - i64::from(!drained);
-        OffsetDateTime::from_unix_timestamp(seconds).unwrap()
-    }).unwrap_err();
+    let error = service
+        .finish_packet_with(checked, |service| {
+            let drained = service.ledger.pending_audit(PROJECT).unwrap().is_empty();
+            let seconds = chair.expires_at_unix - i64::from(!drained);
+            OffsetDateTime::from_unix_timestamp(seconds).unwrap()
+        })
+        .unwrap_err();
     assert_eq!(error.code, "CAPABILITY_DENIED");
     assert!(service.ledger.pending_audit(PROJECT).unwrap().is_empty());
     let journal = service.journal(PROJECT).unwrap();
     let replay = service.replay(PROJECT, &journal).unwrap();
-    assert_eq!(replay.records.last().unwrap().payload()["token_id"], revoked.token_id);
+    assert_eq!(
+        replay.records.last().unwrap().payload()["token_id"],
+        revoked.token_id
+    );
 
     let db = rusqlite::Connection::open(fixture.private.join(crate::state::LEDGER_FILE)).unwrap();
-    let packets: i64 = db.query_row(
-        "SELECT COUNT(*) FROM artifacts WHERE project_id = ?1 AND kind = 'blind_packet'",
-        [PROJECT],
-        |row| row.get(0),
-    ).unwrap();
+    let packets: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM artifacts WHERE project_id = ?1 AND kind = 'blind_packet'",
+            [PROJECT],
+            |row| row.get(0),
+        )
+        .unwrap();
     assert_eq!(packets, 0);
 }
 
@@ -860,7 +919,10 @@ fn read_denies_capability_expired_at_the_delivery_timestamp() {
     let packet = mint_test_packet(&mut service, mint);
     let (read, critic) = authorize_packet_read(&mut service, &session, packet, draft_sha256);
     let checked = |service: &mut Service| {
-        let Dispatch::Packet(work) = service.dispatch(request(read.clone(), Some(critic.clone()))).unwrap() else {
+        let Dispatch::Packet(work) = service
+            .dispatch(request(read.clone(), Some(critic.clone())))
+            .unwrap()
+        else {
             panic!("expected packet work");
         };
         work.validate().unwrap()
@@ -868,20 +930,32 @@ fn read_denies_capability_expired_at_the_delivery_timestamp() {
     let expiry = OffsetDateTime::from_unix_timestamp(critic.expires_at_unix).unwrap();
     let work = checked(&mut service);
     assert_eq!(
-        service.finish_packet_with(work, |_| expiry).unwrap_err().code,
+        service
+            .finish_packet_with(work, |_| expiry)
+            .unwrap_err()
+            .code,
         "CAPABILITY_DENIED"
     );
     assert!(service.deliveries.is_empty());
 
     let work = checked(&mut service);
-    let Reply::PacketRead(result) = service.finish_packet_with(work, |_| expiry - Duration::NANOSECOND).unwrap() else {
+    let Reply::PacketRead(result) = service
+        .finish_packet_with(work, |_| expiry - Duration::NANOSECOND)
+        .unwrap()
+    else {
         panic!("expected delivery before expiry");
     };
-    assert_eq!(result.delivery.unwrap().delivered_at_unix, critic.expires_at_unix - 1);
+    assert_eq!(
+        result.delivery.unwrap().delivered_at_unix,
+        critic.expires_at_unix - 1
+    );
 
     let work = checked(&mut service);
     assert_eq!(
-        service.finish_packet_with(work, |_| expiry).unwrap_err().code,
+        service
+            .finish_packet_with(work, |_| expiry)
+            .unwrap_err()
+            .code,
         "CAPABILITY_DENIED"
     );
     assert_eq!(service.deliveries.len(), 1);
@@ -980,7 +1054,12 @@ fn recovered_close_can_fit_more_token_ids_than_an_ordinary_record() {
     let tokens: Vec<_> = (0..count).map(|id| format!("TOK-{id:032x}")).collect();
     let mut payload = json!({"action": "other", "session_id": session, "revoked_tokens": tokens});
     assert!(service.record(PROJECT, &payload).is_err());
-    assert!(service.ledger.journal_head(PROJECT).unwrap().pending.is_none());
+    assert!(service
+        .ledger
+        .journal_head(PROJECT)
+        .unwrap()
+        .pending
+        .is_none());
 
     payload["action"] = json!("session_close");
     let closed = service.record(PROJECT, &payload).unwrap();
@@ -1021,7 +1100,11 @@ fn session_open_fails_closed_when_obligation_cannot_be_written() {
     );
 }
 
-fn submit_for_export(service: &mut Service, format: DraftFormat, source: Vec<u8>) -> (String, String) {
+fn submit_for_export(
+    service: &mut Service,
+    format: DraftFormat,
+    source: Vec<u8>,
+) -> (String, String) {
     let Reply::DraftSubmit(draft) = call(
         service,
         Operation::DraftSubmit(SubmitDraftRequest {
@@ -1031,7 +1114,8 @@ fn submit_for_export(service: &mut Service, format: DraftFormat, source: Vec<u8>
             privacy_mode: 0,
         }),
         None,
-    ).unwrap() else {
+    )
+    .unwrap() else {
         panic!("expected draft")
     };
     assert_eq!(draft.gate_report.unwrap().process_exit_code, 0);
@@ -1047,6 +1131,215 @@ fn export_request(draft_id: &str, format: ExportFormat) -> Operation {
     })
 }
 
+fn validate_gate(
+    service: &mut Service,
+    draft_id: &str,
+    gate: &str,
+    seat: Option<SeatTokenClaims>,
+) -> Outcome<GateReport> {
+    match call(
+        service,
+        Operation::GateValidate(GateValidateRequest {
+            project_id: PROJECT.into(),
+            draft_id: draft_id.into(),
+            gate: gate.into(),
+        }),
+        seat,
+    )? {
+        Reply::GateValidate(result) => Ok(result.gate_report.unwrap()),
+        _ => panic!("expected gate report"),
+    }
+}
+
+fn write_live_gate_context(fixture: &StateFixture, draft_id: &str, source: &[u8], mutation: &str) {
+    let project = fixture.workspace.join("projects").join(PROJECT);
+    let at = "2026-11-22T00:00:00Z";
+    let dependencies = if mutation == "dangling" {
+        json!([{
+            "edge": "REFERENCES",
+            "target": {
+                "project_id": PROJECT, "artifact_id": "ART-MISSING", "revision_id": "REV-MISSING",
+                "content_sha256": "a".repeat(64),
+                "dependency_manifest_sha256": sha256_canonical(&json!([])).unwrap(),
+            },
+            "invalidation_policy": "REVALIDATE_REFERENCE",
+        }])
+    } else {
+        json!([])
+    };
+    let script = json!({
+        "schema_version": "1.1.0", "project_id": PROJECT, "format": "feature", "kind": "script",
+        "artifact_id": draft_id, "revision_id": "REV-LIVE-SCRIPT",
+        "content_sha256": sha256_bytes(source),
+        "dependency_manifest_sha256": sha256_canonical(&dependencies).unwrap(),
+        "content_path": "live-draft.fountain", "media_type": "text/plain",
+        "lifecycle_state": "DRAFT", "dependencies": dependencies,
+        "creator": {"seat": 0, "model": "Kimi-K3.1-Pro", "provider": "qoder_hosted",
+            "correlation_group": "moonshot-kimi", "run_id": "RUN-LIVE", "host": "qoder_desktop", "skills": []},
+        "created_at": at, "provenance": [], "rights_refs": [], "approval_refs": [],
+        "data_classification": "INTERNAL", "permitted_providers": ["local_only"],
+        "retention": {"policy_id": "POL-LIVE", "delete_after": null}, "validation_report_ref": null,
+    });
+    let schema_errors =
+        crate::gates::schemas::KernelSchemas::shared().validate(&script, "artifact-envelope", None);
+    assert!(schema_errors.is_empty(), "{schema_errors:?}");
+    fs::write(project.join("live-draft.fountain"), source).unwrap();
+    let write = |path: &Path, value: &Value| {
+        let raw = canonicalize(value).unwrap().into_bytes();
+        fs::write(path, &raw).unwrap();
+        sha256_bytes(&raw)
+    };
+    let mut records = vec![json!({
+        "path": "live-script.json", "content_sha256": write(&project.join("live-script.json"), &script),
+    })];
+    if mutation == "ambiguous" {
+        let mut second = script.clone();
+        second["revision_id"] = json!("REV-LIVE-OTHER");
+        records.push(json!({
+            "path": "live-script-other.json",
+            "content_sha256": write(&project.join("live-script-other.json"), &second),
+        }));
+    }
+    fs::create_dir(project.join(".cinema-council")).unwrap();
+    let context_path = project.join(".cinema-council/context.json");
+    let context = json!({
+        "schema_version": "1.1.0", "project_id": PROJECT, "decision_at": at,
+        "check_stage": "ADMISSION", "operation": "validate", "holder_run_id": null,
+        "current_fencing_token": null, "graph_complete": true, "records": records,
+        "requested_purpose": "local_authoring", "requested_medium": "text",
+        "requested_provider": "local_only", "requested_territory": "WORLDWIDE",
+        "retention_until": null, "model_id": null, "region": null, "meter": null,
+    });
+    let schema_errors = crate::gates::schemas::KernelSchemas::shared().validate(
+        &context,
+        "work-journal",
+        Some("decision_context"),
+    );
+    assert!(schema_errors.is_empty(), "{schema_errors:?}");
+    let context_sha = write(&context_path, &context);
+    let trust_path = fixture.private.join(crate::state::TRUST_INDEX_FILE);
+    fs::create_dir_all(trust_path.parent().unwrap()).unwrap();
+    write(
+        &trust_path,
+        &json!({"schema_version": "1.1.0", "contexts": [
+            {"project_id": PROJECT, "content_sha256": context_sha},
+        ], "evidence": []}),
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(
+            trust_path.parent().unwrap(),
+            fs::Permissions::from_mode(0o700),
+        )
+        .unwrap();
+        fs::set_permissions(&trust_path, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+}
+
+#[test]
+fn live_identity_and_graph_require_one_exact_script_envelope() {
+    for (mutation, expected) in [("clean", 0), ("dangling", 2), ("ambiguous", 3)] {
+        let (fixture, mut service, _session) = setup();
+        let source = b"INT. ROOM - DAY\n\nSam opens the door.\n";
+        let (draft, _) = submit_for_export(&mut service, DraftFormat::Fountain, source.to_vec());
+        write_live_gate_context(&fixture, &draft, source, mutation);
+        for gate in ["i-01", "i-03"] {
+            let report = validate_gate(&mut service, &draft, gate, None).unwrap();
+            assert_eq!(
+                report.process_exit_code, expected,
+                "{mutation} {gate}: {report:?}"
+            );
+            assert!(report
+                .checks
+                .iter()
+                .any(|check| check.rule_id == gate.to_uppercase()));
+        }
+    }
+}
+
+#[test]
+fn voice_gate_requires_a_ledger_for_the_exact_script_revision() {
+    let (fixture, mut service, _session) = setup();
+    let source = b"INT. ROOM - DAY\n\nSam opens the door.\n";
+    let (draft, _) = submit_for_export(&mut service, DraftFormat::Fountain, source.to_vec());
+    write_live_gate_context(&fixture, &draft, source, "clean");
+    let report = validate_gate(&mut service, &draft, "voice-01", None).unwrap();
+    assert_eq!(report.process_exit_code, 3);
+    assert!(report.checks.iter().any(|check| {
+        check.rule_id == "VOICE-01" && check.message.contains("narrative ledger")
+    }));
+}
+
+#[test]
+fn live_identity_accepts_every_existing_validation_seat() {
+    let (fixture, mut service, session) = setup();
+    let source = b"INT. ROOM - DAY\n\nSam opens the door.\n";
+    let (draft, digest) = submit_for_export(&mut service, DraftFormat::Fountain, source.to_vec());
+    write_live_gate_context(&fixture, &draft, source, "clean");
+    for role in [
+        SeatRole::Chair,
+        SeatRole::StoryArchitect,
+        SeatRole::Writer,
+        SeatRole::Preprod,
+    ] {
+        let mut request = issue(&session, 300, role);
+        request.draft_sha256 = digest.clone();
+        let Reply::SeatIssue(result) =
+            call(&mut service, Operation::SeatIssue(request), None).unwrap()
+        else {
+            panic!("expected validation seat");
+        };
+        let report = validate_gate(&mut service, &draft, "i-01", result.claims).unwrap();
+        assert_eq!(report.process_exit_code, 0, "{role:?}: {report:?}");
+    }
+}
+
+#[test]
+fn live_gates_require_an_active_project_session_and_reject_critics() {
+    let (fixture, mut service, session) = setup();
+    let source = b"INT. ROOM - DAY\n\nSam opens the door.\n";
+    let (draft, digest) = submit_for_export(&mut service, DraftFormat::Fountain, source.to_vec());
+    write_live_gate_context(&fixture, &draft, source, "clean");
+
+    let mut critic = issued(&mut service, &session);
+    critic.seat_role = SeatRole::Critic as i32;
+    critic.draft_sha256 = digest;
+    sign_claims(&service.key, &mut critic);
+    service
+        .issued
+        .insert(critic.token_id.clone(), critic.clone());
+    for gate in ["i-01", "i-03", "voice-01"] {
+        assert_eq!(
+            validate_gate(&mut service, &draft, gate, Some(critic.clone()))
+                .unwrap_err()
+                .code,
+            "BLIND_ENVELOPE_VIOLATION"
+        );
+    }
+    call(&mut service, close_request(&session), None).unwrap();
+    for gate in ["i-01", "i-03", "voice-01"] {
+        assert_eq!(
+            validate_gate(&mut service, &draft, gate, None)
+                .unwrap_err()
+                .code,
+            "CAPABILITY_DENIED"
+        );
+        assert_eq!(
+            validate_gate(&mut service, &draft, gate, Some(critic.clone()))
+                .unwrap_err()
+                .code,
+            "CAPABILITY_DENIED"
+        );
+    }
+    assert_eq!(
+        validate_gate(&mut service, &draft, "preflight", None)
+            .unwrap()
+            .process_exit_code,
+        0
+    );
+}
+
 #[test]
 fn otio_line_endings_preserve_the_export_identity() {
     let (_fixture, mut service, _) = setup();
@@ -1060,14 +1353,19 @@ fn otio_line_endings_preserve_the_export_identity() {
     ] {
         let action = format!("{}The door opens.", format!("Rain falls.{eol}").repeat(55));
         let source = if format == DraftFormat::Fdx {
-            format!(r#"<FinalDraft Type="Screenplay"><Content><Paragraph Type="Action"><Text>{action}</Text></Paragraph></Content></FinalDraft>"#)
+            format!(
+                r#"<FinalDraft Type="Screenplay"><Content><Paragraph Type="Action"><Text>{action}</Text></Paragraph></Content></FinalDraft>"#
+            )
         } else {
             action
         };
         let (draft, _) = submit_for_export(&mut service, format, source.into_bytes());
         let Reply::ExportInterchange(result) = call(
-            &mut service, export_request(&draft, ExportFormat::Otio), None,
-        ).unwrap() else {
+            &mut service,
+            export_request(&draft, ExportFormat::Otio),
+            None,
+        )
+        .unwrap() else {
             panic!("expected timeline")
         };
         let tree: Value = serde_json::from_slice(&result.artifact).unwrap();
@@ -1082,26 +1380,45 @@ fn otio_line_endings_preserve_the_export_identity() {
 fn exports_require_reopening_after_recovery_and_reject_old_seats() {
     let (fixture, mut service, session) = setup();
     let (draft, digest) = submit_for_export(
-        &mut service, DraftFormat::Fountain, b"INT. ROOM - DAY\n\nSam opens the door.\n".to_vec(),
+        &mut service,
+        DraftFormat::Fountain,
+        b"INT. ROOM - DAY\n\nSam opens the door.\n".to_vec(),
     );
     let mut chair = issue(&session, 300, SeatRole::Chair);
     chair.draft_sha256 = digest;
-    let Reply::SeatIssue(seat) = call(&mut service, Operation::SeatIssue(chair), None).unwrap() else {
+    let Reply::SeatIssue(seat) = call(&mut service, Operation::SeatIssue(chair), None).unwrap()
+    else {
         panic!("expected chair")
     };
     let claims = seat.claims.expect("chair claims");
-    let formats = [ExportFormat::Fountain, ExportFormat::Fdx, ExportFormat::Pdf, ExportFormat::Otio];
+    let formats = [
+        ExportFormat::Fountain,
+        ExportFormat::Fdx,
+        ExportFormat::Pdf,
+        ExportFormat::Otio,
+    ];
     let denied = |service: &mut Service, seat: Option<SeatTokenClaims>| {
         for format in formats {
-            assert_eq!(call(service, export_request(&draft, format), seat.clone()).unwrap_err().code,
-                "CAPABILITY_DENIED", "{format:?}");
+            assert_eq!(
+                call(service, export_request(&draft, format), seat.clone())
+                    .unwrap_err()
+                    .code,
+                "CAPABILITY_DENIED",
+                "{format:?}"
+            );
         }
     };
     for format in formats {
-        call(&mut service, export_request(&draft, format), Some(claims.clone())).unwrap();
+        call(
+            &mut service,
+            export_request(&draft, format),
+            Some(claims.clone()),
+        )
+        .unwrap();
     }
     drop(service);
-    let mut restarted = Service::open(&fixture.workspace, &fixture.private, [38; 32], PROOF).unwrap();
+    let mut restarted =
+        Service::open(&fixture.workspace, &fixture.private, [38; 32], PROOF).unwrap();
     assert_eq!(init(&mut restarted).unwrap_err().code, "SESSION_UNSETTLED");
     denied(&mut restarted, None);
     denied(&mut restarted, Some(claims.clone()));
@@ -1129,8 +1446,7 @@ fn pdf_and_otio_export_bind_capability_and_a_live_session() {
         }),
         None,
     )
-    .unwrap()
-    else {
+    .unwrap() else {
         panic!("expected draft result")
     };
     assert_eq!(submitted.gate_report.unwrap().process_exit_code, 0);
@@ -1160,7 +1476,9 @@ fn pdf_and_otio_export_bind_capability_and_a_live_session() {
 
     let mut chair = issue(&session, 300, SeatRole::Chair);
     chair.draft_sha256 = submitted.draft_sha256;
-    let Reply::SeatIssue(issued_chair) = call(&mut service, Operation::SeatIssue(chair), None).unwrap() else {
+    let Reply::SeatIssue(issued_chair) =
+        call(&mut service, Operation::SeatIssue(chair), None).unwrap()
+    else {
         panic!("expected seat result")
     };
     let claims = issued_chair.claims.expect("chair claims");
@@ -1174,21 +1492,34 @@ fn pdf_and_otio_export_bind_capability_and_a_live_session() {
         panic!("expected timeline")
     };
     assert_eq!(timeline.artifact_sha256, sha256_bytes(&timeline.artifact));
-    assert_eq!(timeline.export_id, format!("EXP-{}", timeline.artifact_sha256));
+    assert_eq!(
+        timeline.export_id,
+        format!("EXP-{}", timeline.artifact_sha256)
+    );
     let seat = call(&mut service, otio.clone(), Some(claims.clone())).unwrap();
     assert_eq!(seat, Reply::ExportInterchange(timeline));
     call(&mut service, close_request(&session), None).unwrap();
-    for format in [ExportFormat::Fountain, ExportFormat::Fdx, ExportFormat::Pdf, ExportFormat::Otio] {
+    for format in [
+        ExportFormat::Fountain,
+        ExportFormat::Fdx,
+        ExportFormat::Pdf,
+        ExportFormat::Otio,
+    ] {
         let request = Operation::ExportInterchange(ExportRequest {
             project_id: PROJECT.into(),
             draft_id: submitted.draft_id.clone(),
             format: format as i32,
             privacy_mode: 0,
         });
-        assert_eq!(call(&mut service, request, None).unwrap_err().code, "CAPABILITY_DENIED");
+        assert_eq!(
+            call(&mut service, request, None).unwrap_err().code,
+            "CAPABILITY_DENIED"
+        );
     }
     assert_eq!(
-        call(&mut service, otio, Some(claims.clone())).unwrap_err().code,
+        call(&mut service, otio, Some(claims.clone()))
+            .unwrap_err()
+            .code,
         "CAPABILITY_DENIED"
     );
     assert_eq!(
