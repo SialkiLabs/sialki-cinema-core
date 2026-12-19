@@ -3,6 +3,116 @@
 Cold resume entry point. Read [AGENTS.md](../AGENTS.md) (six laws) and
 [ARCHITECTURE.md](ARCHITECTURE.md) first.
 
+## Task 6 | iOS App Sandbox and hosted compilation
+
+Base on `main` was `96bfe0295595e79ac21440329d3b7f6c12751728`.
+Use `git log -1 --format=%H -- .github/workflows/ci.yml` to identify
+the local Task 6 commit. No push was performed.
+
+On iOS the kernel rejects malformed roots before normalization and
+retains one handle for the admitted directory. A separate Darwin open
+excludes links in any component and must match the retained identity.
+Every child still opens relative to its parent. Private state checks
+the leaf even without ancestors. Provisioning checks the parent before
+`mkdirat`. Private reads verify the first nested handle and every later
+one. Desktop Unix retains the walk from `/`, mandatory ancestors and
+its existing ACL and filesystem checks. See
+[the architecture record](ARCHITECTURE.md#task-6--ios-app-sandbox-and-library-compilation).
+
+### Fix A hosted evidence
+
+Hosted run [50478563215](https://github.com/SialkiLabs/sialki-cinema-core/actions/runs/50478563215)
+passed on attempt 1 for Fix A at
+`96bfe0295595e79ac21440329d3b7f6c12751728`.
+
+| Runner | Job | Duration | Result |
+|---|---|---|---|
+| `windows-latest` | `155755409872` | 13m24s | Passed |
+| `ubuntu-latest` | `155755410120` | 6m12s | Passed |
+| `macos-latest` | `155755410196` | 9m38s | Passed |
+
+Both Unix logs explicitly report
+`state::tests::private_state_releases_lease_while_duplicate_remains_open`
+as passed. This run predates the iOS step.
+
+```powershell
+gh run view 50478563215 --json jobs --jq '.jobs[] | [.databaseId,.name,.startedAt,.completedAt,.conclusion] | @tsv'
+gh run view 50478563215 --json headSha,attempt,conclusion
+foreach ($job in 155755410120,155755410196) {
+    gh run view 50478563215 --job $job --log | Select-String 'private_state_releases_lease_while_duplicate_remains_open'
+}
+```
+
+### Task 6 verification on Windows
+
+The locked iOS graphs resolved. The CRDT core excludes the kernel
+without default features. The source review covered the four libraries
+and both CRDT configurations. The Apple bindings in `rustix 1.1.6` and
+`libc 0.2.191` expose `fstatfs` and the Darwin flags needed here.
+No dependency, lockfile or audit exception changed.
+
+```powershell
+$env:CARGO_INCREMENTAL='0'
+$env:CI='true'
+$env:CGO_ENABLED='0'
+Get-Process sialki-desktop -ErrorAction SilentlyContinue
+cargo tree --locked --target aarch64-apple-ios -p sialki-proto -p sialki-pdf -p sialki-crdt -p sialki-kernel -e normal,build --prefix none
+cargo tree --locked --target aarch64-apple-ios -p sialki-crdt --no-default-features -e normal,build --prefix none
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+cargo test --locked -p sialki-crdt --no-default-features
+cargo audit --deny warnings
+cargo build-kernel-release-windows
+$root=$pwd.Path
+$env:SIALKI_TEST_KERNEL = Join-Path $root 'target/x86_64-pc-windows-msvc/release/sialki-kerneld.exe'
+$env:SIALKI_TEST_CLI = Join-Path $root 'target/release/sialki.exe'
+$env:SIALKI_TEST_GATEWAY = Join-Path $root 'target/release/sialki-mcp.exe'
+$env:SIALKI_TEST_RELEASE_GATEWAY = $env:SIALKI_TEST_GATEWAY
+$env:SIALKI_TEST_CLOUD = Join-Path $root 'target/release/sialki-cloud.exe'
+Push-Location go
+go build -trimpath -o $env:SIALKI_TEST_CLI ./cmd/sialki
+go build -trimpath -o $env:SIALKI_TEST_GATEWAY ./cmd/sialki-mcp
+go build -trimpath -o $env:SIALKI_TEST_CLOUD ./cmd/sialki-cloud
+go vet ./...
+go build ./...
+go test -count=1 -v ./...
+Pop-Location
+git diff --check
+git diff --cached --check
+git --no-optional-locks -C ..\_SIALKI-CINEMA-ENGINE status --porcelain
+git -C ..\_SIALKI-CINEMA-ENGINE rev-parse HEAD
+```
+
+No desktop process was running. Clippy passed. An overlapping rebuild
+locked the first run's `blind_packet` executable before it could start
+(Windows error 32). The complete run on the final source passed 392
+tests in 42 suites including all 13 in `blind_packet`. The separate
+CRDT core run passed 14 tests in two suites. Both runs had zero failures,
+ignored or filtered tests. The new Windows tests cover rejection of
+malformed sandbox paths and the exact private read boundary.
+
+Cargo audit passed under the existing policy with 1662 advisories loaded
+and 687 dependencies scanned. The Windows kernel release, all three Go
+release builds, vet and the Go build passed. Seven packages passed 67
+top level tests and 81 subtests with zero failures, skips or cached results.
+Three packages had no test files.
+
+A local Node check parsed the workflow with `yaml` and passed the new
+script to Git Bash with `bash -n`. Both passed.
+Removing the last step from the parsed workflow reproduced the original
+workflow exactly. Both diff checks and the Law 5 review of all added
+lines passed. The oracle returned empty status at
+`083c7841a0a905b2de27683a9f0d8d4b87904f88` at start and finish.
+
+### Pending verification
+
+After owner publication, inspect the Unix state tests, the macOS direct
+open regression and the final `macos-latest` step. That step runs Clippy
+and builds the four libraries for `aarch64-apple-ios`, then builds CRDT
+without default features. No hosted Task 6 build or device test ran here.
+Verify provisioning, reads, replacement rejection and lease recovery in
+the app container on a device before claiming runtime support.
+
 ## Fix A | Private state lease release
 
 Hosted CI run `50458698663` covered the parent commit
@@ -61,14 +171,12 @@ passed 14 tests in two suites. Both recorded zero failures, ignored tests
 or filtered tests. The kernel release and all three Go builds passed.
 Seven Go packages passed 67 top level tests and 81 subtests, with zero
 failures, skips or cached results. Three packages had no test files.
-The Unix regression adds no Windows tests. Compilation and execution
-on Linux and macOS remain pending.
+The Unix regression adds no Windows tests. See the Task 6 record above
+for the subsequent Unix results.
 
 Both diff checks and the Law 5 scan of added lines passed. The oracle
 remained clean at `083c7841a0a905b2de27683a9f0d8d4b87904f88`.
-Use `git log -1 --format=%H -- crates/sialki-kernel/src/state.rs` to
-identify the local fix at handoff. No push was performed. The next step
-is to verify the new regression in hosted CI after owner publication.
+The local fix was committed as `96bfe0295595e79ac21440329d3b7f6c12751728`.
 
 ## Law 5 Comment Cleanup | Hosted CI run 50451455467 and legacy Rust and Go comment wave, 2026-12-19
 

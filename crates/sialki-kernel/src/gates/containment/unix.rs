@@ -4,7 +4,9 @@ use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io;
 use std::os::unix::ffi::OsStrExt;
-use std::path::{Component, Path};
+#[cfg(not(target_os = "ios"))]
+use std::path::Component;
+use std::path::Path;
 
 const DIRECTORY_FLAGS: OFlags = OFlags::RDONLY
     .union(OFlags::DIRECTORY)
@@ -36,6 +38,7 @@ impl Directory {
         dir.sync_all()
     }
 
+    #[cfg(not(target_os = "ios"))]
     pub(super) fn open_absolute(path: &Path) -> io::Result<Self> {
         let mut components = path.components();
         if components.next() != Some(Component::RootDir) {
@@ -52,8 +55,28 @@ impl Directory {
         Ok(directory)
     }
 
+    #[cfg(target_os = "ios")]
+    pub(super) fn open_absolute(path: &Path) -> io::Result<Self> {
+        Self::open_sandbox(path)
+    }
+
+    #[cfg(any(target_os = "ios", all(test, target_os = "macos")))]
+    pub(super) fn open_sandbox(path: &Path) -> io::Result<Self> {
+        super::validate_sandbox_root(path)?;
+        // Darwin forbids combining NOFOLLOW_ANY with NOFOLLOW. Check the
+        // entire path and require the retained handle to name the same inode.
+        let flags = DIRECTORY_FLAGS.difference(OFlags::NOFOLLOW) | OFlags::NOFOLLOW_ANY;
+        let checked = File::from(fs::open(path, flags, Mode::empty())?);
+        let root = File::from(fs::open(path, DIRECTORY_FLAGS, Mode::empty())?);
+        let directory = Self(vec![root]);
+        if !directory.matches(&checked)? {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        Ok(directory)
+    }
+
     fn current(&self) -> &File {
-        self.0.last().expect("directory chain includes its volume")
+        self.0.last().expect("directory chain includes its root")
     }
 
     pub(super) fn anchor(&self) -> io::Result<File> {

@@ -38,6 +38,14 @@ pub struct PrivateState {
     _lease: File,
 }
 
+#[cfg(any(target_os = "ios", test))]
+fn sandbox_descendants(chain: &[File], guard_depth: usize) -> Result<&[File], String> {
+    if guard_depth != 1 || chain.is_empty() {
+        return Err("Invalid private state sandbox chain".into());
+    }
+    Ok(&chain[guard_depth..])
+}
+
 impl Drop for PrivateState {
     fn drop(&mut self) {
         platform::release(&self._lease);
@@ -95,6 +103,9 @@ impl PrivateState {
     /// Creates a missing private state directory, then verifies it and its
     /// control directory. An existing directory is verified, never repaired.
     pub fn provision(path: &Path) -> Result<(), String> {
+        #[cfg(target_os = "ios")]
+        crate::gates::containment::validate_sandbox_root(path)
+            .map_err(|_| "Invalid private state sandbox path".to_string())?;
         if !path.is_absolute() {
             return Err("Private state path must be absolute".into());
         }
@@ -107,6 +118,9 @@ impl PrivateState {
             .map_err(|error| error.message)?
             .ok_or("Private state parent is missing")?;
         platform::verify_ancestors(parent_root.real_path(), parent_guard.chain())?;
+        #[cfg(target_os = "ios")]
+        platform::ensure_sandbox_child(parent_guard.chain(), path.file_name())?;
+        #[cfg(not(target_os = "ios"))]
         match std::fs::symlink_metadata(path) {
             Ok(_) => {}
             Err(error) if error.kind() == ErrorKind::NotFound => platform::create_private(path)
@@ -114,6 +128,9 @@ impl PrivateState {
             Err(_) => return Err("Private state directory is unreadable".into()),
         }
         let (root, _guard) = bind(path)?;
+        #[cfg(target_os = "ios")]
+        platform::ensure_sandbox_child(_guard.chain(), Some(OsStr::new(CONTROL_DIRECTORY)))?;
+        #[cfg(not(target_os = "ios"))]
         if let Err(error) = platform::create_private(&root.real_path().join(CONTROL_DIRECTORY)) {
             if error.kind() != ErrorKind::AlreadyExists {
                 return Err("Private control directory cannot be created".into());
@@ -221,7 +238,11 @@ impl PrivateState {
             return Ok(None);
         };
         let chain = directory.chain();
-        for handle in chain.get(self.guard.chain().len()..).unwrap_or(&[]) {
+        #[cfg(target_os = "ios")]
+        let descendants = sandbox_descendants(chain, self.guard.chain().len())?;
+        #[cfg(not(target_os = "ios"))]
+        let descendants = chain.get(self.guard.chain().len()..).unwrap_or(&[]);
+        for handle in descendants {
             platform::verify_entry(handle)?;
         }
         let file = match directory.open_file(name) {
@@ -245,3 +266,22 @@ impl PrivateState {
 
 #[cfg(test)]
 pub(crate) mod tests;
+
+#[test]
+fn sandbox_reads_skip_only_the_verified_root() {
+    let fixture = tests::StateFixture::new();
+    let state = fixture.open();
+    let control = open_contained_directory(Path::new(CONTROL_DIRECTORY), &state.root, false)
+        .unwrap()
+        .unwrap();
+    let chain = control.chain();
+    assert_eq!(chain.len(), state.guard.chain().len() + 1);
+    let sandbox = &chain[chain.len() - 2..];
+    assert!(sandbox_descendants(&sandbox[..1], 1).unwrap().is_empty());
+    let nested = sandbox_descendants(sandbox, 1).unwrap();
+    assert_eq!(nested.len(), 1);
+    assert!(std::ptr::eq(&nested[0], &sandbox[1]));
+    assert!(sandbox_descendants(&[], 1).is_err());
+    assert!(sandbox_descendants(sandbox, 0).is_err());
+    assert!(sandbox_descendants(sandbox, 2).is_err());
+}

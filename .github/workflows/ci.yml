@@ -136,3 +136,18 @@ jobs:
           export SIALKI_TEST_GATEWAY="$GITHUB_WORKSPACE/target/debug/sialki-mcp-race$suffix"
           : "${SIALKI_TEST_KERNEL:?required}" "${SIALKI_TEST_GATEWAY:?required}" "${SIALKI_TEST_CLI:?required}" "${SIALKI_TEST_CLOUD:?required}"
           go test -race -count=1 -v ./...
+
+      - name: Check iOS device libraries
+        if: runner.os == 'macOS'
+        run: |
+          set -Eeuo pipefail
+          rustup target add aarch64-apple-ios
+          IOS_SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          CC_aarch64_apple_ios=$(xcrun --sdk iphoneos --find clang)
+          AR_aarch64_apple_ios=$(xcrun --sdk iphoneos --find ar)
+          export CC_aarch64_apple_ios AR_aarch64_apple_ios
+          export CFLAGS_aarch64_apple_ios="-isysroot $IOS_SDK -miphoneos-version-min=15.0"
+          export IPHONEOS_DEPLOYMENT_TARGET=15.0
+          cargo clippy --locked --target aarch64-apple-ios -p sialki-proto -p sialki-pdf -p sialki-crdt -p sialki-kernel --lib -- -D warnings
+          cargo build --locked --target aarch64-apple-ios -p sialki-proto -p sialki-pdf -p sialki-crdt -p sialki-kernel --lib
+          cargo build --locked --target aarch64-apple-ios -p sialki-crdt --no-default-features --lib

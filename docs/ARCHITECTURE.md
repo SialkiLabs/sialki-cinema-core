@@ -110,8 +110,21 @@ passed 14 tests in two suites. Both recorded zero failures, ignored tests
 or filtered tests. The kernel release and all three Go builds passed.
 Seven Go packages passed 67 top level tests and 81 subtests, with zero
 failures, skips or cached results. Three packages had no test files.
-The Unix regression adds no Windows tests. Compilation and execution
-on Linux and macOS remain pending.
+The Unix regression adds no Windows tests.
+
+Hosted run [50478563215](https://github.com/SialkiLabs/sialki-cinema-core/actions/runs/50478563215)
+passed on attempt 1 for Fix A at
+`96bfe0295595e79ac21440329d3b7f6c12751728`.
+
+| Runner | Job | Duration | Result |
+|---|---|---|---|
+| `windows-latest` | `155755409872` | 13m24s | Passed |
+| `ubuntu-latest` | `155755410120` | 6m12s | Passed |
+| `macos-latest` | `155755410196` | 9m38s | Passed |
+
+Both Unix logs explicitly report
+`state::tests::private_state_releases_lease_while_duplicate_remains_open`
+as passed. This run predates the iOS step.
 
 Each append starts with a protected intent that identifies the next
 event. During recovery the daemon verifies the committed prefix, then
@@ -545,6 +558,51 @@ the pure Go build, release packaging and both process suites. The logs
 show zero ignored or filtered Rust tests, zero Go skips and zero cached
 Go results. Both Go suites used `-count=1`. Only the race suite enabled
 cgo. The maximum PDF round trip preserved every byte in all six Go runs.
+
+### Task 6 | iOS App Sandbox and library compilation
+
+Desktop Unix still opens `/` and pins every directory down to the root
+with `O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC`. Private state
+requires a nonempty ancestor list. The desktop owner and mode checks,
+Linux filesystem allowlist and macOS extended ACL check are unchanged.
+
+On iOS the caller supplies a canonical absolute directory in the app
+container. The sandbox controls access above that directory. The kernel
+does not open the volume root or pin the container's ancestors. It rejects
+`/`, relative paths, empty components, dot components and NUL bytes before
+normalization. Project registration rejects a changed canonical spelling.
+Direct opens never admit a file or a link as the root.
+
+Darwin rejects combining `O_NOFOLLOW_ANY` and `O_NOFOLLOW` in one call.
+A temporary descriptor checks every component with `O_NOFOLLOW_ANY`.
+The retained descriptor uses the ordinary directory flags. Both must
+match by device and inode. The chain starts with that one retained handle.
+Every descent rechecks the anchor and uses `openat` for each child.
+Regular files still require `O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC` and
+one link. Exclusive creation and atomic publication via `linkat` are
+unchanged.
+
+Private state rejects an empty chain and the filesystem root. The iOS
+leaf alone suffices when owned by the effective user with mode `0700`
+including no special bits. Each opened parent must belong to that user
+and deny group and other writes unless sticky. Provisioning requires
+an opened parent and uses `mkdirat` relative to verified handles for
+state and control. Existing directories undergo the same verification.
+Darwin `fstatfs` must succeed with `MNT_LOCAL` (`0x1000`) for the leaf
+and each opened parent. Only macOS queries extended ACLs. On iOS
+`read_private` skips exactly the verified root, checks every nested
+directory from index 1 and checks the file even for a direct read.
+The exclusive nonblocking `flock` lease and explicit unlock on drop
+are shared by both Unix paths.
+
+The last step on `macos-latest` installs `aarch64-apple-ios` and uses
+the iPhoneOS SDK with deployment target 15.0. Compiler, archiver and
+sysroot flags apply to the device target. No global `CC` or `SDKROOT`
+is set. Clippy and the build cover only the proto, PDF, CRDT and kernel
+libraries. A second build omits CRDT default features. No daemon or
+desktop executable is targeted. The hosted build is pending publication.
+It checks compilation. Sandbox behavior on a device requires separate
+runtime verification.
 
 ## MCP Contract With 12 Tools
 

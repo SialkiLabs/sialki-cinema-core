@@ -1,8 +1,6 @@
 use rustix::fs::fstat;
 use rustix::process::geteuid;
-use std::fs::{DirBuilder, File};
-use std::io;
-use std::os::unix::fs::DirBuilderExt;
+use std::fs::File;
 use std::path::Path;
 
 const STICKY: u32 = 0o1000;
@@ -145,7 +143,7 @@ fn linux_private_state_requires_a_known_local_filesystem() {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 #[allow(clippy::unnecessary_cast)]
 fn local_filesystem(file: &File) -> Result<bool, String> {
     const MNT_LOCAL: u32 = 0x1000;
@@ -154,15 +152,37 @@ fn local_filesystem(file: &File) -> Result<bool, String> {
     Ok((stat.f_flags as u32) & MNT_LOCAL != 0)
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "ios")))]
 fn local_filesystem(_file: &File) -> Result<bool, String> {
     Ok(true)
 }
 
-pub(super) fn create_private(path: &Path) -> io::Result<()> {
-    DirBuilder::new().mode(0o700).create(path)
+#[cfg(any(not(target_os = "ios"), test))]
+pub(super) fn create_private(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new().mode(0o700).create(path)
 }
 
+#[cfg(any(target_os = "ios", test))]
+pub(super) fn ensure_sandbox_child(
+    chain: &[File],
+    name: Option<&std::ffi::OsStr>,
+) -> Result<(), String> {
+    use rustix::fs::{mkdirat, Mode};
+    let (Some(parent), Some(name)) = (chain.last(), name) else {
+        return Err("Missing sandbox parent or directory name".into());
+    };
+    if Path::new(name).file_name() != Some(name) {
+        return Err("Invalid sandbox directory name".into());
+    }
+    // Both new and existing directories are opened and verified by the caller.
+    match mkdirat(parent, name, Mode::RUSR | Mode::WUSR | Mode::XUSR) {
+        Ok(()) | Err(rustix::io::Errno::EXIST) => Ok(()),
+        Err(_) => Err("Cannot create private sandbox directory".into()),
+    }
+}
+
+#[cfg(not(target_os = "ios"))]
 pub(super) fn verify_ancestors(_path: &Path, ancestors: &[File]) -> Result<(), String> {
     let user = geteuid().as_raw();
     for ancestor in ancestors {
@@ -183,6 +203,29 @@ pub(super) fn verify_ancestors(_path: &Path, ancestors: &[File]) -> Result<(), S
     Ok(())
 }
 
+#[cfg(target_os = "ios")]
+pub(super) fn verify_ancestors(path: &Path, ancestors: &[File]) -> Result<(), String> {
+    verify_sandbox_parents(path, ancestors)
+}
+
+#[cfg(any(target_os = "ios", test))]
+fn verify_sandbox_parents(path: &Path, parents: &[File]) -> Result<(), String> {
+    if path.parent().is_none() || parents.is_empty() {
+        return Err("Private state requires an opened sandbox parent".into());
+    }
+    for parent in parents {
+        let (owner, mode) = owner_and_mode(parent)?;
+        if owner != geteuid().as_raw() || (mode & OTHERS_WRITE != 0 && mode & STICKY == 0) {
+            return Err("Private state parent is not controlled by the operator".into());
+        }
+        if !local_filesystem(parent)? {
+            return Err("Private state must be on a local filesystem".into());
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "ios"))]
 pub(super) fn verify_chain(path: &Path, chain: &[File]) -> Result<(), String> {
     let Some((leaf, ancestors)) = chain.split_last() else {
         return Err("Private state directory chain is empty".into());
@@ -191,17 +234,76 @@ pub(super) fn verify_chain(path: &Path, chain: &[File]) -> Result<(), String> {
         return Err("Private state cannot be the filesystem root".into());
     }
     verify_ancestors(path, ancestors)?;
+    verify_leaf(leaf, 0o777)
+}
+
+#[cfg(target_os = "ios")]
+pub(super) fn verify_chain(path: &Path, chain: &[File]) -> Result<(), String> {
+    verify_sandbox_chain(path, chain)
+}
+
+#[cfg(any(target_os = "ios", test))]
+fn verify_sandbox_chain(path: &Path, chain: &[File]) -> Result<(), String> {
+    if !path.is_absolute() || path.parent().is_none() {
+        return Err("Private state requires an absolute directory below the root".into());
+    }
+    let Some((leaf, ancestors)) = chain.split_last() else {
+        return Err("Private state directory chain is empty".into());
+    };
+    if !ancestors.is_empty() {
+        verify_sandbox_parents(path, ancestors)?;
+    }
+    verify_leaf(leaf, 0o7777)
+}
+
+fn verify_leaf(leaf: &File, permission_mask: u32) -> Result<(), String> {
     let (owner, mode) = owner_and_mode(leaf)?;
     if owner != geteuid().as_raw() {
         return Err("Private state directory belongs to another user".into());
     }
-    if mode & 0o777 != 0o700 {
+    if mode & permission_mask != 0o700 {
         return Err("Private state directory must have mode 0700".into());
     }
     if !local_filesystem(leaf)? {
         return Err("Private state must be on a local filesystem".into());
     }
     Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn sandbox_state_checks_parent_and_leaf_independently() {
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = super::tests::StateFixture::new();
+    let path = &fixture.private;
+    let chain = [
+        File::open(path).unwrap(),
+        File::open(path.join("control")).unwrap(),
+    ];
+    assert!(verify_sandbox_chain(Path::new("/"), &chain[..1]).is_err());
+    assert!(verify_sandbox_chain(path, &[]).is_err());
+    assert!(verify_sandbox_parents(path, &[]).is_err());
+    verify_sandbox_chain(path, &chain[..1]).unwrap();
+    verify_sandbox_parents(path, &chain[..1]).unwrap();
+    let child = Some(std::ffi::OsStr::new("nested"));
+    assert!(ensure_sandbox_child(&chain[..1], Some(std::ffi::OsStr::new(".."))).is_err());
+    ensure_sandbox_child(&chain[..1], child).unwrap();
+    ensure_sandbox_child(&chain[..1], child).unwrap();
+    assert!(path.join("nested").is_dir());
+    verify_sandbox_chain(&path.join("control"), &chain).unwrap();
+    #[cfg(not(target_os = "ios"))]
+    assert!(verify_chain(path, &chain[..1]).is_err());
+    chain[0]
+        .set_permissions(std::fs::Permissions::from_mode(0o722))
+        .unwrap();
+    assert!(verify_sandbox_chain(path, &chain[..1]).is_err());
+    assert!(verify_sandbox_chain(&path.join("control"), &chain).is_err());
+    assert!(verify_sandbox_parents(path, &chain[..1]).is_err());
+    chain[0]
+        .set_permissions(std::fs::Permissions::from_mode(0o1722))
+        .unwrap();
+    verify_sandbox_parents(path, &chain[..1]).unwrap();
+    assert!(verify_sandbox_chain(path, &chain[..1]).is_err());
 }
 
 pub(super) fn verify_entry(file: &File) -> Result<(), String> {

@@ -6,7 +6,7 @@
 //! root, closed allowlist loading and bounded contained reads.
 //!
 //! File I/O retains the opened directory chain and validates the opened
-//! file. POSIX resolves each component relative to its parent descriptor.
+//! file. Unix descends from the volume root or the iOS sandbox directory.
 //! Windows holds the directory handles against write and delete opens.
 
 use crate::canonical::parse_ijson;
@@ -97,12 +97,37 @@ pub struct ProjectRoot {
     anchor: Arc<File>,
 }
 
+// Inspect the original bytes before Path can discard dots or empty components.
+#[cfg(any(target_os = "ios", test))]
+pub(crate) fn validate_sandbox_root(path: &Path) -> io::Result<()> {
+    let bytes = path.as_os_str().as_encoded_bytes();
+    let Some(rest) = bytes.strip_prefix(b"/") else {
+        return Err(io::ErrorKind::InvalidInput.into());
+    };
+    if rest
+        .split(|&byte| byte == b'/')
+        .any(|part| part.is_empty() || part == b"." || part == b".." || part.contains(&0))
+    {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    Ok(())
+}
+
 impl ProjectRoot {
     pub fn new(project_id: &str, root_path: &Path) -> Result<Self, ContainmentError> {
+        #[cfg(target_os = "ios")]
+        validate_sandbox_root(root_path).map_err(containment_io_error)?;
         let absolute_path = std::path::absolute(root_path).map_err(containment_io_error)?;
         let real_path = std::fs::canonicalize(&absolute_path)
             .map(strip_verbatim)
             .map_err(containment_io_error)?;
+        #[cfg(target_os = "ios")]
+        if root_path.as_os_str() != real_path.as_os_str() {
+            return Err(ContainmentError::new(
+                "Sandbox root must be canonical",
+                "INVALID_PATH",
+            ));
+        }
         let directory =
             platform::Directory::open_absolute(&real_path).map_err(containment_io_error)?;
         Self::bind(
@@ -507,7 +532,7 @@ impl ContainedDirectory {
         Ok(())
     }
 
-    /// The held handles from the volume root down to this directory.
+    /// Handles start at the sandbox directory on iOS and the volume root elsewhere.
     pub(crate) fn chain(&self) -> &[File] {
         self.0.handles()
     }
@@ -648,6 +673,36 @@ mod pin_tests {
 
     static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
 
+    #[test]
+    fn sandbox_root_requires_absolute_normal_components() {
+        for path in [
+            "",
+            ".",
+            "..",
+            "relative",
+            "/",
+            "//",
+            "//app",
+            "/app/",
+            "/app//data",
+            "/./app",
+            "/app/.",
+            "/app/./data",
+            "/app/..",
+            "/app/../data",
+            "/app/\0data",
+        ] {
+            assert_eq!(
+                validate_sandbox_root(Path::new(path)).unwrap_err().kind(),
+                io::ErrorKind::InvalidInput,
+                "{path:?}"
+            );
+        }
+        for path in ["/app", "/private/var/mobile/App Data", "/app/.state"] {
+            validate_sandbox_root(Path::new(path)).unwrap();
+        }
+    }
+
     struct TestDirectory(PathBuf);
 
     impl TestDirectory {
@@ -716,6 +771,34 @@ mod pin_tests {
             std::fs::rename(original.parent().unwrap(), moved.parent().unwrap()).unwrap();
             assert!(moved.join("write.txt").is_file());
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn sandbox_chain_starts_at_the_admitted_directory() {
+        use std::os::unix::fs::symlink;
+        let fixture = TestDirectory::new();
+        let base = fixture.0.canonicalize().unwrap();
+        let root = base.join("root");
+        let alias = base.join("alias");
+        std::fs::create_dir_all(root.join("child")).unwrap();
+        symlink(&root, &alias).unwrap();
+        std::fs::write(base.join("file"), b"data").unwrap();
+        for path in [alias.clone(), alias.join("child"), base.join("file")] {
+            assert!(platform::Directory::open_sandbox(&path).is_err());
+        }
+        let mut dir = platform::Directory::open_sandbox(&root).unwrap();
+        assert_eq!(dir.handles().len(), 1);
+        let anchor = dir.anchor().unwrap();
+        assert!(dir.matches(&anchor).unwrap());
+        symlink(root.join("child"), root.join("link")).unwrap();
+        assert!(dir.enter(OsStr::new("link"), false).is_err());
+        dir.enter(OsStr::new("child"), false).unwrap();
+        assert_eq!(dir.handles().len(), 2);
+        std::fs::rename(&root, base.join("old")).unwrap();
+        std::fs::create_dir(&root).unwrap();
+        let replacement = platform::Directory::open_sandbox(&root).unwrap();
+        assert!(!replacement.matches(&anchor).unwrap());
     }
 
     #[cfg(windows)]
