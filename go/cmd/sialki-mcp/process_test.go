@@ -317,8 +317,24 @@ func TestMCPProcesses(t *testing.T) {
 		t.Fatal("equivalent FDX changed the timeline")
 	}
 	chair.reject("cinema_export_interchange", wrongDraft, "CAPABILITY_DENIED")
+	// Use identical bytes so only the project binding can distinguish the drafts.
+	second := proto.CloneOf(projectRequest)
+	second.ProjectId = "PRJ-MCP-SECOND"
+	var secondSession pb.ProjectInitResult
+	owner.call("cinema_project_init", second, &secondSession)
+	var secondDraft pb.SubmitDraftResponse
+	owner.call("cinema_draft_submit", &pb.SubmitDraftRequest{
+		ProjectId: second.ProjectId, Format: submit.Format, Source: clean, PrivacyMode: second.PrivacyMode,
+	}, &secondDraft)
+	assertGate(t, secondDraft.GetGateReport(), 0, "")
 	otherProject := proto.CloneOf(exportReq)
-	otherProject.ProjectId = "other-project"
+	otherProject.ProjectId = second.ProjectId
+	otherProject.DraftId = secondDraft.GetDraftId()
+	var secondTimeline pb.ExportResponse
+	owner.call("cinema_export_interchange", otherProject, &secondTimeline)
+	if secondDraft.GetDraftSha256() != draft.GetDraftSha256() || !proto.Equal(&timeline, &secondTimeline) {
+		t.Fatal("controller exports differ across projects")
+	}
 	chair.reject("cinema_export_interchange", otherProject, "CAPABILITY_DENIED")
 	var preprodSeat pb.IssueSeatTokenResponse
 	seatControl(t, ctx, gateway, endpoint, proofPath, "seat-issue", &pb.SeatIssueRequest{
@@ -327,6 +343,10 @@ func TestMCPProcesses(t *testing.T) {
 	}, &preprodSeat)
 	preprod := processTools{t: t, ctx: ctx, session: session, token: preprodSeat.GetClaims()}
 	preprod.call("cinema_export_interchange", exportReq, &preprodTimeline)
+	preprod.reject("cinema_export_interchange", otherProject, "CAPABILITY_DENIED")
+	owner.call("cinema_session_close", &pb.SessionCloseRequest{
+		ProjectId: second.ProjectId, SessionId: secondSession.GetSessionId(),
+	}, &pb.SessionCloseResult{})
 	if !proto.Equal(&timeline, &chairTimeline) || !proto.Equal(&timeline, &preprodTimeline) {
 		t.Fatal("seat export differs from controller timeline")
 	}

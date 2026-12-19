@@ -373,6 +373,7 @@ mod tests {
             .as_array()
             .unwrap();
         assert_eq!(clips.len(), 5);
+        assert_eq!(bytes.len(), 3_054);
         let dual = &clips[2]["metadata"]["sialki"];
         assert_eq!(dual["kind"], "dual");
         assert_eq!(dual["parts"][0]["side"], "LEFT");
@@ -410,13 +411,60 @@ mod tests {
                 "{source:?}"
             );
         }
-        assert_eq!(convert(b"<FinalDraft><Content><!--note--><Paragraph Type=\"Action\"><Text>Go.</Text></Paragraph></Content></FinalDraft>", "fdx", "otio").unwrap_err().code, "I-16");
         assert_eq!(
             convert(&vec![b'a'; MAX_DRAFT_BYTES + 1], "fountain", "otio")
                 .unwrap_err()
                 .code,
             "CAPACITY_EXCEEDED"
         );
+    }
+
+    #[test]
+    fn otio_text_admission_is_uniform() {
+        for (format, template) in [
+            ("fountain", "Title: Lake House @\n\nSam opens the door."),
+            ("fountain", "Title: Lake House\n   Second @\n\nSam opens the door."),
+            ("fountain", "Sam @ opens the door."),
+            ("fdx", r#"<FinalDraft Type="Screenplay"><TitlePage><Paragraph><Text>Title: Lake House @</Text></Paragraph></TitlePage><Content><Paragraph Type="Action"><Text>Sam opens the door.</Text></Paragraph></Content></FinalDraft>"#),
+            ("fdx", r#"<FinalDraft Type="Screenplay"><Content><Paragraph Type="Action"><Text>Sam @ opens the door.</Text></Paragraph></Content></FinalDraft>"#),
+        ] {
+            let export = |text: &str| convert(template.replace('@', text).as_bytes(), format, "otio");
+            export("by\tJoe").unwrap();
+            for text in ["[[editorial note]]", "/* hidden */", "[[", "]]", "/*", "*/",
+                "a\0b", "a\u{1}b", "a\u{7f}b", "a\u{85}b", "\u{85}", "a\u{fdd0}b", "a\u{10ffff}b"] {
+                assert_eq!(export(text).unwrap_err().code, "I-16", "{template} {text:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn otio_rejects_each_fdx_metadata_change() {
+        let valid = r#"<FinalDraft Type="Screenplay"><TitlePage><Paragraph><Text>Title: Lake House</Text></Paragraph></TitlePage><Content><Paragraph Type="Action"><Text>Sam opens the door.</Text></Paragraph></Content></FinalDraft>"#;
+        convert(valid.as_bytes(), "fdx", "otio").unwrap();
+        for (from, to) in [
+            ("<Content>", "<Content><!--note-->"),
+            ("<Content>", "<Content><?edit now?>"),
+            ("Action", "General"),
+            ("<Content>", r#"<Content Extra="1">"#),
+            ("<TitlePage>", r#"<TitlePage Extra="1">"#),
+        ] {
+            let changed = valid.replace(from, to);
+            assert_eq!(convert(changed.as_bytes(), "fdx", "otio").unwrap_err().code, "I-16", "{to}");
+        }
+    }
+
+    #[test]
+    fn otio_rejects_excess_structure_and_escaped_output() {
+        for source in [
+            "Sam enters.\n\n".repeat(20_001),
+            format!("{}\nSam enters.", "Title: Lake House\n".repeat(33)),
+            format!("ALICE\n{}", "(softly)\nStay.\n".repeat(2_048)),
+            format!("Sam says {}.", "\"".repeat(MAX_DRAFT_BYTES / 2)),
+        ] {
+            assert!(source.len() < MAX_DRAFT_BYTES);
+            assert_eq!(convert(source.as_bytes(), "fountain", "otio").unwrap_err().code,
+                "CAPACITY_EXCEEDED", "{}", &source[..16]);
+        }
     }
 
     #[test]

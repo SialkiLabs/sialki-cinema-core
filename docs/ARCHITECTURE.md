@@ -648,10 +648,33 @@ only pass or warning checks. OTIO rejects markup, notes, unsupported
 structure or FDX metadata, malformed speech, Unicode noncharacters and
 arithmetic failure with `I-16`. Input and output each allow 4,194,304
 bytes. A bounded writer stops excess output with `CAPACITY_EXCEEDED`.
-The serializer streams sorted keys and integer numbers. Tests compare
-strict I-JSON parsing and RFC 8785 serialization against the original
-bytes, compare Fountain and FDX, and pin SHA-256. The export ID is
-`EXP-{sha256}` over the emitted bytes.
+Before building timeline vectors, OTIO checks the parsed script for at
+most 20,000 elements, 32 title fields and 4,096 parts per speech clip,
+including cues and both sides of a dual pair. Excess structure returns
+`CAPACITY_EXCEEDED`. Every output write checks the remaining byte budget.
+The writer emits sorted keys and exact decimal integers directly. Only
+individual strings use JSON escaping. No JSON tree is built for emission.
+
+Titles, continuations and body text in either format reject each of
+`[[`, `]]`, `/*` and `*/` with `I-16`. Only LF and tab are allowed controls.
+The OTIO projection normalizes XML 1.0 CRLF and standalone CR to LF in
+parsed FDX text before validation and line counting. The shared FDX gate
+is unchanged. OTIO applies stricter metadata checks than PDF, rejecting
+comments, processing instructions, General paragraphs and attributes on
+Content or TitlePage, even when the printable text would survive.
+
+The general paginator uses declared page labels when explicit breaks
+exist and otherwise counts source spans. OTIO rounds semantic lines in
+each section independently, so estimates can differ (I-01). Export reads
+the stored draft without appending a journal event. Exhausting ordinary
+journal capacity alone does not prevent export in an active session or
+remove the requirement for one (I-02).
+
+The five clip fixture passes strict I-JSON parsing and RFC 8785
+serialization with identical bytes. This checks the fixture, not every
+possible output (I-03). Its 3,054 bytes have SHA-256
+`5acad4b1f0f9ebbe95988537856793627335da8c373ac1ff77cc38e4758161ff`.
+The export ID is `EXP-{sha256}` over the emitted bytes.
 
 PDF and OTIO always return successful Protobuf JSON once in
 `content[0].text` and omit `structuredContent`. A maximum artifact
@@ -659,7 +682,12 @@ occupies 5,592,408 base64 bytes. Tests send a synthetic maximum response
 through the HTTP gateway, `runHTTPBridge` and a client with a 6 MiB line
 limit. Separate process tests verify kernel output, digest and access.
 
-Windows verification passed 397 workspace tests in 42 suites and 14
+The available space below 6 MiB depends on the serialized JSON-RPC
+request ID and envelope. A longer ID consumes more of that space (L-06).
+Legacy Fountain and FDX responses duplicate content in `structuredContent`.
+That inherited behaviour remains separate work (M-05).
+
+Before remediation, Windows verification passed 397 workspace tests in 42 suites and 14
 CRDT tests in two suites without default features. Both had zero failures,
 ignored tests or filtered tests. Seven Go packages passed 68 top level
 tests and 81 subtests with no failures, skips or cached results. Three

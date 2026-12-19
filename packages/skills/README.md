@@ -81,5 +81,6 @@ because Claude Desktop expects a stdio command.
   private paths outside the workspace.
 - **Fail closed by default**: Missing capabilities, unknown JSON fields,
   duplicate keys, unprovisioned blind host attesters (`host-attesters.json`),
-  unsettled sessions (`SESSION_UNSETTLED`), deferred MCP gates, and `OTIO`
-  export (`UNIMPLEMENTED`) all refuse execution rather than silently degrading.
+  unsettled sessions (`SESSION_UNSETTLED`) and deferred MCP gates block execution.
+- **OTIO export**: Use `cinema_export_interchange` with `otio` during an active
+  session for a deterministic editorial estimate at 24 fps.

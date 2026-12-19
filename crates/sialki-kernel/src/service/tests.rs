@@ -1021,6 +1021,100 @@ fn session_open_fails_closed_when_obligation_cannot_be_written() {
     );
 }
 
+fn submit_for_export(service: &mut Service, format: DraftFormat, source: Vec<u8>) -> (String, String) {
+    let Reply::DraftSubmit(draft) = call(
+        service,
+        Operation::DraftSubmit(SubmitDraftRequest {
+            project_id: PROJECT.into(),
+            format: format as i32,
+            source,
+            privacy_mode: 0,
+        }),
+        None,
+    ).unwrap() else {
+        panic!("expected draft")
+    };
+    assert_eq!(draft.gate_report.unwrap().process_exit_code, 0);
+    (draft.draft_id, draft.draft_sha256)
+}
+
+fn export_request(draft_id: &str, format: ExportFormat) -> Operation {
+    Operation::ExportInterchange(ExportRequest {
+        project_id: PROJECT.into(),
+        draft_id: draft_id.into(),
+        format: format as i32,
+        privacy_mode: 0,
+    })
+}
+
+#[test]
+fn otio_line_endings_preserve_the_export_identity() {
+    let (_fixture, mut service, _) = setup();
+    let mut expected = None;
+    for (format, eol) in [
+        (DraftFormat::Fountain, "\n"),
+        (DraftFormat::Fountain, "\r\n"),
+        (DraftFormat::Fdx, "\n"),
+        (DraftFormat::Fdx, "\r\n"),
+        (DraftFormat::Fdx, "\r"),
+    ] {
+        let action = format!("{}The door opens.", format!("Rain falls.{eol}").repeat(55));
+        let source = if format == DraftFormat::Fdx {
+            format!(r#"<FinalDraft Type="Screenplay"><Content><Paragraph Type="Action"><Text>{action}</Text></Paragraph></Content></FinalDraft>"#)
+        } else {
+            action
+        };
+        let (draft, _) = submit_for_export(&mut service, format, source.into_bytes());
+        let Reply::ExportInterchange(result) = call(
+            &mut service, export_request(&draft, ExportFormat::Otio), None,
+        ).unwrap() else {
+            panic!("expected timeline")
+        };
+        let tree: Value = serde_json::from_slice(&result.artifact).unwrap();
+        assert_eq!(tree["metadata"]["sialki"]["total_frames"], 2880);
+        assert_eq!(result.artifact_sha256, sha256_bytes(&result.artifact));
+        assert_eq!(result.export_id, format!("EXP-{}", result.artifact_sha256));
+        assert_eq!(&result, expected.get_or_insert_with(|| result.clone()));
+    }
+}
+
+#[test]
+fn exports_require_reopening_after_recovery_and_reject_old_seats() {
+    let (fixture, mut service, session) = setup();
+    let (draft, digest) = submit_for_export(
+        &mut service, DraftFormat::Fountain, b"INT. ROOM - DAY\n\nSam opens the door.\n".to_vec(),
+    );
+    let mut chair = issue(&session, 300, SeatRole::Chair);
+    chair.draft_sha256 = digest;
+    let Reply::SeatIssue(seat) = call(&mut service, Operation::SeatIssue(chair), None).unwrap() else {
+        panic!("expected chair")
+    };
+    let claims = seat.claims.expect("chair claims");
+    let formats = [ExportFormat::Fountain, ExportFormat::Fdx, ExportFormat::Pdf, ExportFormat::Otio];
+    let denied = |service: &mut Service, seat: Option<SeatTokenClaims>| {
+        for format in formats {
+            assert_eq!(call(service, export_request(&draft, format), seat.clone()).unwrap_err().code,
+                "CAPABILITY_DENIED", "{format:?}");
+        }
+    };
+    for format in formats {
+        call(&mut service, export_request(&draft, format), Some(claims.clone())).unwrap();
+    }
+    drop(service);
+    let mut restarted = Service::open(&fixture.workspace, &fixture.private, [38; 32], PROOF).unwrap();
+    assert_eq!(init(&mut restarted).unwrap_err().code, "SESSION_UNSETTLED");
+    denied(&mut restarted, None);
+    denied(&mut restarted, Some(claims.clone()));
+    call(&mut restarted, close_request(&session), None).unwrap();
+    denied(&mut restarted, None);
+    denied(&mut restarted, Some(claims.clone()));
+    assert_ne!(init(&mut restarted).unwrap(), session);
+    for format in formats {
+        call(&mut restarted, export_request(&draft, format), None).unwrap();
+    }
+    denied(&mut restarted, Some(claims));
+}
+
 #[test]
 fn pdf_and_otio_export_bind_capability_and_a_live_session() {
     let (_fixture, mut service, session) = setup();
@@ -1069,6 +1163,7 @@ fn pdf_and_otio_export_bind_capability_and_a_live_session() {
     let Reply::SeatIssue(issued_chair) = call(&mut service, Operation::SeatIssue(chair), None).unwrap() else {
         panic!("expected seat result")
     };
+    let claims = issued_chair.claims.expect("chair claims");
     let otio = Operation::ExportInterchange(ExportRequest {
         project_id: PROJECT.into(),
         draft_id: submitted.draft_id.clone(),
@@ -1080,7 +1175,7 @@ fn pdf_and_otio_export_bind_capability_and_a_live_session() {
     };
     assert_eq!(timeline.artifact_sha256, sha256_bytes(&timeline.artifact));
     assert_eq!(timeline.export_id, format!("EXP-{}", timeline.artifact_sha256));
-    let seat = call(&mut service, otio.clone(), issued_chair.claims.clone()).unwrap();
+    let seat = call(&mut service, otio.clone(), Some(claims.clone())).unwrap();
     assert_eq!(seat, Reply::ExportInterchange(timeline));
     call(&mut service, close_request(&session), None).unwrap();
     for format in [ExportFormat::Fountain, ExportFormat::Fdx, ExportFormat::Pdf, ExportFormat::Otio] {
@@ -1093,11 +1188,11 @@ fn pdf_and_otio_export_bind_capability_and_a_live_session() {
         assert_eq!(call(&mut service, request, None).unwrap_err().code, "CAPABILITY_DENIED");
     }
     assert_eq!(
-        call(&mut service, otio, issued_chair.claims.clone()).unwrap_err().code,
+        call(&mut service, otio, Some(claims.clone())).unwrap_err().code,
         "CAPABILITY_DENIED"
     );
     assert_eq!(
-        call(&mut service, export(), issued_chair.claims).unwrap_err().code,
+        call(&mut service, export(), Some(claims)).unwrap_err().code,
         "CAPABILITY_DENIED"
     );
 }

@@ -23,8 +23,8 @@ Follow these wire rules on every tool call:
 - Encode `bytes` fields (`source`, `projection_json`, `finding_json`,
   `controller_proof`) as standard base64 strings, `int64` / `uint64` fields as
   decimal strings, and `int32` / `uint32` fields as exact JSON integers.
-- Use `PRJ-` identifiers with uppercase ASCII letters, digits, hyphens, or
-  underscores (1 to 96 characters after `PRJ-`).
+- Use 1 to 96 characters after `PRJ-`. Start with an uppercase ASCII letter
+  or an ASCII digit. Later characters may also include hyphens and underscores.
 
 ### Role Matrix
 
@@ -40,8 +40,9 @@ Follow these wire rules on every tool call:
 | `cinema_provenance_export` | `project_id` | `controller_proof`, `SEAT_ROLE_CHAIR`, `SEAT_ROLE_PREPROD` |
 | `cinema_session_close` | `project_id`, `session_id` | `controller_proof` only |
 
-`SEAT_ROLE_CRITIC` tokens are forbidden on all nine tools above and return
-`BLIND_ENVELOPE_VIOLATION`.
+An active `SEAT_ROLE_CRITIC` token on these tools triggers
+`BLIND_ENVELOPE_VIOLATION`. Expired or revoked tokens and tokens from
+closed sessions fail credential validation with `CAPABILITY_DENIED`.
 
 ## Standard Production Sequence
 
@@ -110,8 +111,13 @@ Protobuf format name or its short alias.
     of 55 printable lines at 1,440 frames per page. Titles are metadata.
     Dual dialogue shares one clip. Media references are missing by design.
   - Rejects empty sections, markup, notes, unsupported structure, failed
-    script checks or invalid timing with `I-16`. Input and output each
-    allow 4 MiB. Excess size returns `CAPACITY_EXCEEDED`.
+    script checks or invalid timing with `I-16`. In both formats this includes
+    any `[[`, `]]`, `/*` or `*/` delimiter in titles, continuations or body text,
+    Unicode noncharacters and all control characters except LF and tab after
+    line ending normalization. FDX converts CRLF and lone CR to LF.
+  - Draft submission outside 1 byte through 4 MiB returns `INVALID_ARGUMENT`.
+    Export input or output over 4 MiB returns `CAPACITY_EXCEEDED`, as do
+    more than 20,000 elements, 32 title fields or 4,096 parts per speech clip.
   - As for PDF, every success omits `structuredContent`. Parse the single
     Protobuf JSON object in `content[0].text`. Decode `artifact` from
     base64, verify `artifact_sha256` against those bytes and save them

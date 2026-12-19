@@ -3,11 +3,89 @@
 Cold resume entry point. Read [AGENTS.md](../AGENTS.md) (six laws) and
 [ARCHITECTURE.md](ARCHITECTURE.md) first.
 
+## Task 7 | Audit remediation
+
+Local Windows clearance against parent
+`d6211bc56e4d5e3baaec8aeb208b1244ad36b86b`. Resolve the remediation
+commit with `git log -1 --format=%H -- crates/sialki-kernel/src/gates/rational.rs`.
+Publication and hosted CI remain pending.
+
+M-01 reduces unsigned magnitudes before restoring the sign, checks
+floor bounds and compares full 256 bit products. Addition and
+multiplication retain checked intermediates. M-02, M-03 and L-01
+apply uniform text admission and normalize FDX line endings in OTIO.
+The five line ending cases produced identical bytes, 2,880 frames,
+SHA-256 and export ID. M-04 bounds structure before timeline allocation
+and streams JSON into the 4 MiB writer. The canonical five clip sample
+remained 3,054 bytes with SHA-256
+`5acad4b1f0f9ebbe95988537856793627335da8c373ac1ff77cc38e4758161ff`.
+
+L-02 through L-05 cover isolated FDX metadata changes, two live projects
+with identical draft bytes, explicit chair credentials and recovery
+across all four formats. L-06, L-07 and I-01 through I-03 are covered
+in the architecture and operator guidance. M-05 remains open separately
+for legacy Fountain and FDX response duplication.
+
+### Remediation verification on Windows 11 Pro
+
+Rust 1.98.0 passed Clippy and 404 workspace tests across 42 suites.
+CRDT without default features passed 14 tests across two suites.
+Both runs had zero failures, ignored tests or filtered tests.
+A focused speech fixture initially combined adjacent parentheticals.
+Alternating dialogue and parentheticals exercised 4,097 parts and
+returned `CAPACITY_EXCEEDED`. The final focused library run passed 63
+tests before the full workspace run. Cargo audit initially reported
+a registry timeout despite exit zero. The repeat completed cleanly
+with 1,663 advisories loaded and 687 dependencies scanned.
+
+The desktop process was absent. The Windows kernel release and all
+three Go releases built. Go 1.27.0 passed vet and build. The cgo
+listing was empty. Seven packages passed 68 top level tests and 81 subtests
+with zero failures, skips or cached results. Three packages had no tests.
+Protected paths matched `007bff1`, including `gates/fdx.rs`. Both diff
+checks passed. The added lines passed dash scanning and manual review
+of prose hyphens. The oracle was clean at
+`083c7841a0a905b2de27683a9f0d8d4b87904f88`.
+
+```powershell
+$env:CARGO_INCREMENTAL='0'
+$env:CI='true'
+$env:CGO_ENABLED='0'
+Get-Process sialki-desktop -ErrorAction SilentlyContinue
+cargo test --locked -p sialki-kernel otio
+cargo test --locked -p sialki-kernel --lib
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+cargo test --locked -p sialki-crdt --no-default-features
+cargo audit --deny warnings
+cargo build-kernel-release-windows
+$root=$pwd.Path
+$env:SIALKI_TEST_KERNEL = Join-Path $root 'target/x86_64-pc-windows-msvc/release/sialki-kerneld.exe'
+$env:SIALKI_TEST_CLI = Join-Path $root 'target/release/sialki.exe'
+$env:SIALKI_TEST_GATEWAY = Join-Path $root 'target/release/sialki-mcp.exe'
+$env:SIALKI_TEST_RELEASE_GATEWAY = $env:SIALKI_TEST_GATEWAY
+$env:SIALKI_TEST_CLOUD = Join-Path $root 'target/release/sialki-cloud.exe'
+Push-Location go
+go build -trimpath -o $env:SIALKI_TEST_CLI ./cmd/sialki
+go build -trimpath -o $env:SIALKI_TEST_GATEWAY ./cmd/sialki-mcp
+go build -trimpath -o $env:SIALKI_TEST_CLOUD ./cmd/sialki-cloud
+go vet ./...
+go build ./...
+go list -deps -f '{{if .CgoFiles}}{{.ImportPath}}{{end}}' ./...
+go test -count=1 -v ./...
+Pop-Location
+git diff --exit-code 007bff1 -- proto/ Cargo.toml Cargo.lock .cargo/audit.toml vendor/ testdata/ crates/sialki-kernel/src/gates/report.rs crates/sialki-kernel/src/gates/fdx.rs .github/workflows/ci.yml apps/desktop/ packages/ui/
+git diff --check
+git diff --cached --check
+git diff --cached --no-color -U0 | Where-Object {$_ -match '^\+(?!\+\+)'} | Select-String '[\u2013\u2014]|[A-Za-z]-[A-Za-z]'
+git --no-optional-locks -C ..\_SIALKI-CINEMA-ENGINE status --porcelain
+git --no-optional-locks -C ..\_SIALKI-CINEMA-ENGINE rev-parse HEAD
+```
+
 ## Task 7 | Deterministic OTIO and active export sessions
 
 Base on local `main` was `007bff1e799a5a627806aedc009e9d5823623918`.
-Identify this change with
-`git log -1 --format=%H -- crates/sialki-kernel/src/service/interchange/otio.rs`.
+The original implementation commit was `d6211bc56e4d5e3baaec8aeb208b1244ad36b86b`.
 No push was performed.
 
 The Rust kernel exports `EXPORT_FORMAT_OTIO` through the existing
@@ -2165,12 +2243,10 @@ freeze outranks the dash law for fixtures.
 
 ## Next Concrete Step
 
-The owner reviews and pushes local `main` containing the legacy Law 5 comment
-cleanup commit (`crates/sialki-kernel/` comments plus handoff and architecture
-updates). Next Phase 4 work covers certification deliverables and ecosystem
-hardening. Exercise native saves on macOS and Linux before platform clearance.
-Live blind host confinement requires approval and provisioning of an external
-attester (`host-attesters.json`); until that evidence is available, finding
-submission fails closed. The deferred dispatch, production plan, closure,
-standalone I-01 and I-03, and VOICE-01 gates also fail closed through MCP, and
-`OTIO` export returns `UNIMPLEMENTED`.
+Task 7 audit remediation cleared locally on Windows. Owner publication
+of local `main` and hosted CI are pending. Compare the pinned OTIO
+digest on macOS and Linux with Windows after publication. Tasks 8 to 10
+remain open. Keep M-05 separate. External editor import, native saves
+on macOS and Linux, device runtime and live blind host confinement
+remain unverified. Finding submission requires a provisioned external
+attester under `host-attesters.json`.

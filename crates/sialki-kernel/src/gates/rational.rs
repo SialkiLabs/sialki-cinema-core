@@ -10,9 +10,19 @@ pub struct Rational {
     den: i128,
 }
 
-fn gcd(mut a: i128, mut b: i128) -> i128 {
-    a = a.abs();
-    b = b.abs();
+// Split into 64 bit limbs. Each middle sum fits in 128 bits.
+fn mul_u128_wide(a: u128, b: u128) -> (u128, u128) {
+    const MASK: u128 = u64::MAX as u128;
+    let (ah, al) = (a >> 64, a & MASK);
+    let (bh, bl) = (b >> 64, b & MASK);
+    let low = al * bl;
+    let middle = ah * bl + (low >> 64);
+    let carry = al * bh + (middle & MASK);
+    let high = ah * bh + (middle >> 64) + (carry >> 64);
+    (high, (carry << 64) | (low & MASK))
+}
+
+fn gcd(mut a: u128, mut b: u128) -> u128 {
     while b != 0 {
         let t = b;
         b = a % b;
@@ -26,13 +36,22 @@ impl Rational {
         if den == 0 {
             return Err("Rational denominator must be nonzero".to_string());
         }
-        let sign = if den < 0 { -1 } else { 1 };
-        let (num, den) = (num * sign, den * sign);
-        let g = gcd(num, den).max(1);
-        Ok(Rational {
-            num: num / g,
-            den: den / g,
-        })
+        let negative = (num < 0) != (den < 0);
+        let (num, den) = (num.unsigned_abs(), den.unsigned_abs());
+        let g = gcd(num, den);
+        let magnitude = num / g;
+        let den = i128::try_from(den / g).map_err(|_| "Rational overflow")?;
+        let num = if negative && magnitude == i128::MIN.unsigned_abs() {
+            i128::MIN
+        } else {
+            let value = i128::try_from(magnitude).map_err(|_| "Rational overflow")?;
+            if negative {
+                -value
+            } else {
+                value
+            }
+        };
+        Ok(Rational { num, den })
     }
 
     pub fn zero() -> Rational {
@@ -68,7 +87,9 @@ impl Rational {
         let int_value: i128 = if int_part.is_empty() {
             0
         } else {
-            int_part.parse().map_err(|_| "Rational overflow".to_string())?
+            int_part
+                .parse()
+                .map_err(|_| "Rational overflow".to_string())?
         };
         let scale = 10i128
             .checked_pow(frac_part.len() as u32)
@@ -76,7 +97,9 @@ impl Rational {
         let frac_value: i128 = if frac_part.is_empty() {
             0
         } else {
-            frac_part.parse().map_err(|_| "Rational overflow".to_string())?
+            frac_part
+                .parse()
+                .map_err(|_| "Rational overflow".to_string())?
         };
         let num = int_value
             .checked_mul(scale)
@@ -102,6 +125,9 @@ impl Rational {
     }
 
     pub(crate) fn checked_floor(self) -> Option<i128> {
+        if self.den <= 0 {
+            return None;
+        }
         self.num.checked_div_euclid(self.den)
     }
 
@@ -118,11 +144,15 @@ impl PartialOrd for Rational {
 
 impl Ord for Rational {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        // Denominators are positive after normalization, so cross
-        // multiplication preserves order without division.
-        let left = self.num * other.den;
-        let right = other.num * self.den;
-        left.cmp(&right)
+        self.num.signum().cmp(&other.num.signum()).then_with(|| {
+            let left = mul_u128_wide(self.num.unsigned_abs(), other.den.unsigned_abs());
+            let right = mul_u128_wide(other.num.unsigned_abs(), self.den.unsigned_abs());
+            if self.num < 0 {
+                right.cmp(&left)
+            } else {
+                left.cmp(&right)
+            }
+        })
     }
 }
 
@@ -136,6 +166,45 @@ mod tests {
         assert_eq!(Rational::new(3, -4).unwrap(), Rational::new(-3, 4).unwrap());
         assert_eq!(Rational::new(-3, -4).unwrap(), Rational::new(3, 4).unwrap());
         assert!(Rational::new(1, 0).is_err());
+    }
+
+    #[test]
+    fn signed_limits_reduce_before_conversion() {
+        let min = i128::MIN;
+        let value = Rational::new(min, 1).unwrap();
+        assert_eq!(value.checked_floor(), Some(min));
+        assert_eq!(
+            Rational::from_int(i128::MAX).checked_floor(),
+            Some(i128::MAX)
+        );
+        assert_eq!(Rational::new(3, -2).unwrap().checked_floor(), Some(-2));
+        for den in [-1, 0] {
+            assert_eq!(Rational { num: min, den }.checked_floor(), None);
+        }
+        assert!(Rational::new(1, min).is_err());
+        assert!(Rational::new(min, -1).is_err());
+        assert_eq!(Rational::new(min, min), Ok(Rational::from_int(1)));
+        assert_eq!(Rational::new(0, min), Ok(Rational::zero()));
+        assert_eq!(Rational::new(2, min), Rational::new(-1, 1 << 126));
+        assert!(value.checked_mul(Rational::from_int(-1)).is_err());
+        assert!(value.checked_add(Rational::from_int(-1)).is_err());
+        assert!(value.checked_add(Rational::new(1, 2).unwrap()).is_err());
+        assert_eq!(value.checked_mul(Rational::from_int(1)), Ok(value));
+        assert_eq!(value.checked_add(Rational::zero()), Ok(value));
+    }
+
+    #[test]
+    fn ordering_uses_both_limbs() {
+        let m = i128::MAX;
+        assert_eq!(mul_u128_wide(u128::MAX, u128::MAX), (u128::MAX - 1, 1));
+        let a = Rational::new(m, m - 1).unwrap();
+        let b = Rational::new(m - 1, m - 2).unwrap();
+        assert!(a < b);
+        assert!(Rational::new(-m, m - 1).unwrap() > Rational::new(1 - m, m - 2).unwrap());
+        let min = Rational::from_int(i128::MIN);
+        assert!(min < Rational::new(-m, m - 1).unwrap());
+        assert!(min < a);
+        assert_eq!(a.partial_cmp(&b), Some(std::cmp::Ordering::Less));
     }
 
     #[test]

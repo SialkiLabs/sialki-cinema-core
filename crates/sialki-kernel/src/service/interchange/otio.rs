@@ -4,10 +4,13 @@ use super::{
     Outcome, SpannedElement, MAX_DRAFT_BYTES,
 };
 use crate::gates::{paginator::LINES_PER_PAGE, rational::Rational};
-use serde_json::{json, Value};
+use sialki_pdf::MAX_ELEMENTS;
+
 use sialki_proto::v1::KernelError;
 use std::io::{self, Write};
 
+const MAX_TITLE_FIELDS: usize = 32;
+const MAX_SPEECH_PARTS: usize = 4_096;
 const RATE: i128 = 24;
 const PAGE_FRAMES: i128 = 60 * RATE;
 
@@ -152,30 +155,44 @@ impl<'a> Timeline<'a> {
     }
 }
 
-fn time(value: i128) -> Value {
-    json!({"OTIO_SCHEMA":"RationalTime.1","rate":RATE,"value":value})
-}
-
 impl Item<'_> {
-    fn clip(&self, ordinal: usize) -> Value {
+    fn clip(&self, out: &mut Output, ordinal: usize) -> Outcome<()> {
         let first = &self.elements[0];
         let kind = match (first.kind, first.dual) {
             (Kind::Character, Some(_)) => "dual",
             (Kind::Character, None) => "dialogue",
             _ => first.kind.as_str(),
         };
-        let mut data = json!({"kind":kind,"ordinal":ordinal,"start_frame":self.start});
+        out.literal(r#"{"OTIO_SCHEMA":"Clip.1","effects":[],"markers":[],"media_reference":{"OTIO_SCHEMA":"MissingReference.1","available_range":null,"metadata":{},"name":""},"metadata":{"sialki":{"kind":"#)?;
+        out.string(kind)?;
+        out.literal(r#","ordinal":"#)?;
+        out.integer(ordinal as i128)?;
         if first.kind == Kind::Character {
-            data["parts"] = Value::Array(self.elements.iter().map(|e|
-                json!({"kind":e.kind.as_str(),"side":e.dual.map(Dual::as_str),"text":e.text})
-            ).collect());
+            out.literal(r#","parts":["#)?;
+            for (index, part) in self.elements.iter().enumerate() {
+                out.separator(index)?;
+                out.literal(r#"{"kind":"#)?;
+                out.string(part.kind.as_str())?;
+                out.literal(r#","side":"#)?;
+                match part.dual {
+                    Some(side) => out.string(side.as_str())?,
+                    None => out.literal("null")?,
+                }
+                out.literal(r#","text":"#)?;
+                out.string(&part.text)?;
+                out.literal("}")?;
+            }
+            out.literal("]")?;
         }
-        json!({
-            "OTIO_SCHEMA":"Clip.1","effects":[],"markers":[],
-            "media_reference":{"OTIO_SCHEMA":"MissingReference.1","available_range":null,"metadata":{},"name":""},
-            "metadata":{"sialki":data},"name":first.text,
-            "source_range":{"OTIO_SCHEMA":"TimeRange.1","duration":time(self.duration),"start_time":time(0)}
-        })
+        out.literal(r#","start_frame":"#)?;
+        out.integer(self.start)?;
+        out.literal(r#"}},"name":"#)?;
+        out.string(&first.text)?;
+        out.literal(r#","source_range":{"OTIO_SCHEMA":"TimeRange.1","duration":"#)?;
+        out.time(self.duration)?;
+        out.literal(r#","start_time":"#)?;
+        out.time(0)?;
+        out.literal("}}")
     }
 }
 
@@ -200,32 +217,88 @@ impl Output {
         self.write_all(text.as_bytes()).map_err(|_| capacity())
     }
 
-    // All schema keys are ASCII. Only values contain screenplay text.
-    fn value(&mut self, mut value: Value) -> Outcome<()> {
-        value.sort_all_objects();
-        serde_json::to_writer(self, &value).map_err(|err| {
-            if err.is_io() {
-                capacity()
-            } else {
-                invalid()
-            }
-        })
+    fn separator(&mut self, index: usize) -> Outcome<()> {
+        if index != 0 {
+            self.literal(",")?;
+        }
+        Ok(())
+    }
+
+    fn integer(&mut self, value: i128) -> Outcome<()> {
+        write!(self, "{value}").map_err(|_| capacity())
+    }
+
+    fn time(&mut self, value: i128) -> Outcome<()> {
+        self.literal(r#"{"OTIO_SCHEMA":"RationalTime.1","rate":"#)?;
+        self.integer(RATE)?;
+        self.literal(r#","value":"#)?;
+        self.integer(value)?;
+        self.literal("}")
+    }
+
+    fn string(&mut self, text: &str) -> Outcome<()> {
+        serde_json::to_writer(self, text).map_err(|_| capacity())
     }
 }
 
+fn forbidden(text: &str) -> bool {
+    ["[[", "]]", "/*", "*/"]
+        .iter()
+        .any(|delimiter| text.contains(delimiter))
+        || text.chars().any(|ch| {
+            (ch.is_control() && !matches!(ch, '\n' | '\t'))
+                || matches!(ch as u32, 0xfdd0..=0xfdef)
+                || (ch as u32 & 0xffff) >= 0xfffe
+        })
+}
+
+// Count a dual pair as one clip, including both cues.
+fn check_structure(elements: &[SpannedElement]) -> Outcome<()> {
+    if elements.len() > MAX_ELEMENTS {
+        return Err(capacity());
+    }
+    let mut titles = 0;
+    let mut parts = 0;
+    for e in elements {
+        if e.kind == Kind::Title {
+            titles += 1;
+        }
+        parts = match e.kind {
+            Kind::Character if e.dual != Some(Dual::Right) => 1,
+            Kind::Character | Kind::Dialogue | Kind::Parenthetical => parts + 1,
+            _ => 0,
+        };
+        if titles > MAX_TITLE_FIELDS || parts > MAX_SPEECH_PARTS {
+            return Err(capacity());
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn render(raw: &[u8], source: &str) -> Outcome<Vec<u8>> {
-    let parsed = parse(raw, source)?;
+    // Fountain parsing can strip notes and whitespace before projection.
+    if source == "fountain" {
+        let text = std::str::from_utf8(raw).map_err(|_| invalid())?;
+        if forbidden(&text.replace("\r\n", "\n")) {
+            return Err(invalid());
+        }
+    }
+    // The shared FDX parser trims whitespace, including the NEL control.
+    if source == "fdx" && raw.windows(2).any(|pair| pair == b"\xc2\x85") {
+        return Err(invalid());
+    }
+    let mut parsed = parse(raw, source)?;
+    check_structure(&parsed.elements)?;
     if source == "fdx" {
         check_fdx_metadata(raw)?;
     }
-    // UTF8 already excludes surrogates. The interchange profile also excludes Unicode noncharacters.
-    if parsed.elements.iter().any(|e| {
-        fountain_markup(&e.text)
-            || e.text
-                .chars()
-                .any(|c| matches!(c as u32, 0xfdd0..=0xfdef) || (c as u32 & 0xffff) >= 0xfffe)
-    }) {
-        return Err(invalid());
+    for e in &mut parsed.elements {
+        if source == "fdx" && e.text.contains('\r') {
+            e.text = e.text.replace("\r\n", "\n").replace('\r', "\n");
+        }
+        if forbidden(&e.text) || fountain_markup(&e.text) {
+            return Err(invalid());
+        }
     }
     let title_count = parsed
         .elements
@@ -242,22 +315,30 @@ pub(super) fn render(raw: &[u8], source: &str) -> Outcome<Vec<u8>> {
     // Stream one clip at a time so the size check precedes every buffer extension.
     let mut out = Output::default();
     out.literal(r#"{"OTIO_SCHEMA":"Timeline.1","global_start_time":"#)?;
-    out.value(time(0))?;
-    out.literal(r#","metadata":"#)?;
-    out.value(json!({"sialki":{
-        "estimated_pages":timeline.frames / PAGE_FRAMES,
-        "frame_rate_denominator":1,"frame_rate_numerator":RATE,
-        "profile":"SIALKI-OTIO-SCREENPLAY","profile_version":"1.0.0",
-        "section_start_frames":timeline.sections,
-        "timing":"ESTIMATE","titles":titles.iter().map(|e| &e.text).collect::<Vec<_>>(),
-        "total_frames":timeline.frames
-    }}))?;
+    out.time(0)?;
+    out.literal(r#","metadata":{"sialki":{"estimated_pages":"#)?;
+    out.integer(timeline.frames / PAGE_FRAMES)?;
+    out.literal(r#","frame_rate_denominator":1,"frame_rate_numerator":"#)?;
+    out.integer(RATE)?;
+    out.literal(
+        r#","profile":"SIALKI-OTIO-SCREENPLAY","profile_version":"1.0.0","section_start_frames":["#,
+    )?;
+    for (index, frame) in timeline.sections.iter().enumerate() {
+        out.separator(index)?;
+        out.integer(*frame)?;
+    }
+    out.literal(r#"],"timing":"ESTIMATE","titles":["#)?;
+    for (index, title) in titles.iter().enumerate() {
+        out.separator(index)?;
+        out.string(&title.text)?;
+    }
+    out.literal(r#"],"total_frames":"#)?;
+    out.integer(timeline.frames)?;
+    out.literal("}}")?;
     out.literal(r#","name":"Screenplay","tracks":{"OTIO_SCHEMA":"Stack.1","children":[{"OTIO_SCHEMA":"Track.1","children":["#)?;
     for (index, item) in timeline.items.iter().enumerate() {
-        if index != 0 {
-            out.literal(",")?;
-        }
-        out.value(item.clip(index + 1))?;
+        out.separator(index)?;
+        item.clip(&mut out, index + 1)?;
     }
     out.literal(r#"],"effects":[],"kind":"Video","markers":[],"metadata":{},"name":"Screenplay","source_range":null}],"effects":[],"markers":[],"metadata":{},"name":"Tracks","source_range":null}}"#)?;
     Ok(out.0)
@@ -286,14 +367,13 @@ mod tests {
     #[test]
     fn otio_writer_stops_before_exceeding_capacity() {
         let mut out = Output::default();
-        out.value(Value::String("a".repeat(MAX_DRAFT_BYTES - 2)))
-            .unwrap();
+        out.string(&"a".repeat(MAX_DRAFT_BYTES - 2)).unwrap();
         assert_eq!(out.0.len(), MAX_DRAFT_BYTES);
         assert_eq!(out.literal("x").unwrap_err().code, "CAPACITY_EXCEEDED");
         assert_eq!(out.0.len(), MAX_DRAFT_BYTES);
         let mut out = Output::default();
         assert_eq!(
-            out.value(Value::String("\"".repeat(MAX_DRAFT_BYTES / 2)))
+            out.string(&"\"".repeat(MAX_DRAFT_BYTES / 2))
                 .unwrap_err()
                 .code,
             "CAPACITY_EXCEEDED"
