@@ -82,7 +82,9 @@ Follow these wire rules on every tool call:
 
 ## Export Interchange Rules (`cinema_export_interchange`)
 
-Accepted `format` values (Protobuf names or short aliases):
+All four formats require an active project session, including exports
+with controller proof. Export before closing the session. Use the
+Protobuf format name or its short alias.
 
 - `EXPORT_FORMAT_FOUNTAIN` (`fountain`) and `EXPORT_FORMAT_FDX` (`fdx`):
   - Enforces rule `I-16` lossless interchange. Same format export returns the
@@ -103,8 +105,17 @@ Accepted `format` values (Protobuf names or short aliases):
     budget. Parse the single JSON object inside `content[0].text` to read
     `export_id`, base64 `artifact`, and `artifact_sha256`.
 - `EXPORT_FORMAT_OTIO` (`otio`):
-  - Always fails closed with `UNIMPLEMENTED`. Do not retry or synthesize OTIO
-    output.
+  - Returns a deterministic `Timeline.1` editorial estimate at 24 fps.
+    Each section between explicit page breaks rounds up to whole pages
+    of 55 printable lines at 1,440 frames per page. Titles are metadata.
+    Dual dialogue shares one clip. Media references are missing by design.
+  - Rejects empty sections, markup, notes, unsupported structure, failed
+    script checks or invalid timing with `I-16`. Input and output each
+    allow 4 MiB. Excess size returns `CAPACITY_EXCEEDED`.
+  - As for PDF, every success omits `structuredContent`. Parse the single
+    Protobuf JSON object in `content[0].text`. Decode `artifact` from
+    base64, verify `artifact_sha256` against those bytes and save them
+    unchanged as `.otio`. Treat timing as an estimate.
 
 ## `SESSION_UNSETTLED` Recovery
 

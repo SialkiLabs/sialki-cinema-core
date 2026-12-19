@@ -3,6 +3,110 @@
 Cold resume entry point. Read [AGENTS.md](../AGENTS.md) (six laws) and
 [ARCHITECTURE.md](ARCHITECTURE.md) first.
 
+## Task 7 | Deterministic OTIO and active export sessions
+
+Base on local `main` was `007bff1e799a5a627806aedc009e9d5823623918`.
+Identify this change with
+`git log -1 --format=%H -- crates/sialki-kernel/src/service/interchange/otio.rs`.
+No push was performed.
+
+The Rust kernel exports `EXPORT_FORMAT_OTIO` through the existing
+interchange contract. The estimate uses 24 fps, semantic line counts
+and 55 lines per page. Each nonempty section separated by `===` rounds
+up independently to whole pages of 1,440 frames. Checked `i128`
+rational boundaries close each section exactly. Dual dialogue shares a
+clip. Titles and section positions are metadata. See the Task 7 section
+of [ARCHITECTURE.md](ARCHITECTURE.md) for the allocation and schema.
+
+The PDF script report policy applies to OTIO. Unsupported content and
+invalid timing return `I-16`. The renderer bounds input and output at
+4 MiB each with `CAPACITY_EXCEEDED`. All four interchange formats now
+require a live session even for controller proof. The Go catalog and
+operator skill document OTIO. PDF and OTIO success always carry the
+complete Protobuf JSON once in `content[0].text` without
+`structuredContent`. Decode base64 before verifying SHA-256.
+
+### Task 6 hosted evidence
+
+[Task 6 run 50483932230](https://github.com/SialkiLabs/sialki-cinema-core/actions/runs/50483932230)
+passed on macOS, Ubuntu and Windows at
+`007bff1e799a5a627806aedc009e9d5823623918`.
+[macos-latest job 155771773933](https://github.com/SialkiLabs/sialki-cinema-core/actions/runs/50483932230/job/155771773933)
+passed step 20, `Check iOS device libraries`. Its log records Clippy and
+builds for `aarch64-apple-ios`, including CRDT without default features,
+and `sandbox_chain_starts_at_the_admitted_directory ... ok` on macOS.
+Runtime behavior on an iOS device remains unverified.
+
+### Task 7 verification on Windows
+
+Windows verification passed 397 workspace tests in 42 suites and 14
+CRDT tests in two suites without default features. Both had zero failures,
+ignored tests or filtered tests. Seven Go packages passed 68 top level
+tests and 81 subtests with no failures, skips or cached results. Three
+packages had no test files. The maximum OTIO response survived the HTTP
+bridge intact. The final JSON line check measured 5,592,793 bytes including
+the newline against 6,291,456 allowed. This is a measured example, not
+a fixed envelope length.
+
+Clippy, Cargo audit under the existing policy (1,663 advisories and 687
+dependencies), the Windows kernel release, all three Go release builds,
+Go vet and Go build passed. The cgo dependency listing was empty. The
+desktop process was absent. The protected paths had no diff. Both diff
+checks passed. The added lines were scanned for both forbidden dash
+characters and reviewed for prose hyphens. The oracle stayed clean at
+`083c7841a0a905b2de27683a9f0d8d4b87904f88`.
+
+The focused Rust run established the expected artifact digest before
+the full runs. Two initial Go assertions were corrected. The gateway
+reports `CONSENT_SCOPE_MISMATCH` before dispatch for a disallowed mode.
+Rejected drafts have no stored ID. The final process test submits a
+valid FDX copy, confirms identical controller output and denies the
+chair bound to the original Fountain draft. It also covers the alias,
+preproduction access, revocation, public and critic denial and closure.
+The maximum transport case uses synthetic bytes through the actual bridge.
+The separate process case runs the release kernel and gateway.
+
+```powershell
+gh run view 50483932230 --json jobs
+gh run view 50483932230 --job 155771773933 --log
+$env:CARGO_INCREMENTAL='0'
+$env:CI='true'
+$env:CGO_ENABLED='0'
+Get-Process sialki-desktop -ErrorAction SilentlyContinue
+cargo test --locked -p sialki-kernel otio
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+cargo test --locked -p sialki-crdt --no-default-features
+cargo audit --deny warnings
+cargo build-kernel-release-windows
+$root=$pwd.Path
+$env:SIALKI_TEST_KERNEL = Join-Path $root 'target/x86_64-pc-windows-msvc/release/sialki-kerneld.exe'
+$env:SIALKI_TEST_CLI = Join-Path $root 'target/release/sialki.exe'
+$env:SIALKI_TEST_GATEWAY = Join-Path $root 'target/release/sialki-mcp.exe'
+$env:SIALKI_TEST_RELEASE_GATEWAY = $env:SIALKI_TEST_GATEWAY
+$env:SIALKI_TEST_CLOUD = Join-Path $root 'target/release/sialki-cloud.exe'
+Push-Location go
+go build -trimpath -o $env:SIALKI_TEST_CLI ./cmd/sialki
+go build -trimpath -o $env:SIALKI_TEST_GATEWAY ./cmd/sialki-mcp
+go build -trimpath -o $env:SIALKI_TEST_CLOUD ./cmd/sialki-cloud
+go vet ./...
+go build ./...
+go list -deps -f '{{if .CgoFiles}}{{.ImportPath}}{{end}}' ./...
+go test -count=1 -v ./...
+Pop-Location
+git diff --exit-code 007bff1 -- proto/ Cargo.toml Cargo.lock .cargo/audit.toml vendor/ testdata/ crates/sialki-kernel/src/gates/report.rs .github/workflows/ci.yml
+git diff --exit-code 007bff1 -- apps/desktop/ packages/ui/
+git diff --check
+git diff --cached --check
+git diff --no-color -U0 007bff1 -- | Where-Object {$_ -match '^\+(?!\+\+)'} | Select-String '[\u2013\u2014]|[A-Za-z]-[A-Za-z]'
+git --no-optional-locks -C ..\_SIALKI-CINEMA-ENGINE status --porcelain
+git --no-optional-locks -C ..\_SIALKI-CINEMA-ENGINE rev-parse HEAD
+```
+
+Next, after owner publication, compare the pinned digest on hosted
+macOS and Linux with Windows. Task 7 hosted CI, import in an external
+editor and device runtime checks remain unverified.
+
 ## Task 6 | iOS App Sandbox and hosted compilation
 
 Base on `main` was `96bfe0295595e79ac21440329d3b7f6c12751728`.

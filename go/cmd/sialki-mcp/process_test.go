@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -177,7 +178,20 @@ func TestMCPProcesses(t *testing.T) {
 		t.Fatal("PDF export was not a reproducible PDF artifact")
 	}
 	exportReq.Format = pb.ExportFormat_EXPORT_FORMAT_OTIO
-	owner.reject("cinema_export_interchange", exportReq, "UNIMPLEMENTED")
+	public.reject("cinema_export_interchange", exportReq, "CAPABILITY_DENIED")
+	var timeline, repeated pb.ExportResponse
+	owner.call("cinema_export_interchange", exportReq, &timeline)
+	alias := owner
+	alias.otioAlias = true
+	alias.call("cinema_export_interchange", exportReq, &repeated)
+	sha := digestHex(timeline.Artifact)
+	if !proto.Equal(&timeline, &repeated) || timeline.ArtifactSha256 != sha || timeline.ExportId != "EXP-"+sha {
+		t.Fatal("OTIO bytes or identity changed")
+	}
+	checkTimeline(t, timeline.Artifact)
+	wrongMode := proto.CloneOf(exportReq)
+	wrongMode.PrivacyMode = pb.PrivacyMode_PRIVACY_MODE_LITE
+	owner.reject("cinema_export_interchange", wrongMode, "CONSENT_SCOPE_MISMATCH")
 
 	var packet pb.PacketMintResult
 	parentContent := []byte(`{"intent":"A closed parent contract"}`)
@@ -206,6 +220,7 @@ func TestMCPProcesses(t *testing.T) {
 	}
 	critic := processTools{t: t, ctx: ctx, session: session, token: issued.GetClaims()}
 	critic.reject("cinema_export_interchange", pdfReq, "BLIND_ENVELOPE_VIOLATION")
+	critic.reject("cinema_export_interchange", exportReq, "BLIND_ENVELOPE_VIOLATION")
 	critic.reject("cinema_canon_query", &pb.QueryLedgerRequest{ProjectId: processProject, Query: "latch"},
 		"BLIND_ENVELOPE_VIOLATION")
 	critic.reject("cinema_ledger_check", &pb.LedgerCheckRequest{ProjectId: processProject}, "BLIND_ENVELOPE_VIOLATION")
@@ -286,8 +301,47 @@ func TestMCPProcesses(t *testing.T) {
 	if !proto.Equal(&pdf, &chairPDF) {
 		t.Fatal("chair PDF differs from the controller export")
 	}
+	var chairTimeline, preprodTimeline pb.ExportResponse
+	chair.call("cinema_export_interchange", exportReq, &chairTimeline)
+	var alternate pb.SubmitDraftResponse
+	owner.call("cinema_draft_submit", &pb.SubmitDraftRequest{
+		ProjectId: processProject, Format: pb.DraftFormat_DRAFT_FORMAT_FDX,
+		Source: fdx.GetArtifact(), PrivacyMode: exportReq.PrivacyMode,
+	}, &alternate)
+	assertGate(t, alternate.GetGateReport(), 0, "")
+	wrongDraft := proto.CloneOf(exportReq)
+	wrongDraft.DraftId = alternate.GetDraftId()
+	var fromFDX pb.ExportResponse
+	owner.call("cinema_export_interchange", wrongDraft, &fromFDX)
+	if !proto.Equal(&timeline, &fromFDX) {
+		t.Fatal("equivalent FDX changed the timeline")
+	}
+	chair.reject("cinema_export_interchange", wrongDraft, "CAPABILITY_DENIED")
+	otherProject := proto.CloneOf(exportReq)
+	otherProject.ProjectId = "other-project"
+	chair.reject("cinema_export_interchange", otherProject, "CAPABILITY_DENIED")
+	var preprodSeat pb.IssueSeatTokenResponse
+	seatControl(t, ctx, gateway, endpoint, proofPath, "seat-issue", &pb.SeatIssueRequest{
+		ProjectId: processProject, SessionId: project.GetSessionId(), SeatRole: pb.SeatRole_SEAT_ROLE_PREPROD,
+		DraftSha256: draft.GetDraftSha256(), TtlSeconds: 300,
+	}, &preprodSeat)
+	preprod := processTools{t: t, ctx: ctx, session: session, token: preprodSeat.GetClaims()}
+	preprod.call("cinema_export_interchange", exportReq, &preprodTimeline)
+	if !proto.Equal(&timeline, &chairTimeline) || !proto.Equal(&timeline, &preprodTimeline) {
+		t.Fatal("seat export differs from controller timeline")
+	}
+	seatControl(t, ctx, gateway, endpoint, proofPath, "seat-revoke", &pb.SeatRevokeRequest{
+		ProjectId: processProject, SessionId: project.GetSessionId(), TokenId: preprod.token.GetTokenId(),
+	}, &pb.SeatRevokeResult{})
+	preprod.reject("cinema_export_interchange", exportReq, "CAPABILITY_DENIED")
 	owner.call("cinema_session_close", &pb.SessionCloseRequest{ProjectId: processProject, SessionId: project.GetSessionId()},
 		&pb.SessionCloseResult{})
+	for _, format := range []pb.ExportFormat{pb.ExportFormat_EXPORT_FORMAT_FOUNTAIN, pb.ExportFormat_EXPORT_FORMAT_FDX, pb.ExportFormat_EXPORT_FORMAT_PDF, pb.ExportFormat_EXPORT_FORMAT_OTIO} {
+		closed := proto.CloneOf(exportReq)
+		closed.Format = format
+		owner.reject("cinema_export_interchange", closed, "CAPABILITY_DENIED")
+	}
+	chair.reject("cinema_export_interchange", exportReq, "CAPABILITY_DENIED")
 	chair.reject("cinema_export_interchange", pdfReq, "CAPABILITY_DENIED")
 	critic.reject("cinema_packet_read", read, "CAPABILITY_DENIED")
 	critic.reject("cinema_export_interchange", pdfReq, "CAPABILITY_DENIED")
@@ -312,11 +366,12 @@ func TestMCPProcesses(t *testing.T) {
 }
 
 type processTools struct {
-	t       *testing.T
-	ctx     context.Context
-	session *mcp.ClientSession
-	proof   []byte
-	token   *pb.SeatTokenClaims
+	t         *testing.T
+	ctx       context.Context
+	session   *mcp.ClientSession
+	proof     []byte
+	token     *pb.SeatTokenClaims
+	otioAlias bool
 }
 
 func (p processTools) call(name string, input, output proto.Message) {
@@ -351,6 +406,9 @@ func (p processTools) invoke(name string, input proto.Message) (*mcp.CallToolRes
 	if err := json.Unmarshal(raw, &arguments); err != nil {
 		p.t.Fatal(err)
 	}
+	if p.otioAlias {
+		arguments["format"] = json.RawMessage(`"otio"`)
+	}
 	if p.proof != nil {
 		arguments["controller_proof"], err = json.Marshal(p.proof)
 		if err != nil {
@@ -367,6 +425,9 @@ func (p processTools) invoke(name string, input proto.Message) (*mcp.CallToolRes
 	if err != nil {
 		p.t.Fatalf("%s: %v", name, err)
 	}
+	if req, ok := input.(*pb.ExportRequest); ok && req.Format == pb.ExportFormat_EXPORT_FORMAT_OTIO && !result.IsError && result.StructuredContent != nil {
+		p.t.Fatal("OTIO must appear only in the text result")
+	}
 	if len(result.Content) != 1 {
 		p.t.Fatalf("%s: expected one text result", name)
 	}
@@ -377,27 +438,101 @@ func (p processTools) invoke(name string, input proto.Message) (*mcp.CallToolRes
 	return result, body.Text
 }
 
+func checkTimeline(t *testing.T, raw []byte) {
+	t.Helper()
+	type timeValue struct {
+		Schema string `json:"OTIO_SCHEMA"`
+		Rate   int
+		Value  int
+	}
+	var timeline struct {
+		Schema string `json:"OTIO_SCHEMA"`
+		Tracks struct {
+			Schema   string `json:"OTIO_SCHEMA"`
+			Children []struct {
+				Schema   string `json:"OTIO_SCHEMA"`
+				Kind     string
+				Children []struct {
+					Schema string `json:"OTIO_SCHEMA"`
+					Source struct {
+						Schema   string `json:"OTIO_SCHEMA"`
+						Duration timeValue
+						Start    timeValue `json:"start_time"`
+					} `json:"source_range"`
+					Metadata struct {
+						Sialki struct {
+							Start int `json:"start_frame"`
+						}
+					}
+				}
+			}
+		}
+	}
+	if err := json.Unmarshal(raw, &timeline); err != nil {
+		t.Fatal(err)
+	}
+	if timeline.Schema != "Timeline.1" || timeline.Tracks.Schema != "Stack.1" || len(timeline.Tracks.Children) != 1 {
+		t.Fatal("invalid OTIO hierarchy")
+	}
+	track := timeline.Tracks.Children[0]
+	if track.Schema != "Track.1" || track.Kind != "Video" || len(track.Children) != 2 {
+		t.Fatal("expected heading and action")
+	}
+	frames := 0
+	for _, clip := range track.Children {
+		d := clip.Source.Duration
+		if clip.Schema != "Clip.1" || clip.Source.Schema != "TimeRange.1" || clip.Source.Start != (timeValue{"RationalTime.1", 24, 0}) ||
+			d.Schema != "RationalTime.1" || d.Rate != 24 || d.Value <= 0 || clip.Metadata.Sialki.Start != frames {
+			t.Fatal("invalid OTIO clip timing")
+		}
+		frames += d.Value
+	}
+	if frames != 1440 {
+		t.Fatalf("got %d frames", frames)
+	}
+}
+
+func TestMaximumOTIOResponseFitsTransport(t *testing.T) {
+	const prefix = `{"OTIO_SCHEMA":"Timeline.1","name":"`
+	const suffix = `","tracks":{"OTIO_SCHEMA":"Stack.1","children":[]}}`
+	artifact := []byte(prefix + strings.Repeat("a", (4<<20)-len(prefix)-len(suffix)) + suffix)
+	maximumExport(t, pb.ExportFormat_EXPORT_FORMAT_OTIO, artifact)
+}
+
 func TestMaximumPDFResponseFitsTransport(t *testing.T) {
-	artifact := bytes.Repeat([]byte{0xff}, 4<<20)
+	maximumExport(t, pb.ExportFormat_EXPORT_FORMAT_PDF, bytes.Repeat([]byte{0xff}, 4<<20))
+}
+
+func maximumExport(t *testing.T, format pb.ExportFormat, artifact []byte) {
 	sha := digestHex(artifact)
 	export := &pb.ExportResponse{ExportId: "EXP-" + sha, Artifact: artifact, ArtifactSha256: sha}
 	response := &pb.KernelResponse{Result: &pb.KernelResponse_ExportInterchange{ExportInterchange: export}}
 	if n := proto.Size(response); n != 4194451 || n > ipc.MaxFrameBytes {
-		t.Fatalf("maximum PDF frame uses %d of %d bytes", n, ipc.MaxFrameBytes)
+		t.Fatalf("maximum export frame uses %d of %d bytes", n, ipc.MaxFrameBytes)
 	}
 	kernel := callKernelFunc(func(_ context.Context, req *pb.KernelRequest) (*pb.KernelResponse, error) {
-		if req.GetExportInterchange().GetFormat() != pb.ExportFormat_EXPORT_FORMAT_PDF {
-			t.Error("expected a PDF request")
+		if req.GetExportInterchange().GetFormat() != format {
+			t.Error("unexpected export format")
 		}
 		return response, nil
 	})
 	server := httptest.NewServer(newStreamableHandler(newServer(kernel)))
 	defer server.Close()
-	ctx := t.Context()
-	client := mcp.NewClient(&mcp.Implementation{Name: "pdf-test", Version: "1"}, nil)
-	session, err := client.Connect(ctx, &mcp.StreamableClientTransport{
-		Endpoint: server.URL + "/mcp", DisableStandaloneSSE: true,
-		HTTPClient: &http.Client{Transport: bridgeResponseLimit{ctx, server.Client().Transport}},
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	input, send := io.Pipe()
+	receive, output := io.Pipe()
+	defer send.Close()
+	defer receive.Close()
+	done := make(chan error, 1)
+	go func() {
+		err := runHTTPBridge(ctx, server.URL+"/mcp", input, output)
+		output.CloseWithError(err)
+		done <- err
+	}()
+	client := mcp.NewClient(&mcp.Implementation{Name: "export-test", Version: "1"}, nil)
+	session, err := client.Connect(ctx, &mcp.IOTransport{
+		Reader: receive, Writer: send, MaxLineLength: maxMCPRequestBytes,
 	}, &mcp.ClientSessionOptions{ProtocolVersion: "2026-07-28"})
 	if err != nil {
 		t.Fatal(err)
@@ -405,17 +540,28 @@ func TestMaximumPDFResponseFitsTransport(t *testing.T) {
 	defer session.Close()
 	tools := processTools{t: t, ctx: ctx, session: session}
 	result, body := tools.invoke("cinema_export_interchange", &pb.ExportRequest{
-		ProjectId: processProject, DraftId: "draft", Format: pb.ExportFormat_EXPORT_FORMAT_PDF,
+		ProjectId: processProject, DraftId: "draft", Format: format,
 	})
 	wire, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "result": result})
 	if err != nil || len(wire)+1 > maxMCPRequestBytes || result.StructuredContent != nil {
-		t.Fatalf("PDF envelope size %d, error %v", len(wire)+1, err)
+		t.Fatalf("export envelope size %d, error %v", len(wire)+1, err)
 	}
 	var decoded pb.ExportResponse
 	if err := protojson.Unmarshal([]byte(body), &decoded); err != nil || !proto.Equal(export, &decoded) {
-		t.Fatalf("maximum PDF did not survive the transport intact: %v", err)
+		t.Fatalf("maximum export did not survive the transport intact: %v", err)
 	}
-	t.Logf("maximum PDF JSON line uses %d bytes", len(wire)+1)
+	t.Logf("maximum %s JSON line uses %d bytes", format, len(wire)+1)
+	if err := session.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
 }
 
 func readFountainFixture(t *testing.T, repo, name string) []byte {

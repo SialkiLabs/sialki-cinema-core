@@ -1,6 +1,9 @@
 package catalog
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestExactlyTwelveUniqueTools(t *testing.T) {
 	names := []string{
@@ -19,6 +22,9 @@ func TestExactlyTwelveUniqueTools(t *testing.T) {
 		}
 		if seen[tool.Name] {
 			t.Fatalf("duplicate tool name %q", tool.Name)
+		}
+		if tool.Name == "cinema_export_interchange" && !strings.Contains(tool.Description, "EXPORT_FORMAT_OTIO") {
+			t.Error("catalog does not advertise OTIO")
 		}
 		seen[tool.Name] = true
 	}

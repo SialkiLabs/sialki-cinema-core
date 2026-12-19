@@ -388,8 +388,8 @@ the live `sialki`, `sialki-mcp`, and `sialki-kerneld` binaries:
 * `packages/skills/sialki-cinema-operator/SKILL.md`: production workflow across
   `cinema_project_init`, `cinema_mode_list`, `cinema_draft_submit`,
   `cinema_gate_validate`, `cinema_canon_query`, `cinema_ledger_check`,
-  `cinema_export_interchange` (including `I-16`, PDF single text response
-  omitting `structuredContent`, and `OTIO` `UNIMPLEMENTED`),
+  `cinema_export_interchange` (including `I-16`, PDF and OTIO single text
+  responses omitting `structuredContent`),
   `cinema_provenance_export`, and `cinema_session_close` (`SESSION_UNSETTLED`
   recovery and fail closed deferred gates).
 * `packages/skills/sialki-cinema-blind-review/SKILL.md`: SIALPHAW blind review
@@ -489,7 +489,7 @@ manifest patches remove the old heapless dependency paths. See
 ### Phase 2 Step 1 PDF export
 
 The kernel shares the project, draft, session and capability checks for
-all three export formats. OTIO remains unimplemented. Typst 0.15.1 sees
+all four export formats. Typst 0.15.1 sees
 only the generated document and a trusted embedded font. Every field uses
 a quoted string. Multiline text and dual dialogue use adjacent blocks at
 constant syntax depth. The document clock and PDF timestamp are fixed at
@@ -514,7 +514,7 @@ limit Windows linker pressure. The release profile is unchanged.
 Both local IPC implementations allow 64 MiB. A full PDF and its two
 protobuf envelopes use 4,194,451 bytes including the export ID and digest.
 The artifact occupies 5,592,408 base64 bytes. The gateway sends the
-complete protobuf JSON once in MCP text content for PDF and omits the
+complete protobuf JSON once in MCP text content for PDF and OTIO and omits the
 duplicate `structuredContent` field. Other tool responses are unchanged.
 The maximum response regression exercises the 8 MiB HTTP bridge limit,
 checks a JSON line against the 6 MiB input budget and compares all bytes.
@@ -600,9 +600,73 @@ the iPhoneOS SDK with deployment target 15.0. Compiler, archiver and
 sysroot flags apply to the device target. No global `CC` or `SDKROOT`
 is set. Clippy and the build cover only the proto, PDF, CRDT and kernel
 libraries. A second build omits CRDT default features. No daemon or
-desktop executable is targeted. The hosted build is pending publication.
-It checks compilation. Sandbox behavior on a device requires separate
-runtime verification.
+desktop executable is targeted.
+
+[Task 6 run 50483932230](https://github.com/SialkiLabs/sialki-cinema-core/actions/runs/50483932230)
+passed on macOS, Ubuntu and Windows at
+`007bff1e799a5a627806aedc009e9d5823623918`.
+[macos-latest job 155771773933](https://github.com/SialkiLabs/sialki-cinema-core/actions/runs/50483932230/job/155771773933)
+passed step 20, `Check iOS device libraries`. Its log records Clippy and
+builds for `aarch64-apple-ios`, including CRDT without default features,
+and `sandbox_chain_starts_at_the_admitted_directory ... ok` on macOS.
+Runtime behavior on an iOS device remains unverified.
+
+### Task 7 | Deterministic OTIO export
+
+`cinema_export_interchange` requires an active project session for every
+format, including controller requests. Chair and preproduction seats must
+also match the project and stored draft digest. The kernel verifies the
+stored bytes before rendering. Session closure denies further exports.
+
+`EXPORT_FORMAT_OTIO` (`otio`) produces an editorial estimate using
+`SIALKI-OTIO-SCREENPLAY` version `1.0.0`. It makes no measured runtime
+claim. A `Timeline.1` contains a `Stack.1` with one video `Track.1`.
+Each `Clip.1` has a `MissingReference.1` and a `TimeRange.1` starting at
+source frame zero. Integer `RationalTime.1` values use 24 fps. The track
+places clips in order. Sialki metadata records absolute start frames,
+ordinals, ordered titles, section starts and total frames. No media URLs,
+markers, source positions, project IDs or clock values enter the bytes.
+
+Split the body at each explicit page break. Reject empty sections. Count
+text lines and one separator between printable elements using the
+paginator constant of 55 lines per page. XML line positions do not count.
+Round each section up to whole pages and multiply by 1,440 frames.
+Scene headings, action, centered text and transitions each form one clip.
+A speech groups the cue, parentheticals and dialogue. Dual speech keeps
+both sides in one clip and uses the larger side weight. Count separators
+within each speech and assign each gap between clips to the following
+clip. The page budget counts both sides before grouping.
+
+For a section with F frames, total weight W and cumulative weight C,
+the next boundary is `floor(F * C / W)`. Subtract the previous boundary
+to obtain the duration. Checked `i128` rational arithmetic verifies that
+the sum of durations in seconds times 24 equals F exactly. Sections
+start at the preceding section end. All durations must be positive.
+
+The PDF and OTIO paths require a nonempty script report containing
+only pass or warning checks. OTIO rejects markup, notes, unsupported
+structure or FDX metadata, malformed speech, Unicode noncharacters and
+arithmetic failure with `I-16`. Input and output each allow 4,194,304
+bytes. A bounded writer stops excess output with `CAPACITY_EXCEEDED`.
+The serializer streams sorted keys and integer numbers. Tests compare
+strict I-JSON parsing and RFC 8785 serialization against the original
+bytes, compare Fountain and FDX, and pin SHA-256. The export ID is
+`EXP-{sha256}` over the emitted bytes.
+
+PDF and OTIO always return successful Protobuf JSON once in
+`content[0].text` and omit `structuredContent`. A maximum artifact
+occupies 5,592,408 base64 bytes. Tests send a synthetic maximum response
+through the HTTP gateway, `runHTTPBridge` and a client with a 6 MiB line
+limit. Separate process tests verify kernel output, digest and access.
+
+Windows verification passed 397 workspace tests in 42 suites and 14
+CRDT tests in two suites without default features. Both had zero failures,
+ignored tests or filtered tests. Seven Go packages passed 68 top level
+tests and 81 subtests with no failures, skips or cached results. Three
+packages had no test files. The maximum OTIO response survived the HTTP
+bridge intact. The final JSON line check measured 5,592,793 bytes including
+the newline against 6,291,456 allowed. This is a measured example, not
+a fixed envelope length.
 
 ## MCP Contract With 12 Tools
 
@@ -621,7 +685,7 @@ Tier 1 SDK: `github.com/modelcontextprotocol/go-sdk`.
 | 7 | cinema_gate_validate | Evaluate gates for a stored draft |
 | 8 | cinema_ledger_check | Verify the journal chain for a project |
 | 9 | cinema_blind_review_submit | Commit a finding with independently signed host evidence |
-| 10 | cinema_export_interchange | Export Fountain or FDX with I-16 validation or render a PDF |
+| 10 | cinema_export_interchange | Export Fountain or FDX, render PDF or estimate an OTIO timeline |
 | 11 | cinema_provenance_export | Export the verified journal as canonical JSON |
 | 12 | cinema_session_close | Close a session and revoke its seat tokens |
 

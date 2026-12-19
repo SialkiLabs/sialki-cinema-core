@@ -471,14 +471,12 @@ impl Service {
             Ok(ExportFormat::Fountain) => "fountain",
             Ok(ExportFormat::Fdx) => "fdx",
             Ok(ExportFormat::Pdf) => "pdf",
-            Ok(ExportFormat::Otio) => {
-                return Err(problem(
-                    "UNIMPLEMENTED",
-                    "This export format is reserved for a later phase",
-                ))
-            }
+            Ok(ExportFormat::Otio) => "otio",
             _ => return Err(invalid("Unknown interchange format")),
         };
+        if !self.sessions.contains_key(&req.project_id) {
+            return Err(denied());
+        }
         if req.privacy_mode != 0 && req.privacy_mode != self.project_mode(&req.project_id)? {
             return Err(invalid("Request privacy mode differs from the project"));
         }

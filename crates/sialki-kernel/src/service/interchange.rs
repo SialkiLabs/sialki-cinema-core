@@ -10,9 +10,14 @@ use sialki_pdf::{DualSide, ElementKind};
 use std::fmt::Write;
 use std::sync::OnceLock;
 
+mod otio;
+
 pub(super) fn convert(raw: &[u8], source: &str, target: &str) -> Outcome<Vec<u8>> {
     if raw.len() > MAX_DRAFT_BYTES {
         return Err(capacity());
+    }
+    if target == "otio" {
+        return otio::render(raw, source);
     }
     if target == "pdf" {
         return render_pdf(raw, source).map(|(bytes, _)| bytes);
@@ -99,6 +104,13 @@ pub(super) fn render_pdf(raw: &[u8], source: &str) -> Outcome<(Vec<u8>, usize)> 
         ));
     }
     let screenplay = print_screenplay(&parsed.elements)?;
+    admit_report(raw, source)?;
+    sialki_pdf::render_inspected(&screenplay)
+        .map(|r| (r.pdf, r.page_count))
+        .map_err(|error| problem(error.code(), &error.to_string()))
+}
+
+fn admit_report(raw: &[u8], source: &str) -> Outcome<()> {
     let report = run_script_bytes(raw, source)
         .map_err(|_| problem("I-16", "The screenplay report could not be evaluated"))?;
     if report.checks.is_empty()
@@ -109,9 +121,7 @@ pub(super) fn render_pdf(raw: &[u8], source: &str) -> Outcome<(Vec<u8>, usize)> 
     {
         return Err(problem("I-16", "The screenplay report did not pass"));
     }
-    sialki_pdf::render_inspected(&screenplay)
-        .map(|r| (r.pdf, r.page_count))
-        .map_err(|error| problem(error.code(), &error.to_string()))
+    Ok(())
 }
 
 fn print_screenplay(elements: &[SpannedElement]) -> Outcome<sialki_pdf::Screenplay> {
@@ -345,6 +355,85 @@ mod tests {
     use super::*;
 
     const SAMPLE: &[u8] = b"Title: Lake House\n\nINT. ROOM - DAY\n\nSam opens the door.\nRain fills the room.\n\nALICE\n(quietly)\nStay & watch.\n\nBOB^\nOpen the door.\n\n> CUT TO:\n\n> THE END <\n";
+
+    #[test]
+    fn otio_is_canonical_and_independent_of_source_layout() {
+        use crate::canonical::{canonicalize, parse_ijson, sha256_bytes};
+        let fdx = convert(SAMPLE, "fountain", "fdx").unwrap();
+        let pretty = String::from_utf8(fdx)
+            .unwrap()
+            .replace("><Text>", ">\n    <Text>");
+        let bytes = convert(SAMPLE, "fountain", "otio").unwrap();
+        assert_eq!(bytes, convert(SAMPLE, "fountain", "otio").unwrap());
+        assert_eq!(bytes, convert(pretty.as_bytes(), "fdx", "otio").unwrap());
+        let tree = parse_ijson(std::str::from_utf8(&bytes).unwrap()).unwrap();
+        assert_eq!(canonicalize(&tree).unwrap().as_bytes(), bytes);
+        assert_eq!(tree["metadata"]["sialki"]["titles"][0], "Title: Lake House");
+        let clips = tree["tracks"]["children"][0]["children"]
+            .as_array()
+            .unwrap();
+        assert_eq!(clips.len(), 5);
+        let dual = &clips[2]["metadata"]["sialki"];
+        assert_eq!(dual["kind"], "dual");
+        assert_eq!(dual["parts"][0]["side"], "LEFT");
+        assert_eq!(dual["parts"][3]["side"], "RIGHT");
+        // Weights 1, 3, 6, 2, 2. The longer speech has five lines with separators.
+        assert_eq!(clips[2]["source_range"]["duration"]["value"], 617);
+        assert_eq!(
+            sha256_bytes(&bytes),
+            "5acad4b1f0f9ebbe95988537856793627335da8c373ac1ff77cc38e4758161ff"
+        );
+    }
+
+    #[test]
+    fn otio_rejects_loss_and_empty_sections() {
+        for source in [
+            "",
+            "Title: Empty\n\n",
+            "A *marked* word.",
+            "A [[note]] here.",
+            "/* hidden */\n\nVisible.",
+            "# Section\n\nBody.",
+            "===\n\nBody.",
+            "Body.\n\n===",
+            "Body.\n\n===\n\n===\n\nEnd.",
+            "BOB^\nSpeak.",
+            "A \u{2014} B.",
+            "Noncharacter \u{fdd0}.",
+            "Noncharacter \u{10ffff}.",
+        ] {
+            assert_eq!(
+                convert(source.as_bytes(), "fountain", "otio")
+                    .unwrap_err()
+                    .code,
+                "I-16",
+                "{source:?}"
+            );
+        }
+        assert_eq!(convert(b"<FinalDraft><Content><!--note--><Paragraph Type=\"Action\"><Text>Go.</Text></Paragraph></Content></FinalDraft>", "fdx", "otio").unwrap_err().code, "I-16");
+        assert_eq!(
+            convert(&vec![b'a'; MAX_DRAFT_BYTES + 1], "fountain", "otio")
+                .unwrap_err()
+                .code,
+            "CAPACITY_EXCEEDED"
+        );
+    }
+
+    #[test]
+    fn otio_sections_close_at_exact_page_boundaries() {
+        let text = "He says \"Hello\" \\ café 東京.";
+        let source = format!("{}\n===\n\n{text}\n", "Rain falls.\n".repeat(56));
+        let bytes = convert(source.as_bytes(), "fountain", "otio").unwrap();
+        let tree = crate::canonical::parse_ijson(std::str::from_utf8(&bytes).unwrap()).unwrap();
+        let info = &tree["metadata"]["sialki"];
+        assert_eq!(info["section_start_frames"], serde_json::json!([0, 2880]));
+        assert_eq!(info["total_frames"], 4320);
+        let clips = &tree["tracks"]["children"][0]["children"];
+        assert_eq!(clips[0]["source_range"]["duration"]["value"], 2880);
+        assert_eq!(clips[1]["metadata"]["sialki"]["start_frame"], 2880);
+        assert_eq!(clips[1]["source_range"]["duration"]["value"], 1440);
+        assert_eq!(clips[1]["name"], text);
+    }
 
     #[test]
     fn both_formats_keep_title_dual_dialogue_and_action() {

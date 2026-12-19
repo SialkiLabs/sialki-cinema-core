@@ -1022,7 +1022,7 @@ fn session_open_fails_closed_when_obligation_cannot_be_written() {
 }
 
 #[test]
-fn pdf_export_binds_capability_and_a_live_session() {
+fn pdf_and_otio_export_bind_capability_and_a_live_session() {
     let (_fixture, mut service, session) = setup();
     let source = b"Title: Lake House\n\nINT. ROOM - DAY\n\nSam opens the door.\n".to_vec();
     let Reply::DraftSubmit(submitted) = call(
@@ -1075,11 +1075,27 @@ fn pdf_export_binds_capability_and_a_live_session() {
         format: ExportFormat::Otio as i32,
         privacy_mode: 0,
     });
-    assert_eq!(
-        call(&mut service, otio, None).unwrap_err().code,
-        "UNIMPLEMENTED"
-    );
+    let Reply::ExportInterchange(timeline) = call(&mut service, otio.clone(), None).unwrap() else {
+        panic!("expected timeline")
+    };
+    assert_eq!(timeline.artifact_sha256, sha256_bytes(&timeline.artifact));
+    assert_eq!(timeline.export_id, format!("EXP-{}", timeline.artifact_sha256));
+    let seat = call(&mut service, otio.clone(), issued_chair.claims.clone()).unwrap();
+    assert_eq!(seat, Reply::ExportInterchange(timeline));
     call(&mut service, close_request(&session), None).unwrap();
+    for format in [ExportFormat::Fountain, ExportFormat::Fdx, ExportFormat::Pdf, ExportFormat::Otio] {
+        let request = Operation::ExportInterchange(ExportRequest {
+            project_id: PROJECT.into(),
+            draft_id: submitted.draft_id.clone(),
+            format: format as i32,
+            privacy_mode: 0,
+        });
+        assert_eq!(call(&mut service, request, None).unwrap_err().code, "CAPABILITY_DENIED");
+    }
+    assert_eq!(
+        call(&mut service, otio, issued_chair.claims.clone()).unwrap_err().code,
+        "CAPABILITY_DENIED"
+    );
     assert_eq!(
         call(&mut service, export(), issued_chair.claims).unwrap_err().code,
         "CAPABILITY_DENIED"

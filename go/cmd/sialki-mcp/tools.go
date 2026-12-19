@@ -58,8 +58,9 @@ func scopedServer(kernel kernelCaller, hybridProject string) *mcp.Server {
 					return toolFailure(failure.GetCode(), failure.GetMessage()), nil
 				}
 				result := &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(payload)}}}
-				// A second base64 copy of a full PDF would exceed the bridge response limit.
-				if request.GetExportInterchange().GetFormat() != pb.ExportFormat_EXPORT_FORMAT_PDF {
+				// A second base64 copy of a full PDF or OTIO would exceed the bridge limit.
+				format := request.GetExportInterchange().GetFormat()
+				if format != pb.ExportFormat_EXPORT_FORMAT_PDF && format != pb.ExportFormat_EXPORT_FORMAT_OTIO {
 					result.StructuredContent = payload
 				}
 				return result, nil

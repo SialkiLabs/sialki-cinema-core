@@ -101,6 +101,10 @@ impl Rational {
         Rational::new(num, den)
     }
 
+    pub(crate) fn checked_floor(self) -> Option<i128> {
+        self.num.checked_div_euclid(self.den)
+    }
+
     pub fn is_zero(self) -> bool {
         self.num == 0
     }
