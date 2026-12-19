@@ -1,4 +1,4 @@
-//! I-13 object-local beat/custody chains and nonlaunderable canon ranges.
+//! I-13 object local beat/custody chains and nonlaunderable canon ranges.
 
 use crate::canonical::sha256_canonical;
 use crate::gates::context::{decision_time, DecisionContext};

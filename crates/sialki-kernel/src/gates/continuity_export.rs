@@ -1,11 +1,11 @@
 //! Clean room I-17 continuity export preservation across two closed revisions.
 //!
-//! Change-note identity/content sets survive (I-17), every old crosswalk span
-//! maps to exactly one target or an explicit scene-bound deletion (I-11),
-//! story-day key sets and scene assignments are equal or carry authorized
+//! Change note identity/content sets survive (I-17), every old crosswalk span
+//! maps to exactly one target or an explicit scene bound deletion (I-11),
+//! story day key sets and scene assignments are equal or carry authorized
 //! Seat 4 change notes (I-13), and inherited script locks plus pending
 //! upstream change requests stay attached (I-04). Page bounds compare as text
-//! A-labels, never assumed stable across exports.
+//! revision page labels, never assumed stable across exports.
 
 use std::collections::{BTreeMap, BTreeSet};
 

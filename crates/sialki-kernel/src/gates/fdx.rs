@@ -1,8 +1,8 @@
 //! Hardened clean room FDX ingestion with a closed supported subset.
 //!
-//! Pass one admits exact bytes: DTD and non-predefined entity references are
+//! Pass one admits exact bytes: DTD and nonpredefined entity references are
 //! rejected at the security gate, byte/element/depth bounds reject XML DoS
-//! shapes, and ill-formed markup is definitive. Pass two walks the admitted
+//! shapes, and malformed markup is definitive. Pass two walks the admitted
 //! tree and maps the documented Final Draft subset onto shared spanned
 //! elements. Unknown constructs are explicitly unsupported, never dropped.
 //! Nested elements inside Text are rejected (stricter than the oracle, which
@@ -52,8 +52,8 @@ fn predefined_entity(name: &[u8]) -> Option<char> {
 
 fn admit(raw: &[u8]) -> Result<(), ParseError> {
     let mut reader = Reader::from_reader(raw);
-    // Security scan runs before well-formedness checks so DTD and entity
-    // probes are rejected at the security gate even when also ill-formed.
+    // Security scan runs before well formedness checks so DTD and entity
+    // probes are rejected at the security gate even when also malformed.
     let mut depth = 0usize;
     let mut count = 0usize;
     let mut root_seen = false;

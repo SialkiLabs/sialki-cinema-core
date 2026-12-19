@@ -1,13 +1,13 @@
-//! Round-trip loss classification under the documented transformation map.
+//! Round trip loss classification under the documented transformation map.
 //!
 //! Every source element is PRESERVED, TRANSFORMED_WITH_MAP or LOST; inserted
 //! target elements absent from the source are also LOST. Any LOST fails I-16.
-//! The admitted map is per-line whitespace folding plus case folding for
+//! The admitted map is per line whitespace folding plus case folding for
 //! character, transition and scene_heading kinds only; dual side and section
 //! depth must match exactly. Case folding uses Unicode lowercase mapping:
 //! where full Unicode case folding would differ (for example sharp s), the
 //! comparison conservatively reports LOST instead of silently admitting.
-//! Alignment follows the oracle's longest-matching-block opcode semantics
+//! Alignment follows the oracle's longest matching block opcode semantics
 //! with autojunk disabled.
 
 use crate::gates::fountain::{Dual, Kind, ParsedScript, SpannedElement};

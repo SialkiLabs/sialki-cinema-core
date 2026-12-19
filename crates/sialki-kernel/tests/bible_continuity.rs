@@ -1,4 +1,4 @@
-//! Clean room I-13 object-local beat/custody chains and canon ranges.
+//! Clean room I-13 object local beat/custody chains and canon ranges.
 
 mod common;
 

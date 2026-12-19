@@ -85,7 +85,7 @@ fn tick(event: &Value) -> (i64, i64) {
     )
 }
 
-/// The aggregate graph-edge visit budget was exhausted.
+/// The aggregate graph edge visit budget was exhausted.
 #[derive(Debug, Clone, Copy)]
 pub struct WorkLimit;
 
@@ -1371,7 +1371,7 @@ fn voice(
     } else {
         sample_voice(rows_of(data, "lines"), dialogue, spec, script_names)
     };
-    // sample_voice always yields None, so the oracle's sampled-review path is
+    // sample_voice always yields None, so the oracle's sampled review path is
     // unreachable here and VOICE-01 is reported UNTESTED.
     let _ = sample;
     finding(

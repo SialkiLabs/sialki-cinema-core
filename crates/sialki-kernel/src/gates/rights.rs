@@ -1,4 +1,4 @@
-//! I-05 independently authenticated consent with non-bypassable tenant scope.
+//! I-05 independently authenticated consent with nonbypassable tenant scope.
 
 use crate::gates::approvals::{check_authenticated_human, check_human_approval, validate_governance_record};
 use crate::gates::context::{decision_time, DecisionContext};

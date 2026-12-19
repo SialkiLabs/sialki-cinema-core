@@ -1,4 +1,4 @@
-//! Shared revision, source-span and finding contracts for cinema sidecars.
+//! Shared revision, source span and finding contracts for cinema sidecars.
 //!
 //! Clean room port of the frozen oracle sidecar contract. The sidecar Finding
 //! shape is distinct from the gates/report Finding: it carries subject ids,
@@ -142,7 +142,7 @@ pub fn ordered(mut findings: Vec<Finding>) -> Vec<Finding> {
 
 /// Evidence admission failure. Fail/Blocked mirror the oracle EvidenceError;
 /// InvalidValue mirrors a Python ValueError raised by strict I-JSON parsing and
-/// is projected by the narrative gate as a blocked invalid-bytes finding.
+/// is projected by the narrative gate as a blocked invalid bytes finding.
 #[derive(Debug, Clone)]
 pub enum EvidenceError {
     Fail(String),
@@ -304,7 +304,7 @@ pub fn locked_bible(
     Ok(bible)
 }
 
-/// Parsed screenplay source-line map with running scene heading and character
+/// Parsed screenplay source line map with running scene heading and character
 /// cue context, plus the set of ambiguous duplicate element ids.
 #[derive(Debug, Clone)]
 pub struct ScriptSpans {

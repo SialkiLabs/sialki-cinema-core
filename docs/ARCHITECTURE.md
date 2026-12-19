@@ -255,6 +255,14 @@ or preview line without mutating the committed document. Vitest covers the UI
 with 18 tests across `packages/ui/tests/studio.test.tsx` (9) and
 `packages/ui/src/Studio.test.tsx` (9).
 
+Commit `7f8819f` passed attempt 1 across all three operating systems on hosted
+[CI run 50451455467](https://github.com/SialkiLabs/sialki-cinema-core/actions/runs/50451455467):
+`macos-latest` job `155670316558` in 8m47s, `ubuntu-latest` job `155670316753`
+in 6m7s, and `windows-latest` job `155670316809` in 13m35s. A follow up legacy
+Law 5 comment cleanup wave cleaned 31 comment lines across 14 Rust files under
+`crates/sialki-kernel/` (zero prose violations found across `go/`) with zero
+executable code changes.
+
 #### Report contracts
 
 The frozen decision hash in `gates/report.rs` and the 19 fixture files

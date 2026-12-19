@@ -3,6 +3,71 @@
 Cold resume entry point. Read [AGENTS.md](../AGENTS.md) (six laws) and
 [ARCHITECTURE.md](ARCHITECTURE.md) first.
 
+## Law 5 Comment Cleanup | Hosted CI run 50451455467 and legacy Rust and Go comment wave, 2026-12-19
+
+Commit `7f8819f` (Task 5 Desktop Studio React 19 UI polish) passed on attempt 1
+across all three operating systems on hosted
+[CI run 50451455467](https://github.com/SialkiLabs/sialki-cinema-core/actions/runs/50451455467).
+
+| Runner | CI job | Duration | Outcome |
+|---|---:|---:|---|
+| `macos-latest` | `155670316558` | 8m47s | Passed on attempt 1 |
+| `ubuntu-latest` | `155670316753` | 6m7s | Passed on attempt 1 |
+| `windows-latest` | `155670316809` | 13m35s | Passed on attempt 1 |
+
+### Legacy Law 5 comment cleanup wave (`crates/` and `go/`)
+
+Scanned all 86 non generated `.rs` files under `crates/` and all 55 non
+generated `.go` files under `go/` (excluding `crates/sialki-proto/src/gen/` and
+`go/gen/`) for em dashes (`U+2014`), en dashes (`U+2013`), and hyphenated prose
+compounds inside comments only.
+
+- Cleaned 31 legacy comment lines across 14 Rust files under
+  `crates/sialki-kernel/` (`src/gates/causality.rs`, `src/gates/continuity.rs`,
+  `src/gates/continuity_export.rs`, `src/gates/fdx.rs`,
+  `src/gates/fountain.rs`, `src/gates/narrative.rs`, `src/gates/paginator.rs`,
+  `src/gates/rights.rs`, `src/gates/roundtrip.rs`, `src/gates/sidecar.rs`,
+  `src/journal.rs`, `tests/bible_continuity.rs`, `tests/fdx_ingest.rs`, and
+  `tests/interchange.rs`).
+- Verified zero em dashes, zero en dashes, and zero prose hyphenated compounds
+  in comments across all 55 non generated `.go` files under `go/`.
+- Preserved all technical identifiers, binary and crate names, rule IDs (`I-01`
+  through `I-18`, `VOICE-01`, `LINT-HYPHEN-001`), standards (`UTF-8`,
+  `Draft 2020-12`, `I-JSON`), math expressions, file paths, URLs, and CLI flags
+  without altering any executable code, string literal, error message, struct
+  field, test assertion, generated file, fixture, UI, desktop shell, or CI
+  configuration.
+- Programmatically verified `git diff -U0 -- crates go` contains 100% comment
+  lines only (31 removed comment lines, 31 added comment lines, 0 non comment
+  diff lines).
+
+### Local verification results (Law 5 comment cleanup)
+
+All local verification ran with `CARGO_INCREMENTAL=0`, `CI=true`, and
+`CGO_ENABLED=0`:
+
+- `cargo clippy --workspace --all-targets --locked -- -D warnings`: passed with
+  zero warnings.
+- `cargo test --workspace --locked`: passed 390 tests (0 failed, 0 ignored, 0
+  filtered) across 42 test suites including all 5 doc test targets.
+- `go vet ./...` and `go build ./...` inside `go/`: passed with `CGO_ENABLED=0`.
+- `git diff --check`, `git diff --cached --check`, programmatic comment only
+  diff audit, and Law 5 dash and hyphen scan over all modified files passed.
+- Oracle `_SIALKI-CINEMA-ENGINE` verified clean at
+  `083c7841a0a905b2de27683a9f0d8d4b87904f88`.
+
+### Remaining Phase 4 and platform items
+
+- Owner review and push of this local `main` Law 5 comment cleanup commit.
+- Remaining Phase 4 work: certification deliverables and ecosystem hardening.
+- Interactive native save verification on macOS and Linux before platform
+  clearance.
+- Approval and provisioning of a live external blind host confinement attester
+  (`host-attesters.json`); until provisioned, blind finding submission fails
+  closed.
+- Implementation of deferred MCP gates (`dispatch_gate`, `production_plan`,
+  `closure`, standalone `I-01` and `I-03`, and `VOICE-01`) and `OTIO` export.
+
 ## Task 5 | Hosted CI run 50401442820 and Desktop Studio React 19 UI polish, 2026-12-19
 
 Commit `a8aab92` (Phase 4A universal agent skill packs) passed on attempt 1
@@ -1821,10 +1886,12 @@ freeze outranks the dash law for fixtures.
 
 ## Next Concrete Step
 
-The owner reviews and pushes local `main` containing the Task 5 Desktop Studio UI polish commit (`packages/ui/src/`). Next Phase 4 work covers
-certification deliverables and ecosystem hardening. Exercise native saves on
-macOS and Linux before platform clearance. Live blind host confinement requires
-approval and provisioning of an external attester (`host-attesters.json`); until
-that evidence is available, finding submission fails closed. The deferred
-dispatch, production plan, closure, standalone I-01 and I-03, and VOICE-01
-gates also fail closed through MCP, and `OTIO` export returns `UNIMPLEMENTED`.
+The owner reviews and pushes local `main` containing the legacy Law 5 comment
+cleanup commit (`crates/sialki-kernel/` comments plus handoff and architecture
+updates). Next Phase 4 work covers certification deliverables and ecosystem
+hardening. Exercise native saves on macOS and Linux before platform clearance.
+Live blind host confinement requires approval and provisioning of an external
+attester (`host-attesters.json`); until that evidence is available, finding
+submission fails closed. The deferred dispatch, production plan, closure,
+standalone I-01 and I-03, and VOICE-01 gates also fail closed through MCP, and
+`OTIO` export returns `UNIMPLEMENTED`.

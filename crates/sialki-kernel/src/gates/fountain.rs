@@ -2,7 +2,7 @@
 //!
 //! Behavior ported from the frozen oracle interchange contract: forced
 //! markers, inline note/boneyard extraction, dual dialogue pairing, text
-//! A-labels and byte-exact source spans. LINT-HYPHEN-001 is a kernel
+//! revision page labels and exact byte source spans. LINT-HYPHEN-001 is a kernel
 //! advisory addition beyond the oracle rule set.
 
 use crate::gates::report::{Finding, Status};
@@ -224,7 +224,7 @@ impl ParsedScript {
     }
 }
 
-/// Per-line (start, end) UTF-8 byte offsets, end exclusive of the LF.
+/// Per line (start, end) UTF-8 byte offsets, end exclusive of the LF.
 /// A trailing CR belongs to its line. The final line may lack a terminator.
 pub fn line_byte_table(raw: &[u8]) -> Vec<(usize, usize)> {
     let mut table = Vec::new();
@@ -751,7 +751,7 @@ pub fn lint_parsed(parsed: &ParsedScript) -> Vec<Finding> {
 }
 
 /// Kernel advisory addition beyond the oracle rule set: unnecessary hyphens
-/// between lowercase prose words. Notes, boneyards and non-prose kinds are
+/// between lowercase prose words. Notes, boneyards and nonprose kinds are
 /// exempt; WARN only, FAIL under strict.
 pub fn lint_hyphen_hygiene(parsed: &ParsedScript) -> Finding {
     let mut spans = Vec::new();

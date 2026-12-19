@@ -1,4 +1,4 @@
-//! I-12 scoped chronology, prior-state closure and noninvented source claims.
+//! I-12 scoped chronology, prior state closure and noninvented source claims.
 
 use crate::gates::context::DecisionContext;
 use crate::gates::identity::revision_pointer;

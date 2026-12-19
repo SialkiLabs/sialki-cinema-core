@@ -1,5 +1,5 @@
 //! Clean room tests for hardened FDX ingestion: security gate, bounded
-//! shapes, closed supported subset and line-granular spans.
+//! shapes, closed supported subset and line granular spans.
 
 use sialki_kernel::gates::fdx::ingest_fdx;
 use sialki_kernel::gates::fountain::{Dual, ParsedScript};

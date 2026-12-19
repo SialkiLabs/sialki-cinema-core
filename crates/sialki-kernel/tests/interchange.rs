@@ -1,4 +1,4 @@
-//! Clean room tests for round-trip loss classification (I-16) and the
+//! Clean room tests for round trip loss classification (I-16) and the
 //! declared pagination ESTIMATE discipline.
 
 use sialki_kernel::gates::fdx::ingest_fdx;

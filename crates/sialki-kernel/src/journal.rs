@@ -1,6 +1,6 @@
-//! Contained immutable-slot CAS journal (cinema-cas-v1).
+//! Contained immutable slot CAS journal (cinema-cas-v1).
 //!
-//! Exclusive create on the next sequence is the cross-process
+//! Exclusive create on the next sequence is the cross process
 //! linearization point. The event is flushed and fsynced before its
 //! exclusive immutable receipt. A racing reader can see an incomplete
 //! tail: it blocks, never skips that tail. There is no automatic
@@ -9,7 +9,7 @@
 //! commit that its protected head recorded as pending and never completed.
 //! Hashes detect byte changes; they are not authentication.
 //!
-//! Governance events (any kind other than LOCAL) require loader-admitted
+//! Governance events (any kind other than LOCAL) require loader admitted
 //! decision contexts and the Layer 4 evaluators. Until that wiring lands
 //! they fail closed at the admission boundary, never PASS.
 
@@ -197,7 +197,7 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     era * 146097 + day_of_era - 719468
 }
 
-/// UTC-Z nanoseconds, preserving fractional ordering without truncation.
+/// UTC Z nanoseconds, preserving fractional ordering without truncation.
 fn instant(value: &Value) -> Result<i128, JournalIntegrityError> {
     let invalid = || JournalIntegrityError::reject("INVALID_TIMESTAMP");
     let text = value.as_str().ok_or_else(invalid)?;
@@ -853,7 +853,7 @@ impl WorkJournal {
             "evidence_binding": null,
         });
         if kind != "LOCAL" {
-            // Governance publication requires a loader-admitted decision
+            // Governance publication requires a loader admitted decision
             // context; the trusted admission adapter wires in at Layer 4.
             return Err(JournalIntegrityError::block("ADMITTED_CONTEXT_MISSING"));
         }

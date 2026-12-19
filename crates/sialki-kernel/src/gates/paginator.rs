@@ -1,6 +1,6 @@
 //! Declared, versioned pagination profile emitting explicit ESTIMATEs.
 //!
-//! The one-page-approximately-one-minute rule is an ESTIMATE with its
+//! The approximate one page per minute rule is an ESTIMATE with its
 //! measurement basis attached, never a measured runtime claim. Explicit
 //! Fountain page breaks count as declared layout, not measured timing.
 
