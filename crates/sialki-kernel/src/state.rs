@@ -38,6 +38,12 @@ pub struct PrivateState {
     _lease: File,
 }
 
+impl Drop for PrivateState {
+    fn drop(&mut self) {
+        platform::release(&self._lease);
+    }
+}
+
 fn fold(path: &Path) -> Vec<OsString> {
     path.components()
         .map(|part| {

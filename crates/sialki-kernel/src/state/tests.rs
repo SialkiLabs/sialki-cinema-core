@@ -1,5 +1,6 @@
 use super::*;
 use std::fs;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub(crate) struct StateFixture {
@@ -18,10 +19,12 @@ impl StateFixture {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
+        static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
         let base = parent
             .canonicalize()
             .unwrap()
-            .join(format!("sialki-test-{}-{time}", std::process::id()));
+            .join(format!("sialki-test-{}-{time}-{id}", std::process::id()));
         #[cfg(windows)]
         let base = PathBuf::from(base.to_str().unwrap().trim_start_matches(r"\\?\"));
         platform::create_private(&base).unwrap();
@@ -92,6 +95,25 @@ fn private_state_lease_pins_ancestor_and_excludes_second_daemon() {
     }
     drop(state);
     let _reopened = fixture.open();
+}
+
+#[cfg(unix)]
+#[test]
+fn private_state_releases_lease_while_duplicate_remains_open() {
+    let fixture = StateFixture::new();
+    let root = ProjectRoot::new("PRJ-TEST", &fixture.workspace).unwrap();
+    let state = fixture.open();
+    let duplicate = state._lease.try_clone().unwrap();
+    drop(state);
+
+    let reopened = fixture.open();
+    assert_eq!(
+        PrivateState::open(&fixture.private, &root).unwrap_err(),
+        "Private state is already in use or cannot be locked"
+    );
+    drop(reopened);
+    let _next = fixture.open();
+    drop(duplicate);
 }
 
 #[test]

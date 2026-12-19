@@ -3,6 +3,73 @@
 Cold resume entry point. Read [AGENTS.md](../AGENTS.md) (six laws) and
 [ARCHITECTURE.md](ARCHITECTURE.md) first.
 
+## Fix A | Private state lease release
+
+Hosted CI run `50458698663` covered the parent commit
+`45a9d7ec128aa263a6321525f267e9e36a3d4091`. On attempt 1, macOS job
+`155693042933` failed at `state/tests.rs:41` during immediate lease
+reacquisition. The following results precede Fix A.
+
+| Runner | Job | Duration | Result |
+|---|---|---|---|
+| `windows-latest` | `155699955631` | 10m56s | Passed |
+| `ubuntu-latest` | `155699956131` | 6m57s | Passed |
+| `macos-latest` | `155699954766` | 10m56s | Passed on attempt 2 |
+
+The failing test was
+`state::tests::private_state_lease_pins_ancestor_and_excludes_second_daemon`.
+A concurrent `posix_spawn` can keep a duplicate descriptor alive on macOS.
+`PrivateState::drop` now explicitly unlocks the shared file description on
+Unix and the first byte at offset zero on Windows. Cleanup ignores unlock
+errors. Fixture names now include a process local `AtomicU64` sequence
+using `Ordering::Relaxed`.
+
+The new Unix test keeps a clone of the lease open across destruction,
+reopens immediately, checks the exact error for a competing open and
+reopens again after dropping the second owner.
+
+### Local Windows verification
+
+`Get-Process sialki-desktop -ErrorAction SilentlyContinue` found no running
+desktop process before building. All gates used `CARGO_INCREMENTAL=0`,
+`CI=true` and `CGO_ENABLED=0`.
+
+```powershell
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+cargo test --locked -p sialki-crdt --no-default-features
+cargo build-kernel-release-windows
+$root=$pwd.Path
+$env:SIALKI_TEST_KERNEL = Join-Path $root 'target/x86_64-pc-windows-msvc/release/sialki-kerneld.exe'
+$env:SIALKI_TEST_CLI = Join-Path $root 'target/release/sialki.exe'
+$env:SIALKI_TEST_GATEWAY = Join-Path $root 'target/release/sialki-mcp.exe'
+$env:SIALKI_TEST_RELEASE_GATEWAY = $env:SIALKI_TEST_GATEWAY
+$env:SIALKI_TEST_CLOUD = Join-Path $root 'target/release/sialki-cloud.exe'
+Push-Location go
+go build -trimpath -o $env:SIALKI_TEST_CLI ./cmd/sialki
+go build -trimpath -o $env:SIALKI_TEST_GATEWAY ./cmd/sialki-mcp
+go build -trimpath -o $env:SIALKI_TEST_CLOUD ./cmd/sialki-cloud
+go test -count=1 -v ./...
+Pop-Location
+git diff --check
+git diff --cached --check
+```
+
+On Windows, Clippy passed with zero warnings. The workspace passed 390
+tests in 42 suites and the separate CRDT run without default features
+passed 14 tests in two suites. Both recorded zero failures, ignored tests
+or filtered tests. The kernel release and all three Go builds passed.
+Seven Go packages passed 67 top level tests and 81 subtests, with zero
+failures, skips or cached results. Three packages had no test files.
+The Unix regression adds no Windows tests. Compilation and execution
+on Linux and macOS remain pending.
+
+Both diff checks and the Law 5 scan of added lines passed. The oracle
+remained clean at `083c7841a0a905b2de27683a9f0d8d4b87904f88`.
+Use `git log -1 --format=%H -- crates/sialki-kernel/src/state.rs` to
+identify the local fix at handoff. No push was performed. The next step
+is to verify the new regression in hosted CI after owner publication.
+
 ## Law 5 Comment Cleanup | Hosted CI run 50451455467 and legacy Rust and Go comment wave, 2026-12-19
 
 Commit `7f8819f` (Task 5 Desktop Studio React 19 UI polish) passed on attempt 1

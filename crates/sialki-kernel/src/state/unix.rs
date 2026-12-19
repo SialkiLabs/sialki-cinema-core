@@ -225,6 +225,11 @@ pub(super) fn verify_control(file: &File) -> Result<(), String> {
     Ok(())
 }
 
+pub(super) fn release(file: &File) {
+    // A descriptor copied during process creation can outlive this file.
+    let _ = rustix::fs::flock(file, rustix::fs::FlockOperation::Unlock);
+}
+
 pub(super) fn lease(file: &File) -> Result<(), String> {
     rustix::fs::flock(file, rustix::fs::FlockOperation::NonBlockingLockExclusive)
         .map_err(|_| "Private state is already in use or cannot be locked".to_string())

@@ -18,7 +18,8 @@ use windows_sys::Win32::Security::{
     TOKEN_QUERY,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    CreateDirectoryW, GetDriveTypeW, LockFileEx, LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY,
+    CreateDirectoryW, GetDriveTypeW, LockFileEx, UnlockFileEx, LOCKFILE_EXCLUSIVE_LOCK,
+    LOCKFILE_FAIL_IMMEDIATELY,
 };
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use windows_sys::Win32::System::IO::OVERLAPPED;
@@ -313,9 +314,15 @@ pub(super) fn verify_control(file: &File) -> Result<(), String> {
     verify_private(file, &Identity::current()?, true)
 }
 
+pub(super) fn release(file: &File) {
+    let mut offset = OVERLAPPED::default();
+    // Match the single byte at offset zero locked by LockFileEx.
+    let _ = unsafe { UnlockFileEx(file.as_raw_handle(), 0, 1, 0, &mut offset) };
+}
+
 pub(super) fn lease(file: &File) -> Result<(), String> {
     let mut offset = OVERLAPPED::default();
-    // The lease covers one byte and remains held until the file handle closes.
+    // Lock the first byte of the lease file.
     if unsafe {
         LockFileEx(
             file.as_raw_handle(),

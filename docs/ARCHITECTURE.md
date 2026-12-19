@@ -85,6 +85,34 @@ ZFS and bcachefs by the filesystem type of the open descriptor. All other
 types are refused. The comparison preserves the filesystem type's full
 width on each Linux ABI.
 
+Fix A makes `PrivateState::drop` release the lease before closing the file.
+On macOS, a concurrent `posix_spawn` of `/bin/chmod` can temporarily copy
+the descriptor before `CLOEXEC` takes effect. Closing the original descriptor
+alone can leave the shared open file description locked. Unix now calls
+`flock` with `FlockOperation::Unlock`. Windows uses `UnlockFileEx` on the
+same byte at offset zero as `LockFileEx`. Both paths ignore unlock errors
+during destruction and allow the file to close normally.
+
+Hosted CI run `50458698663` covered the parent commit
+`45a9d7ec128aa263a6321525f267e9e36a3d4091`. On attempt 1, macOS job
+`155693042933` failed at `state/tests.rs:41` during immediate lease
+reacquisition. The following results precede Fix A.
+
+| Runner | Job | Duration | Result |
+|---|---|---|---|
+| `windows-latest` | `155699955631` | 10m56s | Passed |
+| `ubuntu-latest` | `155699956131` | 6m57s | Passed |
+| `macos-latest` | `155699954766` | 10m56s | Passed on attempt 2 |
+
+On Windows, Clippy passed with zero warnings. The workspace passed 390
+tests in 42 suites and the separate CRDT run without default features
+passed 14 tests in two suites. Both recorded zero failures, ignored tests
+or filtered tests. The kernel release and all three Go builds passed.
+Seven Go packages passed 67 top level tests and 81 subtests, with zero
+failures, skips or cached results. Three packages had no test files.
+The Unix regression adds no Windows tests. Compilation and execution
+on Linux and macOS remain pending.
+
 Each append starts with a protected intent that identifies the next
 event. During recovery the daemon verifies the committed prefix, then
 adopts an exact complete append or removes the documented interrupted
