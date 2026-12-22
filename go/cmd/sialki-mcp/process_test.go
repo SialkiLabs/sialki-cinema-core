@@ -125,10 +125,10 @@ func TestMCPProcesses(t *testing.T) {
 	submit := &pb.SubmitDraftRequest{ProjectId: processProject, Format: pb.DraftFormat_DRAFT_FORMAT_FOUNTAIN,
 		PrivacyMode: pb.PrivacyMode_PRIVACY_MODE_SOVEREIGN, Source: clean}
 	owner.call("cinema_draft_submit", submit, &draft)
-	assertGate(t, draft.GetGateReport(), 0, "")
+	assertGate(t, draft.GetGateReport(), 0, "", "")
 	submit.Source = rejected
 	owner.call("cinema_draft_submit", submit, &badDraft)
-	assertGate(t, badDraft.GetGateReport(), 2, "LINT-EMDASH-001")
+	assertGate(t, badDraft.GetGateReport(), 2, "LINT-EMDASH-001", "")
 
 	contextDir := filepath.Join(root, "projects", processProject, ".cinema-council")
 	if err := os.MkdirAll(contextDir, 0o700); err != nil {
@@ -140,41 +140,42 @@ func TestMCPProcesses(t *testing.T) {
 	}
 	var gate pb.RunGatesResponse
 	owner.call("cinema_gate_validate", &pb.GateValidateRequest{ProjectId: processProject, DraftId: draft.GetDraftId()}, &gate)
-	assertGate(t, gate.GetGateReport(), 3, "CONTEXT_INVALID")
+	assertGate(t, gate.GetGateReport(), 3, "CONTEXT_INVALID", "")
 	if err := os.Remove(contextFile); err != nil {
 		t.Fatal(err)
 	}
 	for _, deferred := range []string{"dispatch_gate", "production_plan_gate", "closure_gate"} {
 		owner.call("cinema_gate_validate", &pb.GateValidateRequest{ProjectId: processProject, DraftId: draft.GetDraftId(),
 			Gate: deferred}, &gate)
-		assertGate(t, gate.GetGateReport(), 3, deferred)
+		assertGate(t, gate.GetGateReport(), 3, deferred, "")
 	}
 	for _, live := range []string{"I-01", "I-03", "VOICE-01"} {
 		owner.call("cinema_gate_validate", &pb.GateValidateRequest{ProjectId: processProject, DraftId: draft.GetDraftId(),
 			Gate: live}, &gate)
-		assertGate(t, gate.GetGateReport(), 3, live)
+		assertGate(t, gate.GetGateReport(), 3, live, "")
 	}
 	writeLiveProcessContext(t, contextDir, state, &draft, clean, "clean")
 	for _, live := range []string{"I-01", "I-03"} {
 		owner.call("cinema_gate_validate", &pb.GateValidateRequest{ProjectId: processProject, DraftId: draft.GetDraftId(),
 			Gate: live}, &gate)
-		assertGate(t, gate.GetGateReport(), 0, live)
+		assertGate(t, gate.GetGateReport(), 0, live, "")
 	}
 	owner.call("cinema_gate_validate", &pb.GateValidateRequest{ProjectId: processProject, DraftId: draft.GetDraftId(),
 		Gate: "VOICE-01"}, &gate)
-	assertGate(t, gate.GetGateReport(), 3, "narrative ledger")
+	assertGate(t, gate.GetGateReport(), 3, "VOICE-01", "narrative ledger")
 	writeLiveProcessContext(t, contextDir, state, &draft, clean, "dangling")
 	for _, live := range []string{"I-01", "I-03"} {
 		owner.call("cinema_gate_validate", &pb.GateValidateRequest{ProjectId: processProject, DraftId: draft.GetDraftId(),
 			Gate: live}, &gate)
-		assertGate(t, gate.GetGateReport(), 2, live)
+		assertGate(t, gate.GetGateReport(), 2, live, "")
 	}
 	writeLiveProcessContext(t, contextDir, state, &draft, clean, "ambiguous")
 	for _, live := range []string{"I-01", "I-03", "VOICE-01"} {
 		owner.call("cinema_gate_validate", &pb.GateValidateRequest{ProjectId: processProject, DraftId: draft.GetDraftId(),
 			Gate: live}, &gate)
-		assertGate(t, gate.GetGateReport(), 3, live)
+		assertGate(t, gate.GetGateReport(), 3, live, "")
 	}
+	testVoiceProcessGates(t, owner, root, state)
 
 	var canon pb.QueryLedgerResponse
 	owner.call("cinema_canon_query", &pb.QueryLedgerRequest{ProjectId: processProject, Query: "latch"}, &canon)
@@ -308,7 +309,7 @@ func TestMCPProcesses(t *testing.T) {
 	verifyProvenance(t, &provenance, review.GetJournalEntrySha256())
 	var ledger pb.LedgerCheckResult
 	owner.call("cinema_ledger_check", &pb.LedgerCheckRequest{ProjectId: processProject}, &ledger)
-	assertGate(t, ledger.GetGateReport(), 0, "I-07")
+	assertGate(t, ledger.GetGateReport(), 0, "I-07", "")
 
 	time.Sleep(time.Until(approvalExpiry))
 	critic.reject("cinema_packet_read", read, "I10_BLOCKED")
@@ -338,7 +339,7 @@ func TestMCPProcesses(t *testing.T) {
 		ProjectId: processProject, Format: pb.DraftFormat_DRAFT_FORMAT_FDX,
 		Source: fdx.GetArtifact(), PrivacyMode: exportReq.PrivacyMode,
 	}, &alternate)
-	assertGate(t, alternate.GetGateReport(), 0, "")
+	assertGate(t, alternate.GetGateReport(), 0, "", "")
 	wrongDraft := proto.CloneOf(exportReq)
 	wrongDraft.DraftId = alternate.GetDraftId()
 	var fromFDX pb.ExportResponse
@@ -356,7 +357,7 @@ func TestMCPProcesses(t *testing.T) {
 	owner.call("cinema_draft_submit", &pb.SubmitDraftRequest{
 		ProjectId: second.ProjectId, Format: submit.Format, Source: clean, PrivacyMode: second.PrivacyMode,
 	}, &secondDraft)
-	assertGate(t, secondDraft.GetGateReport(), 0, "")
+	assertGate(t, secondDraft.GetGateReport(), 0, "", "")
 	otherProject := proto.CloneOf(exportReq)
 	otherProject.ProjectId = second.ProjectId
 	otherProject.DraftId = secondDraft.GetDraftId()
@@ -706,18 +707,512 @@ func readFountainFixture(t *testing.T, repo, name string) []byte {
 	return raw
 }
 
-func assertGate(t *testing.T, report *pb.GateReport, exit uint32, marker string) {
+func assertGate(t *testing.T, report *pb.GateReport, exit uint32, ruleID, messageSubstring string) {
 	t.Helper()
 	if report == nil || report.GetProcessExitCode() != exit {
 		t.Fatalf("expected gate exit %d, got %v", exit, report)
 	}
-	if marker != "" {
+	var expectedStatus pb.CheckStatus
+	switch exit {
+	case 0:
+		expectedStatus = pb.CheckStatus_CHECK_STATUS_PASS
+	case 2:
+		expectedStatus = pb.CheckStatus_CHECK_STATUS_FAIL
+	case 3:
+		expectedStatus = pb.CheckStatus_CHECK_STATUS_BLOCKED
+	default:
+		t.Fatalf("unsupported gate exit code %d", exit)
+	}
+	if ruleID != "CONTEXT_INVALID" {
 		for _, check := range report.GetChecks() {
-			if check.GetRuleId() == marker || strings.Contains(check.GetMessage(), marker) {
-				return
+			if check.GetRuleId() == "CONTEXT_INVALID" {
+				t.Fatalf("unexpected CONTEXT_INVALID check in gate report: %v", report)
 			}
 		}
-		t.Fatalf("gate result missing %q: %v", marker, report)
+	}
+	if ruleID == "" {
+		return
+	}
+	for _, check := range report.GetChecks() {
+		if check.GetRuleId() == ruleID &&
+			check.GetStatus() == expectedStatus &&
+			(messageSubstring == "" || strings.Contains(check.GetMessage(), messageSubstring)) {
+			return
+		}
+	}
+	t.Fatalf("gate result exit=%d missing rule=%q status=%s message~=%q: %v",
+		exit, ruleID, expectedStatus, messageSubstring, report)
+}
+
+func testVoiceProcessGates(t *testing.T, owner processTools, root, state string) {
+	t.Helper()
+	const voiceProject = "PRJ-MCP-VOICE"
+	var session pb.ProjectInitResult
+	owner.call("cinema_project_init", &pb.ProjectInitRequest{
+		ProjectId: voiceProject, PrivacyMode: pb.PrivacyMode_PRIVACY_MODE_SOVEREIGN,
+	}, &session)
+	defer owner.call("cinema_session_close", &pb.SessionCloseRequest{
+		ProjectId: voiceProject, SessionId: session.GetSessionId(),
+	}, &pb.SessionCloseResult{})
+
+	source, headings, actions, dialogues := buildVoiceProcessScript()
+	var draft pb.SubmitDraftResponse
+	owner.call("cinema_draft_submit", &pb.SubmitDraftRequest{
+		ProjectId: voiceProject, Format: pb.DraftFormat_DRAFT_FORMAT_FOUNTAIN,
+		PrivacyMode: pb.PrivacyMode_PRIVACY_MODE_SOVEREIGN, Source: source,
+	}, &draft)
+	assertGate(t, draft.GetGateReport(), 0, "", "")
+
+	contextDir := filepath.Join(root, "projects", voiceProject, ".cinema-council")
+	if err := os.MkdirAll(contextDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name      string
+		wrongA    int
+		wrongB    int
+		exit      uint32
+		substring string
+	}{
+		{"pass", 0, 0, 0, "satisfies VOICE-01 thresholds"},
+		{"fail", 0, 5, 2, "does not satisfy VOICE-01 thresholds"},
+	} {
+		writeVoiceProcessContext(t, voiceProject, contextDir, state, &draft, source, headings, actions, dialogues, tc.wrongA, tc.wrongB)
+		var gate pb.RunGatesResponse
+		owner.call("cinema_gate_validate", &pb.GateValidateRequest{
+			ProjectId: voiceProject, DraftId: draft.GetDraftId(), Gate: "VOICE-01",
+		}, &gate)
+		assertGate(t, gate.GetGateReport(), tc.exit, "VOICE-01", tc.substring)
+		assertNoVoiceLeakage(t, gate.GetGateReport())
+	}
+}
+
+type voiceProcessSpan struct {
+	lineStart int
+	lineEnd   int
+	byteStart int
+	byteEnd   int
+}
+
+func (s voiceProcessSpan) id() string {
+	return fmt.Sprintf("L%d-L%d@%d:%d", s.lineStart, s.lineEnd, s.byteStart, s.byteEnd)
+}
+
+func buildVoiceProcessScript() ([]byte, []voiceProcessSpan, []voiceProcessSpan, []voiceProcessSpan) {
+	headingText := []string{"INT. LOCKER ROOM - NIGHT", "INT. FOYER - DAY", "INT. OFFICE - DAY"}
+	actionText := [][2]string{
+		{"Isha opens the locker.", "She takes the photograph."},
+		{"Isha tests the keypad.", "The display goes black."},
+		{"Isha reads the code.", "She buries the paper."},
+	}
+	var buf strings.Builder
+	var headings, actions, dialogues []voiceProcessSpan
+	lineNo := 1
+	push := func(text string) voiceProcessSpan {
+		startByte := buf.Len()
+		startLine := lineNo
+		buf.WriteString(text)
+		endByte := buf.Len()
+		buf.WriteString("\n")
+		lineNo++
+		return voiceProcessSpan{lineStart: startLine, lineEnd: lineNo - 1, byteStart: startByte, byteEnd: endByte}
+	}
+	blank := func() {
+		buf.WriteString("\n")
+		lineNo++
+	}
+	for scene := 0; scene < 3; scene++ {
+		headings = append(headings, push(headingText[scene]))
+		blank()
+		actions = append(actions, push(actionText[scene][0]))
+		blank()
+		start := scene*6 + 1
+		count := 6
+		if scene == 2 {
+			count = 8
+		}
+		for index := start; index < start+count; index++ {
+			if index%2 == 1 {
+				push("ISHA")
+				dialogues = append(dialogues, push(fmt.Sprintf("Isha offers clue %02d to Ravi.", index)))
+			} else {
+				push("RAVI")
+				dialogues = append(dialogues, push(fmt.Sprintf("Ravi answers clue %02d to Isha.", index)))
+			}
+			blank()
+		}
+		actions = append(actions, push(actionText[scene][1]))
+		blank()
+	}
+	return []byte(buf.String()), headings, actions, dialogues
+}
+
+func writeVoiceProcessContext(
+	t *testing.T,
+	projectID, contextDir, state string,
+	draft *pb.SubmitDraftResponse,
+	source []byte,
+	headings, actions, dialogues []voiceProcessSpan,
+	wrongA, wrongB int,
+) {
+	t.Helper()
+	const (
+		at    = "2026-11-22T00:00:00Z"
+		later = "2026-11-23T00:00:00Z"
+	)
+	frozenOrder := [20]struct {
+		sampleID string
+		alias    string
+		lineIdx  int
+		masked   string
+	}{
+		{"V01", "B", 15, "[…] offers clue 15 to […]."},
+		{"V02", "B", 5, "[…] offers clue 05 to […]."},
+		{"V03", "B", 13, "[…] offers clue 13 to […]."},
+		{"V04", "B", 1, "[…] offers clue 01 to […]."},
+		{"V05", "B", 17, "[…] offers clue 17 to […]."},
+		{"V06", "A", 16, "[…] answers clue 16 to […]."},
+		{"V07", "B", 19, "[…] offers clue 19 to […]."},
+		{"V08", "A", 10, "[…] answers clue 10 to […]."},
+		{"V09", "B", 7, "[…] offers clue 07 to […]."},
+		{"V10", "A", 4, "[…] answers clue 04 to […]."},
+		{"V11", "A", 8, "[…] answers clue 08 to […]."},
+		{"V12", "A", 14, "[…] answers clue 14 to […]."},
+		{"V13", "B", 11, "[…] offers clue 11 to […]."},
+		{"V14", "A", 18, "[…] answers clue 18 to […]."},
+		{"V15", "B", 3, "[…] offers clue 03 to […]."},
+		{"V16", "A", 20, "[…] answers clue 20 to […]."},
+		{"V17", "A", 2, "[…] answers clue 02 to […]."},
+		{"V18", "A", 12, "[…] answers clue 12 to […]."},
+		{"V19", "B", 9, "[…] offers clue 09 to […]."},
+		{"V20", "A", 6, "[…] answers clue 06 to […]."},
+	}
+	root := filepath.Dir(contextDir)
+	writeRaw := func(name string, raw []byte) string {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(root, name), raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return digestHex(raw)
+	}
+	encode := func(v any) []byte {
+		t.Helper()
+		raw, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	var records []map[string]string
+	var trusted []map[string]string
+	addJSON := func(name string, v any) {
+		raw := encode(v)
+		sha := writeRaw(name, raw)
+		records = append(records, map[string]string{"path": name, "content_sha256": sha})
+	}
+	mkPtr := func(env map[string]any) map[string]any {
+		return map[string]any{
+			"project_id":                 env["project_id"],
+			"artifact_id":                env["artifact_id"],
+			"revision_id":                env["revision_id"],
+			"content_sha256":             env["content_sha256"],
+			"dependency_manifest_sha256": env["dependency_manifest_sha256"],
+		}
+	}
+	mkEnv := func(artifactID, revisionID, kind, contentPath, mediaType string, content []byte, deps any) map[string]any {
+		return map[string]any{
+			"schema_version": "1.1.0", "project_id": projectID, "format": "feature",
+			"artifact_id": artifactID, "revision_id": revisionID, "kind": kind,
+			"content_path": contentPath, "media_type": mediaType,
+			"content_sha256":             digestHex(content),
+			"dependency_manifest_sha256": digestHex(encode(deps)),
+			"lifecycle_state":            "DRAFT", "dependencies": deps,
+			"creator": map[string]any{
+				"seat": 0, "model": "Kimi-K3.1-Pro", "provider": "qoder_hosted",
+				"correlation_group": "moonshot-kimi", "run_id": "RUN-VOICE",
+				"host": "qoder_desktop", "skills": []string{},
+			},
+			"created_at": at, "provenance": []string{}, "rights_refs": []string{},
+			"approval_refs": []string{}, "data_classification": "INTERNAL",
+			"permitted_providers": []string{"local_only"},
+			"retention":             map[string]any{"policy_id": "POL-VOICE", "delete_after": nil},
+			"validation_report_ref": nil,
+		}
+	}
+	addEvidence := func(name, id, kind string, subject map[string]any, details map[string]any) {
+		evd := map[string]any{
+			"record_type": "runtime_evidence", "schema_version": "1.1.0", "project_id": projectID,
+			"evidence_id": id, "kind": kind, "subject": subject,
+			"checked_at": at, "expires_at": later, "issuer_id": "ISS-01",
+			"verified": true, "details": details,
+		}
+		evd["content_sha256"] = digestHex(encode(evd))
+		raw := encode(evd)
+		sha := writeRaw(name, raw)
+		records = append(records, map[string]string{"path": name, "content_sha256": sha})
+		trusted = append(trusted, map[string]string{
+			"project_id": projectID, "evidence_id": id, "issuer_id": "ISS-01", "content_sha256": sha,
+		})
+	}
+	mkApproval := func(id, typ string, subject map[string]any, ops []string, evdID string) map[string]any {
+		return map[string]any{
+			"record_type": "approval", "schema_version": "1.1.0", "project_id": projectID,
+			"approval_id": id, "approval_type": typ, "subject": subject,
+			"approver":       map[string]any{"approver_type": "human", "human_id": "HUM-01", "authority": "founder"},
+			"status":         "ACTIVE", "issued_at": at, "expires_at": later,
+			"scope":          map[string]any{"format": "feature", "operations": ops, "artifact_ids": []any{subject["artifact_id"]}},
+			"policy_version": "1.1.0", "evidence_refs": []string{evdID},
+			"decision_reason": "Voice process test lock", "revocation": nil, "cost_terms": nil,
+		}
+	}
+
+	writeRaw("voice-script.fountain", source)
+	scriptEnv := mkEnv(draft.GetDraftId(), "REV-SCRIPT", "script", "voice-script.fountain", "text/plain", source, []any{})
+	scriptEnv["lifecycle_state"] = "LOCKED"
+	scriptEnv["approval_refs"] = []string{"APR-SCRIPT"}
+	scriptRef := mkPtr(scriptEnv)
+	scriptEnv["validation_report_ref"] = scriptRef
+	addJSON("script-env.json", scriptEnv)
+	addJSON("APR-SCRIPT.json", mkApproval("APR-SCRIPT", "script_lock", scriptRef, []string{"lock"}, "EVD-APR-SCRIPT"))
+	addEvidence("EVD-APR-SCRIPT.json", "EVD-APR-SCRIPT", "human_authentication", scriptRef,
+		map[string]any{"human_id": "HUM-01", "authority": "founder", "signer_key_id": "KEY-APR-SCRIPT", "authentication_method": "Process test pin"})
+
+	visualRaw := []byte("{}")
+	writeRaw("ART-VISUAL-content.json", visualRaw)
+	visualEnv := mkEnv("ART-VISUAL", "REV-VISUAL", "canon_asset", "ART-VISUAL-content.json", "application/json", visualRaw, []any{})
+	visualEnv["lifecycle_state"] = "LOCKED"
+	visualEnv["approval_refs"] = []string{"APR-VISUAL"}
+	visualRef := mkPtr(visualEnv)
+	visualEnv["validation_report_ref"] = visualRef
+	addJSON("ART-VISUAL.json", visualEnv)
+	addJSON("APR-VISUAL.json", mkApproval("APR-VISUAL", "visual_canon_lock", visualRef, []string{"lock"}, "EVD-APR-VISUAL"))
+	addEvidence("EVD-APR-VISUAL.json", "EVD-APR-VISUAL", "human_authentication", visualRef,
+		map[string]any{"human_id": "HUM-01", "authority": "founder", "signer_key_id": "KEY-APR-VISUAL", "authentication_method": "Process test pin"})
+
+	var bibleScenes, bibleEvents []map[string]any
+	for i := 0; i < 3; i++ {
+		sid := fmt.Sprintf("SCN-0%d", i+1)
+		bibleScenes = append(bibleScenes, map[string]any{
+			"scene_id": sid, "scene_number": fmt.Sprintf("%d", i+1), "presentation_order": 2 - i,
+			"timeline_id": "TL-01", "story_day_id": "DAY-01", "location_id": "LOC-01",
+			"character_ids": []string{"CHR-01"}, "shot_ids": []string{},
+			"script_span": map[string]any{
+				"path": "voice-script.fountain", "scene_id": sid,
+				"start_line": headings[i].lineStart, "end_line": actions[2*i+1].lineEnd,
+				"start_page": nil, "end_page": nil,
+			},
+			"facts": []any{}, "information_states": []any{},
+		})
+		bibleEvents = append(bibleEvents, map[string]any{
+			"event_id": fmt.Sprintf("EVT-0%d", i+1), "scene_id": sid, "story_day_id": "DAY-01",
+			"chronological_order": i + 1, "description": "A recorded event",
+		})
+	}
+	bibleBody := map[string]any{
+		"schema_version": "1.1.0", "project_id": projectID, "format": "feature",
+		"bible_id": "BIB-01", "revision_id": "REV-BIBLE", "status": "LOCKED", "script_revision": scriptRef,
+		"track_policy": map[string]any{"physical": "IN_SCOPE", "ai": "OUT_OF_SCOPE", "generation_authorized": false},
+		"world_rules":  []any{},
+		"timelines": []map[string]any{{
+			"timeline_id": "TL-01", "label": "Main", "time_basis": "relative_story",
+			"story_days": []map[string]any{{"day_id": "DAY-01", "label": "First", "ordinal": 1}},
+			"events":     bibleEvents,
+		}},
+		"causality_edges": []any{}, "scenes": bibleScenes,
+		"characters": []map[string]any{{
+			"character_id": "CHR-01", "canonical_name": "CHR-01", "subject_type": "FICTIONAL",
+			"drama": map[string]any{"want": "Find truth", "need": "Trust", "stakes": "Friendship", "opposition_ids": []string{}, "arc": "Growth", "relationship_ids": []string{}},
+			"psychology": map[string]any{"values": []string{}, "belief": "Trust", "pressure_choices": []string{}, "evidence_ids": []string{}, "invented_diagnosis": false},
+			"voice": map[string]any{"register": "Quiet", "cadence": "Even", "lexicon": []string{}, "subtext_tactics": []string{}, "pronunciation": []string{}, "voice_rights_ids": []string{}},
+			"visual": map[string]any{"silhouette": "Upright", "physical_details": []string{}, "palette": []string{}, "hair_makeup": "Natural", "immutable_traits": []string{}, "permitted_variations": []string{}},
+			"casting": map[string]any{"age_range": map[string]int{"minimum": 18, "maximum": 35}, "performance_requirements": []string{}, "language_dialect": []string{}, "physical_vocal_requirements": []string{}, "accessibility": []string{}, "intimacy_stunt_boundaries": []string{}, "availability_ids": []string{}},
+			"likeness_consent_status": "NOT_REQUIRED", "rights_record_ids": []string{}, "ai_turnaround_anchors": []any{},
+		}},
+		"wardrobe": []any{}, "props": []any{},
+		"locations": []map[string]any{{
+			"location_id": "LOC-01", "name": "Room",
+			"physical": map[string]any{"interior_exterior": "INT", "dimensions_m": []int{3, 3, 3}, "power_spec": "Test only", "acoustic_constraints": []string{}, "accessibility": []string{}, "permits_rights_ids": []string{}, "hazards": []string{}, "capacity": 2, "timezone": "UTC"},
+			"ai":       map[string]any{"environment_anchors": []string{}, "lighting_anchors": []string{}, "geography": "Room", "immutable_features": []string{}, "lighting_states": []string{}, "lock_prompt": "Keep room"},
+		}},
+		"storyboards": []any{}, "animatic_keyframes": []any{}, "rights_record_ids": []string{},
+		"approval_ids": []string{"APR-SCRIPT", "APR-VISUAL", "APR-SAFETY"},
+		"documentary":  nil, "stage": nil, "commercial": nil,
+		"continuity_exports": []any{}, "drift_audits": []any{}, "audio_certifications": []any{}, "generation_requests": []any{},
+	}
+	bibleRaw := encode(bibleBody)
+	writeRaw("ART-BIBLE.json", bibleRaw)
+	bibleDeps := []map[string]any{{"edge": "REFERENCES", "target": visualRef, "invalidation_policy": "REVALIDATE_REFERENCE"}}
+	bibleEnv := mkEnv("ART-BIBLE", "REV-BIBLE", "production_bible", "ART-BIBLE.json", "application/json", bibleRaw, bibleDeps)
+	bibleEnv["approval_refs"] = []string{"APR-SAFETY"}
+	bibleRef := mkPtr(bibleEnv)
+	addJSON("ART-BIBLE-env.json", bibleEnv)
+	addJSON("APR-SAFETY.json", mkApproval("APR-SAFETY", "physical_safety_legal_clearance", bibleRef, []string{"physical_production"}, "EVD-APR-SAFETY"))
+	addEvidence("EVD-APR-SAFETY.json", "EVD-APR-SAFETY", "human_authentication", bibleRef,
+		map[string]any{"human_id": "HUM-01", "authority": "founder", "authentication_method": "Process test pin"})
+	for _, dept := range []string{"production", "script", "camera", "lighting", "sound", "art", "costume", "safety", "legal"} {
+		evdID := "EVD-" + dept
+		addEvidence(evdID+".json", evdID, "department_review", bibleRef, map[string]any{"department": dept, "status": "APPROVED"})
+	}
+
+	contractBody := map[string]any{
+		"narrative": map[string]any{
+			"required_beats": []map[string]any{{"id": "Payoff", "prerequisites": []string{}, "outcome_event": "Open", "scene_id": "S1"}},
+			"optional_beats": []map[string]any{{"id": "Seed", "prerequisites": []string{}, "outcome_event": "Learn", "scene_id": "S3"}},
+			"initial_states": []any{},
+			"voice": map[string]any{
+				"seed": 42,
+				"principals": []map[string]any{
+					{"speaker": "Isha", "profile": "Isha measures each promise before acting."},
+					{"speaker": "Ravi", "profile": "Ravi answers with a precise challenge."},
+				},
+				"answer_key_custodian": map[string]any{"human_id": "HUM-CUSTODIAN", "signer_key_id": "KEY-CUSTODIAN"},
+			},
+			"motivated_goal_changes": []any{},
+		},
+	}
+	contractRaw := encode(contractBody)
+	writeRaw("ART-CONTRACT-content.json", contractRaw)
+	contractEnv := mkEnv("ART-CONTRACT", "REV-CONTRACT", "story_contract", "ART-CONTRACT-content.json", "application/json", contractRaw, []any{})
+	contractEnv["lifecycle_state"] = "LOCKED"
+	contractEnv["approval_refs"] = []string{"APR-CONTRACT"}
+	contractRef := mkPtr(contractEnv)
+	contractEnv["validation_report_ref"] = contractRef
+	addJSON("ART-CONTRACT.json", contractEnv)
+	addJSON("APR-CONTRACT.json", mkApproval("APR-CONTRACT", "story_contract_lock", contractRef, []string{"lock"}, "EVD-APR-CONTRACT"))
+	addEvidence("EVD-APR-CONTRACT.json", "EVD-APR-CONTRACT", "human_authentication", contractRef,
+		map[string]any{"human_id": "HUM-01", "authority": "founder", "signer_key_id": "KEY-APR-CONTRACT", "authentication_method": "Process test pin"})
+	addEvidence("EVD-CUSTODY.json", "EVD-CUSTODY", "human_authentication", contractRef,
+		map[string]any{"human_id": "HUM-CUSTODIAN", "authority": "founder", "signer_key_id": "KEY-CUSTODIAN", "authentication_method": "Process custody pin"})
+
+	spanObj := func(s voiceProcessSpan) map[string]any {
+		return map[string]any{"script": scriptRef, "first_line": s.lineStart, "last_line": s.lineEnd, "element_id": s.id()}
+	}
+	var scenes, lines []map[string]any
+	for i := 0; i < 3; i++ {
+		scenes = append(scenes, map[string]any{"id": fmt.Sprintf("S%d", i+1), "presentation": i + 1, "timeline": "Main", "span": spanObj(headings[i])})
+	}
+	for i, d := range dialogues {
+		sceneNum := 1
+		if i >= 12 {
+			sceneNum = 3
+		} else if i >= 6 {
+			sceneNum = 2
+		}
+		speaker, recipient := "Isha", "Ravi"
+		if (i+1)%2 == 0 {
+			speaker, recipient = "Ravi", "Isha"
+		}
+		lines = append(lines, map[string]any{
+			"id": fmt.Sprintf("D%02d", i+1), "speaker": speaker, "recipient": recipient,
+			"scene_id": fmt.Sprintf("S%d", sceneNum), "span": spanObj(d),
+			"tactic": "Press", "stated_goal": "Goal", "hidden_goal": nil,
+		})
+	}
+	openEv := map[string]any{"id": "Open", "scene_id": "S1", "timeline": "Main", "story_tick": 30, "within_tick": 0, "world": "objective", "span": spanObj(actions[0])}
+	revealEv := map[string]any{"id": "Reveal", "scene_id": "S2", "timeline": "Main", "story_tick": 10, "within_tick": 0, "world": "objective", "span": spanObj(actions[2])}
+	learnEv := map[string]any{"id": "Learn", "scene_id": "S3", "timeline": "Main", "story_tick": 20, "within_tick": 0, "world": "objective", "span": spanObj(actions[4])}
+	ledgerBody := map[string]any{
+		"v": 1, "project_id": projectID, "script": scriptRef, "contract": contractRef, "bible": bibleRef,
+		"scenes": scenes, "events": []map[string]any{openEv, revealEv, learnEv},
+		"edges": []map[string]any{{"from_event": "Open", "to_event": "Reveal", "kind": "reveals_to_audience"}},
+		"states": []map[string]any{
+			{"event_id": "Open", "actor": "Isha", "fact": "LockerCode", "op": "use", "goal_id": nil, "span": spanObj(actions[0])},
+			{"event_id": "Learn", "actor": "Isha", "fact": "LockerCode", "op": "learn", "goal_id": nil, "span": spanObj(actions[4])},
+		},
+		"beats": []map[string]any{{"id": "Payoff", "prerequisites": []string{}, "outcome_event": "Open", "scene_id": "S1", "contract_ref": contractRef, "required": true, "span": spanObj(actions[0])}},
+		"lines": lines, "exceptions": []any{},
+	}
+	ledgerRaw := encode(ledgerBody)
+	writeRaw("ART-LEDGER-content.json", ledgerRaw)
+	addJSON("ART-LEDGER.json", mkEnv("ART-LEDGER", "REV-LEDGER", "research", "ART-LEDGER-content.json", "application/json", ledgerRaw, []any{}))
+
+	scoringKey := make([]any, 20)
+	packetLines := make([]map[string]any, 20)
+	guesses := make([]string, 20)
+	for i, slot := range frozenOrder {
+		scoringKey[i] = []any{slot.alias, fmt.Sprintf("D%02d", slot.lineIdx), spanObj(dialogues[slot.lineIdx-1])}
+		packetLines[i] = map[string]any{"sample_id": slot.sampleID, "dialogue": slot.masked}
+		wrong := false
+		if slot.alias == "A" && wrongA > 0 {
+			wrongA--
+			wrong = true
+		} else if slot.alias == "B" && wrongB > 0 {
+			wrongB--
+			wrong = true
+		}
+		if wrong {
+			if slot.alias == "A" {
+				guesses[i] = "B"
+			} else {
+				guesses[i] = "A"
+			}
+		} else {
+			guesses[i] = slot.alias
+		}
+	}
+	selectionSHA := digestHex(encode(scoringKey))
+	packet := map[string]any{
+		"lines": packetLines,
+		"profiles": map[string]string{
+			"A": "[…] answers with a precise challenge.",
+			"B": "[…] measures each promise before acting.",
+		},
+		"selection_sha256": selectionSHA,
+	}
+	packetSHA := digestHex(encode(packet))
+	reviewBody := map[string]any{
+		"v": 1, "script": scriptRef, "contract": contractRef,
+		"sample_sha256": packetSHA, "guesses": guesses,
+		"reader":        map[string]any{"approver_type": "human", "human_id": "HUM-READER", "authority": "founder"},
+		"reader_key_id": "KEY-READER", "authentication_evidence_id": "EVD-READER",
+	}
+	reviewRaw := encode(reviewBody)
+	writeRaw("ART-REVIEW-content.json", reviewRaw)
+	reviewEnv := mkEnv("ART-REVIEW", "REV-REVIEW", "review", "ART-REVIEW-content.json", "application/json", reviewRaw, []any{})
+	addJSON("ART-REVIEW.json", reviewEnv)
+	addEvidence("EVD-READER.json", "EVD-READER", "human_authentication", mkPtr(reviewEnv),
+		map[string]any{"human_id": "HUM-READER", "authority": "founder", "signer_key_id": "KEY-READER", "authentication_method": "Process reader pin"})
+
+	ctxRaw := encode(map[string]any{
+		"schema_version": "1.1.0", "project_id": projectID, "decision_at": at,
+		"check_stage": "ADMISSION", "operation": "validate", "holder_run_id": nil,
+		"current_fencing_token": nil, "records": records, "graph_complete": true,
+		"requested_purpose": "local_authoring", "requested_medium": "text",
+		"requested_provider": "local_only", "requested_territory": "WORLDWIDE",
+		"retention_until": nil, "model_id": nil, "region": nil, "meter": nil,
+	})
+	if err := os.WriteFile(filepath.Join(contextDir, "context.json"), ctxRaw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	private := filepath.Join(state, ".cinema-council")
+	if err := os.MkdirAll(private, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	trustRaw := encode(map[string]any{
+		"schema_version": "1.1.0", "evidence": trusted,
+		"contexts": []map[string]string{{"project_id": projectID, "content_sha256": digestHex(ctxRaw)}},
+	})
+	if err := os.WriteFile(filepath.Join(private, "trusted-evidence.json"), trustRaw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func assertNoVoiceLeakage(t *testing.T, report *pb.GateReport) {
+	t.Helper()
+	raw, err := (protojson.MarshalOptions{UseProtoNames: true}).Marshal(report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lower := strings.ToLower(string(raw))
+	for _, forbidden := range []string{
+		"isha", "ravi", "answer_key", "scoring_key",
+		"isha offers clue", "ravi answers clue",
+		"hum-custodian", "key-custodian", "key-apr-contract",
+		"d01", "d15", "l60-l60",
+	} {
+		if strings.Contains(lower, forbidden) {
+			t.Fatalf("unexpected leakage of %q in VOICE-01 report: %s", forbidden, string(raw))
+		}
 	}
 }
 

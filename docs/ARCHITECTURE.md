@@ -749,6 +749,28 @@ returns process exit 2. Missing or ambiguous ledgers and reviews return exit 3.
 The default, `script`, and `preflight` forms are unchanged. Task 8B dispatch,
 production plan, and closure gates remain fail closed with BLOCKED.
 
+#### Deliberate defensive refinements
+
+Four tightenings go beyond the frozen oracle behavior while preserving fixture
+parity:
+
+- `H-02`: schema derived and structural nested pointer checks in I-01 preserve
+  the authenticated validation report candidate exception while rejecting
+  dangling or malformed nested revision pointers.
+- `H-03`: I-03 rejects stale, superseded, revoked, or tombstoned validation
+  reports and predecessor final manifests.
+- `M-01`: per schema logical field scoping isolates local narrative ledger IDs
+  such as `S1`, `Open`, and `Learn` from global kernel prefix checks. Schema
+  validated `/narrative` projections inside `story_contract` envelopes
+  (matching `narrative-ledger#/$defs/LockedNarrative`) use the same local
+  narrative domain scoping as standalone narrative ledgers, while keeping all
+  kernel checks active outside `/narrative`, on non conforming narrative
+  objects, and for exact revision pointers, authority slots, and participant
+  slots everywhere.
+- `M-06`: I-03 reconciles all effective invalidation report effects including
+  `stale_revisions`, `suspended_approval_ids`, `blocked_work_item_ids`,
+  `blocked_export_ids`, `rights_tombstone_id`, and `revalidation_required`.
+
 ## MCP Contract With 12 Tools
 
 Transport: stdio, plus Streamable HTTP on 127.0.0.1 (protocol 2026-07-28)

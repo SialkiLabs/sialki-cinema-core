@@ -68,14 +68,17 @@ closed sessions fail credential validation with `CAPABILITY_DENIED`.
    - `"i-01"` validates declarations, logical references, exact five field
      revision pointers, and external identifier exclusions. `"i-03"` evaluates
      every admitted revision and the current work graph, including disconnected
-     work cycles. Its maximum measured dependency depth is 64.
+     work cycles. Evidence reports `max_depth=64` as the maximum permitted
+     dependency depth, not the measured depth of each passing graph.
    - `"voice-01"` also requires exactly one schema valid narrative ledger bound
      to that script revision. A verified independent reader review must contain
      20 guesses and produce PASS or FAIL, with at least 16 correct overall and
      at least 6 correct for each principal for PASS. Missing evidence, unproven
      custody, dependent readers, and ambiguous reviews return process exit `3`.
-     Reports contain scores and digests only, never answer keys or unmasked
-     dialogue.
+     Standalone MCP `voice-01` reports only the sample digest and controlled
+     status message; internal score observations computed inside the narrative
+     evaluator are omitted from standalone MCP findings to preserve answer key
+     confidentiality, and answer keys or unmasked dialogue are never returned.
    - Interpret `gate_report` using `exit_code` and `process_exit_code`:
      `GATE_EXIT_CODE_PASS` (`0`), `GATE_EXIT_CODE_VALIDATION_FAIL` (`2`),
      `GATE_EXIT_CODE_BLOCKED` (`3`). Any `CHECK_STATUS_BLOCKED` finding forces

@@ -16,6 +16,68 @@ type RevisionMap = BTreeMap<Key, Value>;
 
 const RULE: &str = "I-03";
 const BAD_STATES: [&str; 4] = ["STALE", "SUPERSEDED", "REVOKED", "TOMBSTONED"];
+const MAX_GRAPH_STEPS: usize = 50_000;
+
+struct InvalidationState {
+    stale: BTreeSet<Key>,
+    revalidation_required: BTreeSet<Key>,
+    suspended_approvals: BTreeSet<String>,
+    blocked_work_items: BTreeSet<String>,
+    blocked_exports: BTreeSet<String>,
+    findings: Vec<Finding>,
+}
+
+struct GraphCache {
+    captured_digests: BTreeSet<String>,
+    report_results: BTreeMap<(Key, Key), Vec<Finding>>,
+    fresh_results: BTreeMap<(Key, bool), Vec<Finding>>,
+    fresh_active: BTreeSet<(Key, bool)>,
+    steps: usize,
+    budget_exceeded: bool,
+}
+
+impl GraphCache {
+    fn new(context: &DecisionContext) -> GraphCache {
+        let mut captured_digests: BTreeSet<String> = context.data()["records"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| entry["content_sha256"].as_str().map(str::to_string))
+            .collect();
+        for (_, record) in context.records() {
+            if let Some(digest) = record["content_sha256"].as_str() {
+                captured_digests.insert(digest.to_string());
+            }
+            if let Some(reference) = revision_pointer(&record) {
+                if let Some(raw) = context.content_bytes(&reference) {
+                    captured_digests.insert(sha256_bytes(raw));
+                }
+            }
+        }
+        GraphCache {
+            captured_digests,
+            report_results: BTreeMap::new(),
+            fresh_results: BTreeMap::new(),
+            fresh_active: BTreeSet::new(),
+            steps: 0,
+            budget_exceeded: false,
+        }
+    }
+
+    fn charge(&mut self) -> Result<(), Finding> {
+        self.steps += 1;
+        if self.steps > MAX_GRAPH_STEPS {
+            self.budget_exceeded = true;
+            Err(finding(
+                Status::Fail,
+                vec![format!("steps={}", self.steps)],
+                "Graph verification exceeded its aggregate step budget",
+            ))
+        } else {
+            Ok(())
+        }
+    }
+}
 
 fn finding(status: Status, evidence: Vec<String>, message: &str) -> Finding {
     Finding {
@@ -157,7 +219,7 @@ fn indexed_revisions(context: &DecisionContext, max_depth: usize) -> (RevisionMa
     (records, findings)
 }
 
-fn stale_revisions(context: &DecisionContext) -> Result<BTreeSet<Key>, String> {
+fn invalidation_state(context: &DecisionContext) -> Result<InvalidationState, String> {
     let records = context.records();
     let envelopes: Vec<&Value> = records
         .iter()
@@ -165,6 +227,11 @@ fn stale_revisions(context: &DecisionContext) -> Result<BTreeSet<Key>, String> {
         .filter(|record| record.get("kind").is_some() && record.get("artifact_id").is_some())
         .collect();
     let mut stale = BTreeSet::new();
+    let mut revalidation_required = BTreeSet::new();
+    let mut suspended_approvals = BTreeSet::new();
+    let mut blocked_work_items = BTreeSet::new();
+    let mut blocked_exports = BTreeSet::new();
+    let mut findings = Vec::new();
     let mut reverse: BTreeMap<Key, BTreeSet<Key>> = BTreeMap::new();
     for record in &envelopes {
         let key = revision_key(record).ok_or("Invalid envelope revision key")?;
@@ -177,39 +244,111 @@ fn stale_revisions(context: &DecisionContext) -> Result<BTreeSet<Key>, String> {
             if dependency["edge"] == json!("SUPERSEDES") {
                 stale.insert(target.clone());
             }
-            if dependency["invalidation_policy"] == json!("TRANSITIVE_STALE") {
+            if matches!(text(&dependency["edge"]), "DERIVES_FROM" | "CONTAINS")
+                || dependency["invalidation_policy"] == json!("TRANSITIVE_STALE")
+            {
                 reverse.entry(target).or_default().insert(key.clone());
             }
         }
     }
     let at = decision_time(text(&context.data()["decision_at"]))?;
+    let mut all_tombstones: BTreeMap<String, Key> = BTreeMap::new();
     for (_, record) in &records {
-        if record["record_type"] == json!("tombstone")
-            && decision_time(text(&record["issued_at"]))? <= at
-        {
-            stale.insert(revision_key(&record["subject"]).ok_or("Invalid tombstone subject")?);
+        if record["record_type"] == json!("tombstone") {
+            let subject_key =
+                revision_key(&record["subject"]).ok_or("Invalid tombstone subject")?;
+            if let Some(tombstone_id) = record["tombstone_id"].as_str() {
+                all_tombstones.insert(tombstone_id.to_string(), subject_key.clone());
+            }
+            if decision_time(text(&record["issued_at"]))? <= at {
+                stale.insert(subject_key);
+            }
         }
+    }
+    for (_, record) in &records {
         for report in record["invalidation_reports"]
             .as_array()
             .into_iter()
             .flatten()
         {
-            if decision_time(text(&report["at"]))? <= at {
-                stale.insert(
-                    revision_key(&report["changed_revision"]).ok_or("Invalid changed revision")?,
-                );
+            if decision_time(text(&report["at"]))? > at {
+                continue;
+            }
+            let needs_revalidation = report["revalidation_required"] == json!(true);
+            let changed_key =
+                revision_key(&report["changed_revision"]).ok_or("Invalid changed revision")?;
+            stale.insert(changed_key.clone());
+            if needs_revalidation {
+                revalidation_required.insert(changed_key);
+            }
+            for listed in report["stale_revisions"].as_array().into_iter().flatten() {
+                let listed_key =
+                    revision_key(listed).ok_or("Invalid invalidation stale revision")?;
+                stale.insert(listed_key.clone());
+                if needs_revalidation {
+                    revalidation_required.insert(listed_key);
+                }
+            }
+            for approval_id in report["suspended_approval_ids"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+            {
+                suspended_approvals.insert(approval_id.to_string());
+            }
+            for work_item_id in report["blocked_work_item_ids"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+            {
+                blocked_work_items.insert(work_item_id.to_string());
+            }
+            for export_id in report["blocked_export_ids"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+            {
+                blocked_exports.insert(export_id.to_string());
+            }
+            if let Some(tombstone_id) = report["rights_tombstone_id"].as_str() {
+                if let Some(subject_key) = all_tombstones.get(tombstone_id) {
+                    stale.insert(subject_key.clone());
+                    if needs_revalidation {
+                        revalidation_required.insert(subject_key.clone());
+                    }
+                } else {
+                    findings.push(finding(
+                        Status::Fail,
+                        vec![tombstone_id.to_string()],
+                        "Invalidation report references a missing rights tombstone",
+                    ));
+                }
             }
         }
     }
     let mut queue: VecDeque<Key> = stale.iter().cloned().collect();
     while let Some(key) = queue.pop_front() {
+        let propagate_revalidation = revalidation_required.contains(&key);
         for child in reverse.get(&key).into_iter().flatten() {
-            if stale.insert(child.clone()) {
+            let added_stale = stale.insert(child.clone());
+            let added_reval =
+                propagate_revalidation && revalidation_required.insert(child.clone());
+            if added_stale || added_reval {
                 queue.push_back(child.clone());
             }
         }
     }
-    Ok(stale)
+    Ok(InvalidationState {
+        stale,
+        revalidation_required,
+        suspended_approvals,
+        blocked_work_items,
+        blocked_exports,
+        findings,
+    })
 }
 
 fn sidecar_rules(kind: &str) -> BTreeSet<&'static str> {
@@ -226,7 +365,12 @@ fn sidecar_rules(kind: &str) -> BTreeSet<&'static str> {
     }
 }
 
-fn exact_output_report(body: &Value, subject: &Value, context: &DecisionContext) -> bool {
+fn exact_output_report(
+    body: &Value,
+    subject: &Value,
+    context: &DecisionContext,
+    captured: &BTreeSet<String>,
+) -> bool {
     if !context.graph_complete() || verify_report_integrity(body).is_err() {
         return false;
     }
@@ -301,22 +445,6 @@ fn exact_output_report(body: &Value, subject: &Value, context: &DecisionContext)
     }
 
     let data = context.data();
-    let mut captured: BTreeSet<String> = data["records"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|entry| entry["content_sha256"].as_str().map(str::to_string))
-        .collect();
-    for (_, record) in context.records() {
-        if let Some(digest) = record["content_sha256"].as_str() {
-            captured.insert(digest.to_string());
-        }
-        if let Some(reference) = revision_pointer(&record) {
-            if let Some(raw) = context.content_bytes(&reference) {
-                captured.insert(sha256_bytes(raw));
-            }
-        }
-    }
     if checks.iter().any(|check| {
         check["status"] != json!("PASS")
             || !check["evidence"].as_array().is_some_and(|evidence| {
@@ -352,7 +480,18 @@ fn check_exact_pass_report(
     reference: &Value,
     subject: &Value,
     context: &DecisionContext,
+    state: &InvalidationState,
+    cache: &mut GraphCache,
 ) -> Vec<Finding> {
+    if let Err(limit) = cache.charge() {
+        return vec![limit];
+    }
+    let cache_key = revision_key(reference).zip(revision_key(subject));
+    if let Some(ref pair) = cache_key {
+        if let Some(cached) = cache.report_results.get(pair) {
+            return cached.clone();
+        }
+    }
     let checks = check_revision_reference(
         reference,
         Some(context),
@@ -360,24 +499,37 @@ fn check_exact_pass_report(
         Some(&["validation_report"]),
         None,
     );
-    if !checks.is_empty() {
-        return checks;
-    }
-    let Some(body) = context.content_record(reference) else {
-        return vec![finding(
+    let result = if !checks.is_empty() {
+        checks
+    } else if revision_key(reference)
+        .is_some_and(|key| state.stale.contains(&key) || state.revalidation_required.contains(&key))
+    {
+        vec![finding(
+            Status::Fail,
+            vec![text(&reference["artifact_id"]).to_string()],
+            "Validation report revision is currently stale, superseded or revoked",
+        )]
+    } else if let Some(body) = context.content_record(reference) {
+        if !exact_output_report(&body, subject, context, &cache.captured_digests) {
+            vec![finding(
+                Status::Fail,
+                Vec::new(),
+                "Actual validation report lacks intact exact subject PASS, applicable coverage, captured evidence or valid clock",
+            )]
+        } else {
+            Vec::new()
+        }
+    } else {
+        vec![finding(
             Status::Blocked,
             Vec::new(),
             "Actual validation report bytes are unavailable",
-        )];
+        )]
     };
-    if !exact_output_report(&body, subject, context) {
-        return vec![finding(
-            Status::Fail,
-            Vec::new(),
-            "Actual validation report lacks intact exact subject PASS, applicable coverage, captured evidence or valid clock",
-        )];
+    if let Some(pair) = cache_key {
+        cache.report_results.insert(pair, result.clone());
     }
-    Vec::new()
+    result
 }
 
 fn rights_request(context: &DecisionContext) -> RightsRequest {
@@ -394,9 +546,13 @@ fn rights_request(context: &DecisionContext) -> RightsRequest {
 fn fresh_revision(
     record: &Value,
     context: &DecisionContext,
-    stale: &BTreeSet<Key>,
+    state: &InvalidationState,
+    cache: &mut GraphCache,
     required: bool,
 ) -> Vec<Finding> {
+    if let Err(limit) = cache.charge() {
+        return vec![limit];
+    }
     let Some(reference) = revision_pointer(record) else {
         return vec![finding(
             Status::Fail,
@@ -404,7 +560,47 @@ fn fresh_revision(
             "Fresh revision lacks an exact pointer",
         )];
     };
-    if revision_key(&reference).is_some_and(|key| stale.contains(&key)) {
+    let Some(rev_key) = revision_key(&reference) else {
+        return vec![finding(
+            Status::Fail,
+            Vec::new(),
+            "Fresh revision lacks an exact key",
+        )];
+    };
+    let cache_key = (rev_key.clone(), required);
+    if let Some(cached) = cache.fresh_results.get(&cache_key) {
+        return cached.clone();
+    }
+    if !cache.fresh_active.insert(cache_key.clone()) {
+        return vec![finding(
+            Status::Fail,
+            vec![text(&record["artifact_id"]).to_string()],
+            "Revision freshness check encountered a dependency cycle",
+        )];
+    }
+    let result = evaluate_fresh_revision(record, &reference, &rev_key, context, state, cache, required);
+    cache.fresh_active.remove(&cache_key);
+    cache.fresh_results.insert(cache_key, result.clone());
+    result
+}
+
+fn evaluate_fresh_revision(
+    record: &Value,
+    reference: &Value,
+    rev_key: &Key,
+    context: &DecisionContext,
+    state: &InvalidationState,
+    cache: &mut GraphCache,
+    required: bool,
+) -> Vec<Finding> {
+    if state.revalidation_required.contains(rev_key) {
+        return vec![finding(
+            Status::Fail,
+            vec![text(&record["artifact_id"]).to_string()],
+            "Required or referenced revision requires revalidation after an effective invalidation report",
+        )];
+    }
+    if state.stale.contains(rev_key) {
         return vec![finding(
             Status::Fail,
             vec![text(&record["artifact_id"]).to_string()],
@@ -429,17 +625,30 @@ fn fresh_revision(
         }
         findings.extend(check_exact_pass_report(
             &record["validation_report_ref"],
-            &reference,
+            reference,
             context,
+            state,
+            cache,
         ));
     } else if record["media_type"] == json!("application/json") {
-        if let Some(content) = context.content_record(&reference) {
+        if let Some(content) = context.content_record(reference) {
             match text(&content["record_type"]) {
-                "approval" => findings.extend(
-                    check_human_approval(Some(&content), None, None, Some(context), None)
-                        .into_iter()
-                        .filter_map(remap),
-                ),
+                "approval" => {
+                    if let Some(approval_id) = content["approval_id"].as_str() {
+                        if state.suspended_approvals.contains(approval_id) {
+                            findings.push(finding(
+                                Status::Fail,
+                                vec![approval_id.to_string()],
+                                "Parent approval is suspended by an effective invalidation report",
+                            ));
+                        }
+                    }
+                    findings.extend(
+                        check_human_approval(Some(&content), None, None, Some(context), None)
+                            .into_iter()
+                            .filter_map(remap),
+                    );
+                }
                 "right" => findings.extend(
                     check_rights_clearance(Some(&content), &rights_request(context), Some(context))
                         .into_iter()
@@ -462,6 +671,14 @@ fn fresh_revision(
             ));
         }
         for identity in approvals.iter().filter_map(Value::as_str) {
+            if state.suspended_approvals.contains(identity) {
+                findings.push(finding(
+                    Status::Fail,
+                    vec![identity.to_string()],
+                    "Parent approval is suspended by an effective invalidation report",
+                ));
+                continue;
+            }
             let approval = context.record(identity);
             let Some(approval) = approval else {
                 findings.push(finding(
@@ -482,7 +699,7 @@ fn fresh_revision(
             findings.extend(
                 check_human_approval(
                     Some(&approval),
-                    Some(&reference),
+                    Some(reference),
                     None,
                     Some(context),
                     operation,
@@ -495,7 +712,12 @@ fn fresh_revision(
     findings
 }
 
-fn work_graph(context: &DecisionContext, stale: &BTreeSet<Key>, max_depth: usize) -> Vec<Finding> {
+fn work_graph(
+    context: &DecisionContext,
+    state: &InvalidationState,
+    cache: &mut GraphCache,
+    max_depth: usize,
+) -> Vec<Finding> {
     let records = context.records();
     let journals: Vec<Value> = records
         .into_iter()
@@ -534,6 +756,15 @@ fn work_graph(context: &DecisionContext, stale: &BTreeSet<Key>, max_depth: usize
             ));
         }
     }
+    let mut transitions_by_item: BTreeMap<&str, Vec<&Value>> = BTreeMap::new();
+    for event in head["transitions"].as_array().into_iter().flatten() {
+        if let Some(work_item_id) = event["work_item_id"].as_str() {
+            transitions_by_item
+                .entry(work_item_id)
+                .or_default()
+                .push(event);
+        }
+    }
     let adjacency: BTreeMap<String, BTreeSet<String>> = items
         .iter()
         .map(|(identity, item)| {
@@ -550,6 +781,19 @@ fn work_graph(context: &DecisionContext, stale: &BTreeSet<Key>, max_depth: usize
     findings.extend(check_dag(&adjacency, max_depth, RULE));
 
     for (identity, item) in &items {
+        if let Err(limit) = cache.charge() {
+            findings.push(limit);
+            return findings;
+        }
+        if state.blocked_work_items.contains(identity.as_str())
+            && matches!(text(&item["state"]), "READY" | "RUNNING" | "SUCCEEDED")
+        {
+            findings.push(finding(
+                Status::Fail,
+                vec![identity.clone()],
+                "Work item is blocked by an effective invalidation report",
+            ));
+        }
         if sha256_canonical(&item["input_revisions"]).ok().as_deref()
             != item["input_manifest_sha256"].as_str()
         {
@@ -560,6 +804,10 @@ fn work_graph(context: &DecisionContext, stale: &BTreeSet<Key>, max_depth: usize
             ));
         }
         for reference in item["input_revisions"].as_array().into_iter().flatten() {
+            if let Err(limit) = cache.charge() {
+                findings.push(limit);
+                return findings;
+            }
             findings.extend(check_revision_reference(
                 reference,
                 Some(context),
@@ -567,7 +815,7 @@ fn work_graph(context: &DecisionContext, stale: &BTreeSet<Key>, max_depth: usize
                 None,
                 None,
             ));
-            if revision_key(reference).is_some_and(|key| stale.contains(&key))
+            if revision_key(reference).is_some_and(|key| state.stale.contains(&key))
                 && matches!(text(&item["state"]), "READY" | "RUNNING" | "SUCCEEDED")
             {
                 findings.push(finding(
@@ -583,6 +831,17 @@ fn work_graph(context: &DecisionContext, stale: &BTreeSet<Key>, max_depth: usize
             .flatten()
             .filter_map(Value::as_str)
         {
+            if let Err(limit) = cache.charge() {
+                findings.push(limit);
+                return findings;
+            }
+            if state.blocked_work_items.contains(predecessor_id) {
+                findings.push(finding(
+                    Status::Fail,
+                    vec![identity.clone(), predecessor_id.to_string()],
+                    "Predecessor work item is blocked by an effective invalidation report",
+                ));
+            }
             let Some(predecessor) = items.get(predecessor_id) else {
                 continue;
             };
@@ -603,10 +862,38 @@ fn work_graph(context: &DecisionContext, stale: &BTreeSet<Key>, max_depth: usize
                 Some(&["handoff_manifest"]),
                 None,
             ));
+            if revision_key(final_reference).is_some_and(|key| state.stale.contains(&key)) {
+                findings.push(finding(
+                    Status::Fail,
+                    vec![
+                        predecessor_id.to_string(),
+                        text(&final_reference["artifact_id"]).to_string(),
+                    ],
+                    "Predecessor final manifest is currently stale, superseded or revoked",
+                ));
+            }
+            if state
+                .blocked_exports
+                .contains(text(&final_reference["artifact_id"]))
+                || state
+                    .blocked_exports
+                    .contains(text(&final_reference["revision_id"]))
+            {
+                findings.push(finding(
+                    Status::Fail,
+                    vec![
+                        predecessor_id.to_string(),
+                        text(&final_reference["artifact_id"]).to_string(),
+                    ],
+                    "Export artifact is blocked by an effective invalidation report",
+                ));
+            }
             findings.extend(check_exact_pass_report(
                 &completion["validator_report"],
                 final_reference,
                 context,
+                state,
+                cache,
             ));
             if let Some(manifest) = context.resolve_revision(final_reference) {
                 let targets: Vec<&Value> = manifest["dependencies"]
@@ -624,7 +911,7 @@ fn work_graph(context: &DecisionContext, stale: &BTreeSet<Key>, max_depth: usize
                     .flatten()
                     .any(|reference| {
                         !targets.contains(&reference)
-                            || revision_key(reference).is_some_and(|key| stale.contains(&key))
+                            || revision_key(reference).is_some_and(|key| state.stale.contains(&key))
                     })
                 {
                     findings.push(finding(
@@ -634,13 +921,10 @@ fn work_graph(context: &DecisionContext, stale: &BTreeSet<Key>, max_depth: usize
                     ));
                 }
             }
-            let events: Vec<&Value> = head["transitions"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|event| event["work_item_id"] == json!(predecessor_id))
-                .collect();
-            match events.last() {
+            let last_event = transitions_by_item
+                .get(predecessor_id)
+                .and_then(|events| events.last());
+            match last_event {
                 None => findings.push(finding(
                     Status::Blocked,
                     vec![predecessor_id.to_string()],
@@ -759,8 +1043,8 @@ fn check_graph_dependencies_at_depth(
         Some(_) => {}
     }
 
-    let stale = match stale_revisions(context) {
-        Ok(stale) => stale,
+    let state = match invalidation_state(context) {
+        Ok(state) => state,
         Err(error) => {
             findings.push(finding(
                 Status::Fail,
@@ -770,20 +1054,63 @@ fn check_graph_dependencies_at_depth(
             return findings;
         }
     };
+    findings.extend(state.findings.clone());
     if let Some(candidate) = &candidate {
-        if revision_key(candidate).is_some_and(|key| stale.contains(&key)) {
+        let candidate_key = revision_key(candidate);
+        if candidate_key
+            .as_ref()
+            .is_some_and(|key| state.revalidation_required.contains(key))
+        {
+            findings.push(finding(
+                Status::Fail,
+                vec![text(&candidate["artifact_id"]).to_string()],
+                "Candidate requires revalidation after an effective invalidation report",
+            ));
+        } else if candidate_key
+            .as_ref()
+            .is_some_and(|key| state.stale.contains(key))
+        {
             findings.push(finding(
                 Status::Fail,
                 vec![text(&candidate["artifact_id"]).to_string()],
                 "Candidate is not a current fresh revision",
             ));
         }
+        if state
+            .blocked_exports
+            .contains(text(&candidate["artifact_id"]))
+            || state
+                .blocked_exports
+                .contains(text(&candidate["revision_id"]))
+        {
+            findings.push(finding(
+                Status::Fail,
+                vec![text(&candidate["artifact_id"]).to_string()],
+                "Export artifact is blocked by an effective invalidation report",
+            ));
+        }
     }
-    for (key, record) in &records {
-        if stale.contains(key) {
+    let mut cache = GraphCache::new(context);
+    'outer: for (key, record) in &records {
+        if state.stale.contains(key) {
             continue;
         }
+        if matches!(text(&record["kind"]), "export_manifest" | "handoff_manifest")
+            && !BAD_STATES.contains(&text(&record["lifecycle_state"]))
+            && (state.blocked_exports.contains(text(&record["artifact_id"]))
+                || state.blocked_exports.contains(text(&record["revision_id"])))
+        {
+            findings.push(finding(
+                Status::Fail,
+                vec![text(&record["artifact_id"]).to_string()],
+                "Export artifact is blocked by an effective invalidation report",
+            ));
+        }
         for dependency in record["dependencies"].as_array().into_iter().flatten() {
+            if let Err(limit) = cache.charge() {
+                findings.push(limit);
+                break 'outer;
+            }
             if dependency["invalidation_policy"] == json!("AUDIT_ONLY") {
                 continue;
             }
@@ -793,13 +1120,19 @@ fn check_graph_dependencies_at_depth(
                 findings.extend(fresh_revision(
                     target,
                     context,
-                    &stale,
+                    &state,
+                    &mut cache,
                     matches!(text(&dependency["edge"]), "DERIVES_FROM" | "CONTAINS"),
                 ));
+                if cache.budget_exceeded {
+                    break 'outer;
+                }
             }
         }
     }
-    findings.extend(work_graph(context, &stale, max_depth));
+    if !cache.budget_exceeded {
+        findings.extend(work_graph(context, &state, &mut cache, max_depth));
+    }
     if findings.is_empty() {
         findings.push(finding(
             Status::Pass,

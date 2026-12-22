@@ -135,6 +135,102 @@ fn locked_parent(fixture: &mut IndexedFixture) -> Value {
     parent
 }
 
+fn has_finding(findings: &[Finding], message_contains: &str) -> bool {
+    findings
+        .iter()
+        .any(|row| row.status == Status::Fail && row.message.contains(message_contains))
+}
+
+fn journal_full(
+    fixture: &mut IndexedFixture,
+    items: Vec<Value>,
+    transitions: Vec<Value>,
+    reports: Vec<Value>,
+) -> Value {
+    let mut record = json!({
+        "schema_version": "1.1.0", "project_id": "PRJ-TEST", "journal_id": "JRN-01",
+        "sequence": 1, "previous_event_sha256": null, "event_sha256": "a".repeat(64),
+        "workflow_state": "INTAKE", "workflow_transitions": [], "work_items": items,
+        "transitions": transitions, "invalidation_reports": reports,
+    });
+    let mut body = record.as_object().unwrap().clone();
+    body.remove("event_sha256");
+    record["event_sha256"] = json!(sha256_canonical(&Value::Object(body)).unwrap());
+    fixture.add("journal.json", record.clone(), false);
+    record
+}
+
+fn succeeded_work(
+    fixture: &mut IndexedFixture,
+    input: &Value,
+    identity: &str,
+) -> (Value, Value, Value, Value) {
+    let manifest = add(
+        fixture,
+        &format!("ART-MAN-{}", &identity[4..]),
+        json!({}),
+        "handoff_manifest",
+        vec![edge(input, "DERIVES_FROM")],
+    );
+    let report = pass_report(fixture, &manifest, &format!("ART-RPT-{}", &identity[4..]));
+    let mut item = work(input, identity, Vec::new());
+    item["state"] = json!("SUCCEEDED");
+    item["attempt"] = json!(1);
+    item["completion"] = json!({
+        "final_manifest": pointer(&manifest),
+        "validator_report": pointer(&report),
+        "handoff": format!("manifest:{identity}"),
+        "handoff_token_count": 4,
+        "tokenizer_id": "host.v1",
+    });
+    let event = json!({
+        "transition_id": format!("TRN-{}", &identity[4..]),
+        "work_item_id": identity,
+        "from": "RUNNING",
+        "to": "SUCCEEDED",
+        "fencing_token": 1,
+        "at": WHEN,
+        "reason": "Completed fixture work",
+        "evidence_ref": pointer(&report),
+    });
+    (item, event, manifest, report)
+}
+
+fn tombstone_record(tombstone_id: &str, subject: &Value, issued_at: &str) -> Value {
+    json!({
+        "record_type": "tombstone",
+        "schema_version": "1.1.0",
+        "project_id": "PRJ-TEST",
+        "tombstone_id": tombstone_id,
+        "subject": subject,
+        "revoked_record_ids": ["RGT-01"],
+        "issued_at": issued_at,
+        "issued_by": {"approver_type": "human", "human_id": "HUM-01", "authority": "rights_authority"},
+        "reason": "Test rights revocation",
+        "deny_operations": ["read_for_use", "generate", "export", "publish", "train", "rag"],
+        "replica_ids": ["RPL-01"],
+        "acknowledged_replica_ids": [],
+        "deletion_state": "DENY_ACTIVE_PURGE_PENDING",
+        "purge_evidence_refs": [],
+    })
+}
+
+fn invalidation_entry(impact_id: &str, changed: &Value, cause: &str) -> Value {
+    json!({
+        "impact_id": impact_id,
+        "changed_revision": pointer(changed),
+        "successor_revision": null,
+        "cause": cause,
+        "at": WHEN,
+        "stale_revisions": [],
+        "suspended_approval_ids": [],
+        "blocked_work_item_ids": [],
+        "blocked_export_ids": [],
+        "rights_tombstone_id": null,
+        "revalidation_required": true,
+    })
+}
+
 fn verdict(findings: &[Finding]) -> &'static str {
     if findings.iter().any(|row| row.status == Status::Blocked) {
         "BLOCKED"
@@ -231,6 +327,20 @@ fn whole_graph_and_freshness_failures_are_rejected() {
         };
         let findings = check_graph_dependencies(&pointer(&child), &supplied, Some(&context));
         assert_eq!(verdict(&findings), "FAIL", "{mutation}: {findings:?}");
+        let expected_reason = match mutation {
+            "draft" => "not currently approved or locked",
+            "stale" => "Candidate is not a current fresh revision",
+            "missing" | "digest" => "Dangling, ambiguous or digest-mismatched",
+            "project" => "Cross-project reference is forbidden",
+            "duplicate" => "Duplicate or conflicting candidate graph edges",
+            "reference_revoked" => "currently stale, superseded or revoked",
+            "approval_suspended" => "Approval is not active or is revoked",
+            _ => unreachable!(),
+        };
+        assert!(
+            has_finding(&findings, expected_reason),
+            "{mutation}: expected '{expected_reason}', got {findings:?}"
+        );
     }
 }
 
@@ -378,4 +488,512 @@ fn dag_depth_boundary_is_64_edges() {
         };
         assert_eq!(actual, expected);
     }
+}
+
+#[test]
+fn stale_predecessor_final_manifest_is_rejected() {
+    let mut fixture = IndexedFixture::new();
+    let input = add(&mut fixture, "ART-INPUT", json!({}), "research", Vec::new());
+    let (prev, event, manifest, _report) = succeeded_work(&mut fixture, &input, "WRK-PREV");
+    let mut next_manifest = manifest.clone();
+    next_manifest["revision_id"] = json!("REV-MAN-NEXT");
+    next_manifest["dependencies"] = json!([edge(&manifest, "SUPERSEDES")]);
+    next_manifest["dependency_manifest_sha256"] =
+        json!(sha256_canonical(&next_manifest["dependencies"]).unwrap());
+    fixture.add("ART-MAN-PREV-V2.json", next_manifest, false);
+    let consumer = work(&input, "WRK-NEXT", vec!["WRK-PREV".to_string()]);
+    journal_full(&mut fixture, vec![prev, consumer], vec![event], Vec::new());
+    let context = fixture.load(true).unwrap();
+    let findings = check_graph_dependencies(&pointer(&input), &[], Some(&context));
+    assert_eq!(verdict(&findings), "FAIL", "{findings:?}");
+    assert!(
+        has_finding(
+            &findings,
+            "Predecessor final manifest is currently stale, superseded or revoked"
+        ),
+        "{findings:?}"
+    );
+}
+
+#[test]
+fn stale_predecessor_validator_report_is_rejected() {
+    let mut fixture = IndexedFixture::new();
+    let input = add(&mut fixture, "ART-INPUT", json!({}), "research", Vec::new());
+    let (prev, event, _manifest, report) = succeeded_work(&mut fixture, &input, "WRK-PREV");
+    let mut next_report = report.clone();
+    next_report["revision_id"] = json!("REV-RPT-NEXT");
+    next_report["dependencies"] = json!([edge(&report, "SUPERSEDES")]);
+    next_report["dependency_manifest_sha256"] =
+        json!(sha256_canonical(&next_report["dependencies"]).unwrap());
+    fixture.add("ART-RPT-PREV-V2.json", next_report, false);
+    let consumer = work(&input, "WRK-NEXT", vec!["WRK-PREV".to_string()]);
+    journal_full(&mut fixture, vec![prev, consumer], vec![event], Vec::new());
+    let context = fixture.load(true).unwrap();
+    let findings = check_graph_dependencies(&pointer(&input), &[], Some(&context));
+    assert_eq!(verdict(&findings), "FAIL", "{findings:?}");
+    assert!(
+        has_finding(
+            &findings,
+            "Validation report revision is currently stale, superseded or revoked"
+        ),
+        "{findings:?}"
+    );
+}
+
+#[test]
+fn stale_parent_validation_report_ref_is_rejected() {
+    let mut fixture = IndexedFixture::new();
+    let parent = locked_parent(&mut fixture);
+    let old_report = fixture
+        .load(true)
+        .unwrap()
+        .resolve_revision(&parent["validation_report_ref"])
+        .unwrap();
+    let mut next_report = old_report.clone();
+    next_report["revision_id"] = json!("REV-PREFLIGHT-V2");
+    next_report["dependencies"] = json!([edge(&old_report, "SUPERSEDES")]);
+    next_report["dependency_manifest_sha256"] =
+        json!(sha256_canonical(&next_report["dependencies"]).unwrap());
+    fixture.add("ART-PREFLIGHT-V2.json", next_report, false);
+    let child = add(
+        &mut fixture,
+        "ART-CHILD",
+        json!({}),
+        "research",
+        vec![edge(&parent, "DERIVES_FROM")],
+    );
+    let context = fixture.load(true).unwrap();
+    let findings = check_graph_dependencies(
+        &pointer(&child),
+        child["dependencies"].as_array().unwrap(),
+        Some(&context),
+    );
+    assert_eq!(verdict(&findings), "FAIL", "{findings:?}");
+    assert!(
+        has_finding(
+            &findings,
+            "Validation report revision is currently stale, superseded or revoked"
+        ),
+        "{findings:?}"
+    );
+}
+
+#[test]
+fn invalidation_report_stale_revisions_propagates_transitively() {
+    let mut fixture = IndexedFixture::new();
+    let unrelated = add(&mut fixture, "ART-OTHER", json!({}), "research", Vec::new());
+    let listed = add(&mut fixture, "ART-LISTED", json!({}), "research", Vec::new());
+    let derived = add(
+        &mut fixture,
+        "ART-DERIVED",
+        json!({}),
+        "research",
+        vec![edge(&listed, "DERIVES_FROM")],
+    );
+    let mut inv = invalidation_entry("IMP-01", &unrelated, "APPROVAL_EXPIRY");
+    inv["stale_revisions"] = json!([pointer(&listed)]);
+    journal_full(&mut fixture, Vec::new(), Vec::new(), vec![inv]);
+    let context = fixture.load(true).unwrap();
+    let findings = check_graph_dependencies(
+        &pointer(&derived),
+        derived["dependencies"].as_array().unwrap(),
+        Some(&context),
+    );
+    assert_eq!(verdict(&findings), "FAIL", "{findings:?}");
+    assert!(has_finding(&findings, "requires revalidation"), "{findings:?}");
+}
+
+#[test]
+fn invalidation_report_suspended_approval_ids_rejects_active_approval() {
+    let mut fixture = IndexedFixture::new();
+    let parent = locked_parent(&mut fixture);
+    let child = add(
+        &mut fixture,
+        "ART-CHILD",
+        json!({}),
+        "research",
+        vec![edge(&parent, "DERIVES_FROM")],
+    );
+    let other = add(&mut fixture, "ART-OTHER", json!({}), "research", Vec::new());
+    let mut inv = invalidation_entry("IMP-01", &other, "APPROVAL_EXPIRY");
+    inv["suspended_approval_ids"] = json!(["APR-01"]);
+    journal_full(&mut fixture, Vec::new(), Vec::new(), vec![inv]);
+    let context = fixture.load(true).unwrap();
+    let findings = check_graph_dependencies(
+        &pointer(&child),
+        child["dependencies"].as_array().unwrap(),
+        Some(&context),
+    );
+    assert_eq!(verdict(&findings), "FAIL", "{findings:?}");
+    assert!(
+        has_finding(
+            &findings,
+            "Parent approval is suspended by an effective invalidation report"
+        ),
+        "{findings:?}"
+    );
+}
+
+#[test]
+fn invalidation_report_blocked_work_item_ids_fails_active_and_predecessor() {
+    let mut fixture = IndexedFixture::new();
+    let input = add(&mut fixture, "ART-INPUT", json!({}), "research", Vec::new());
+    let other = add(&mut fixture, "ART-OTHER", json!({}), "research", Vec::new());
+    let (prev, event, _manifest, _report) = succeeded_work(&mut fixture, &input, "WRK-PREV");
+    let active = work(&input, "WRK-ACTIVE", vec!["WRK-PREV".to_string()]);
+    let mut inv = invalidation_entry("IMP-01", &other, "APPROVAL_EXPIRY");
+    inv["blocked_work_item_ids"] = json!(["WRK-ACTIVE", "WRK-PREV"]);
+    journal_full(&mut fixture, vec![prev, active], vec![event], vec![inv]);
+    let context = fixture.load(true).unwrap();
+    let findings = check_graph_dependencies(&pointer(&input), &[], Some(&context));
+    assert_eq!(verdict(&findings), "FAIL", "{findings:?}");
+    assert!(
+        has_finding(
+            &findings,
+            "Work item is blocked by an effective invalidation report"
+        ),
+        "{findings:?}"
+    );
+    assert!(
+        has_finding(
+            &findings,
+            "Predecessor work item is blocked by an effective invalidation report"
+        ),
+        "{findings:?}"
+    );
+}
+
+#[test]
+fn invalidation_report_blocked_export_ids_fails_candidate_and_admitted_export() {
+    let mut fixture = IndexedFixture::new();
+    let export_art = add(
+        &mut fixture,
+        "ART-EXPORT",
+        json!({}),
+        "export_manifest",
+        Vec::new(),
+    );
+    let other = add(&mut fixture, "ART-OTHER", json!({}), "research", Vec::new());
+    let changed = add(&mut fixture, "ART-CHG", json!({}), "research", Vec::new());
+    let mut inv = invalidation_entry("IMP-01", &changed, "APPROVAL_EXPIRY");
+    inv["blocked_export_ids"] = json!(["ART-EXPORT"]);
+    journal_full(&mut fixture, Vec::new(), Vec::new(), vec![inv]);
+    let context = fixture.load(true).unwrap();
+
+    let candidate_findings = check_graph_dependencies(&pointer(&export_art), &[], Some(&context));
+    assert_eq!(verdict(&candidate_findings), "FAIL", "{candidate_findings:?}");
+    assert!(
+        has_finding(
+            &candidate_findings,
+            "Export artifact is blocked by an effective invalidation report"
+        ),
+        "{candidate_findings:?}"
+    );
+
+    let other_findings = check_graph_dependencies(&pointer(&other), &[], Some(&context));
+    assert_eq!(verdict(&other_findings), "FAIL", "{other_findings:?}");
+    assert!(
+        has_finding(
+            &other_findings,
+            "Export artifact is blocked by an effective invalidation report"
+        ),
+        "{other_findings:?}"
+    );
+}
+
+#[test]
+fn invalidation_report_rights_tombstone_and_revalidation_required() {
+    let mut missing_fixture = IndexedFixture::new();
+    let changed = add(&mut missing_fixture, "ART-CHG", json!({}), "research", Vec::new());
+    let mut inv_missing = invalidation_entry("IMP-01", &changed, "RIGHTS_REVOCATION");
+    inv_missing["rights_tombstone_id"] = json!("TMB-MISSING");
+    journal_full(&mut missing_fixture, Vec::new(), Vec::new(), vec![inv_missing]);
+    let ctx_missing = missing_fixture.load(true).unwrap();
+    let findings_missing =
+        check_graph_dependencies(&pointer(&changed), &[], Some(&ctx_missing));
+    assert_eq!(verdict(&findings_missing), "FAIL", "{findings_missing:?}");
+    assert!(
+        has_finding(&findings_missing, "missing rights tombstone"),
+        "{findings_missing:?}"
+    );
+
+    let mut present_fixture = IndexedFixture::new();
+    let target = add(&mut present_fixture, "ART-TARGET", json!({}), "research", Vec::new());
+    let changed2 = add(&mut present_fixture, "ART-CHG2", json!({}), "research", Vec::new());
+    present_fixture.add(
+        "tombstone.json",
+        tombstone_record("TMB-01", &pointer(&target), LATER),
+        false,
+    );
+    let mut inv_present = invalidation_entry("IMP-02", &changed2, "RIGHTS_REVOCATION");
+    inv_present["rights_tombstone_id"] = json!("TMB-01");
+    journal_full(&mut present_fixture, Vec::new(), Vec::new(), vec![inv_present]);
+    let ctx_present = present_fixture.load(true).unwrap();
+    let findings_present =
+        check_graph_dependencies(&pointer(&target), &[], Some(&ctx_present));
+    assert_eq!(verdict(&findings_present), "FAIL", "{findings_present:?}");
+    assert!(
+        has_finding(&findings_present, "requires revalidation"),
+        "{findings_present:?}"
+    );
+}
+
+#[test]
+fn caller_edges_mismatch_missing_extra_and_altered_are_rejected() {
+    let mut fixture = IndexedFixture::new();
+    let parent = locked_parent(&mut fixture);
+    let other = add(&mut fixture, "ART-OTHER", json!({}), "research", Vec::new());
+    let child = add(
+        &mut fixture,
+        "ART-CHILD",
+        json!({}),
+        "research",
+        vec![edge(&parent, "DERIVES_FROM")],
+    );
+    let context = fixture.load(true).unwrap();
+    let cases = [
+        ("missing", Vec::new()),
+        (
+            "extra",
+            vec![edge(&parent, "DERIVES_FROM"), edge(&other, "REFERENCES")],
+        ),
+        ("altered", vec![edge(&other, "DERIVES_FROM")]),
+    ];
+    for (label, supplied) in cases {
+        let findings = check_graph_dependencies(&pointer(&child), &supplied, Some(&context));
+        assert_eq!(verdict(&findings), "FAIL", "{label}: {findings:?}");
+        assert!(
+            has_finding(&findings, "Supplied edges differ from the exact indexed revision"),
+            "{label}: {findings:?}"
+        );
+    }
+}
+
+#[test]
+fn contains_edge_propagates_stale_transitively() {
+    let mut fixture = IndexedFixture::new();
+    let mut part = add(&mut fixture, "ART-PART", json!({}), "research", Vec::new());
+    part["lifecycle_state"] = json!("STALE");
+    replace(&mut fixture, "ART-PART.json", part.clone());
+    let container = add(
+        &mut fixture,
+        "ART-CONTAINER",
+        json!({}),
+        "research",
+        vec![edge(&part, "CONTAINS")],
+    );
+    let context = fixture.load(true).unwrap();
+    let findings = check_graph_dependencies(
+        &pointer(&container),
+        container["dependencies"].as_array().unwrap(),
+        Some(&context),
+    );
+    assert_eq!(verdict(&findings), "FAIL", "{findings:?}");
+    assert!(
+        has_finding(&findings, "Candidate is not a current fresh revision"),
+        "{findings:?}"
+    );
+}
+
+#[test]
+fn approves_audit_only_edge_does_not_fail_derivation_gate() {
+    let mut fixture = IndexedFixture::new();
+    let mut target = add(&mut fixture, "ART-TARGET", json!({}), "research", Vec::new());
+    target["lifecycle_state"] = json!("STALE");
+    replace(&mut fixture, "ART-TARGET.json", target.clone());
+    let record = add(
+        &mut fixture,
+        "ART-REVIEW",
+        json!({}),
+        "research",
+        vec![edge(&target, "APPROVES")],
+    );
+    let context = fixture.load(true).unwrap();
+    let findings = check_graph_dependencies(
+        &pointer(&record),
+        record["dependencies"].as_array().unwrap(),
+        Some(&context),
+    );
+    assert_eq!(verdict(&findings), "PASS", "{findings:?}");
+}
+
+#[test]
+fn valid_supersedes_history_allows_fresh_successor() {
+    let mut fixture = IndexedFixture::new();
+    let old = add(&mut fixture, "ART-HIST", json!({}), "research", Vec::new());
+    let mut successor = old.clone();
+    successor["revision_id"] = json!("REV-HIST-V2");
+    successor["dependencies"] = json!([edge(&old, "SUPERSEDES")]);
+    successor["dependency_manifest_sha256"] =
+        json!(sha256_canonical(&successor["dependencies"]).unwrap());
+    fixture.add("ART-HIST-V2.json", successor.clone(), false);
+    let context = fixture.load(true).unwrap();
+    let findings = check_graph_dependencies(
+        &pointer(&successor),
+        successor["dependencies"].as_array().unwrap(),
+        Some(&context),
+    );
+    assert_eq!(verdict(&findings), "PASS", "{findings:?}");
+}
+
+#[test]
+fn effective_vs_future_dated_tombstone() {
+    let mut future_fixture = IndexedFixture::new();
+    let target_future = add(&mut future_fixture, "ART-T", json!({}), "research", Vec::new());
+    future_fixture.add(
+        "tombstone.json",
+        tombstone_record("TMB-01", &pointer(&target_future), LATER),
+        false,
+    );
+    let ctx_future = future_fixture.load(true).unwrap();
+    assert_eq!(
+        verdict(&check_graph_dependencies(
+            &pointer(&target_future),
+            &[],
+            Some(&ctx_future)
+        )),
+        "PASS"
+    );
+
+    let mut effective_fixture = IndexedFixture::new();
+    let target_eff = add(&mut effective_fixture, "ART-T", json!({}), "research", Vec::new());
+    effective_fixture.add(
+        "tombstone.json",
+        tombstone_record("TMB-01", &pointer(&target_eff), WHEN),
+        false,
+    );
+    let ctx_eff = effective_fixture.load(true).unwrap();
+    let findings = check_graph_dependencies(&pointer(&target_eff), &[], Some(&ctx_eff));
+    assert_eq!(verdict(&findings), "FAIL", "{findings:?}");
+    assert!(
+        has_finding(&findings, "Candidate is not a current fresh revision"),
+        "{findings:?}"
+    );
+}
+
+#[test]
+fn multi_level_changed_revision_propagates_through_chain() {
+    let mut fixture = IndexedFixture::new();
+    let a = add(&mut fixture, "ART-A", json!({}), "research", Vec::new());
+    let b = add(
+        &mut fixture,
+        "ART-B",
+        json!({}),
+        "research",
+        vec![edge(&a, "DERIVES_FROM")],
+    );
+    let c = add(
+        &mut fixture,
+        "ART-C",
+        json!({}),
+        "research",
+        vec![edge(&b, "DERIVES_FROM")],
+    );
+    let inv = invalidation_entry("IMP-01", &a, "REFERENCE_CHANGED");
+    journal_full(&mut fixture, Vec::new(), Vec::new(), vec![inv]);
+    let context = fixture.load(true).unwrap();
+    let findings = check_graph_dependencies(
+        &pointer(&c),
+        c["dependencies"].as_array().unwrap(),
+        Some(&context),
+    );
+    assert_eq!(verdict(&findings), "FAIL", "{findings:?}");
+    assert!(has_finding(&findings, "requires revalidation"), "{findings:?}");
+}
+
+#[test]
+fn repeated_dag_node_id_across_work_items_is_allowed() {
+    let mut fixture = IndexedFixture::new();
+    let root = add(&mut fixture, "ART-ONE", json!({}), "research", Vec::new());
+    let mut first = work(&root, "WRK-A", Vec::new());
+    let mut second = work(&root, "WRK-B", Vec::new());
+    first["dag_node_id"] = json!("DAG-SHARED");
+    second["dag_node_id"] = json!("DAG-SHARED");
+    journal(&mut fixture, vec![first, second]);
+    let context = fixture.load(true).unwrap();
+    let findings = check_graph_dependencies(&pointer(&root), &[], Some(&context));
+    assert_eq!(verdict(&findings), "PASS", "{findings:?}");
+}
+
+#[test]
+fn revalidation_propagates_through_child_already_marked_stale() {
+    let mut fixture = IndexedFixture::new();
+    let mut plain_stale = add(&mut fixture, "ART-A", json!({}), "research", Vec::new());
+    plain_stale["lifecycle_state"] = json!("STALE");
+    replace(&mut fixture, "ART-A.json", plain_stale.clone());
+    let reval_seed = add(&mut fixture, "ART-X", json!({}), "research", Vec::new());
+    let middle = add(
+        &mut fixture,
+        "ART-B",
+        json!({}),
+        "research",
+        vec![
+            edge(&plain_stale, "DERIVES_FROM"),
+            edge(&reval_seed, "DERIVES_FROM"),
+        ],
+    );
+    let leaf = add(
+        &mut fixture,
+        "ART-C",
+        json!({}),
+        "research",
+        vec![edge(&middle, "DERIVES_FROM")],
+    );
+    let inv = invalidation_entry("IMP-REVAL", &reval_seed, "REFERENCE_CHANGED");
+    journal_full(&mut fixture, Vec::new(), Vec::new(), vec![inv]);
+    let context = fixture.load(true).unwrap();
+    let findings = check_graph_dependencies(
+        &pointer(&leaf),
+        leaf["dependencies"].as_array().unwrap(),
+        Some(&context),
+    );
+    assert_eq!(verdict(&findings), "FAIL", "{findings:?}");
+    assert!(
+        has_finding(&findings, "requires revalidation"),
+        "{findings:?}"
+    );
+}
+
+#[test]
+fn superseded_blocked_export_does_not_fail_fresh_successor_graph() {
+    let mut fixture = IndexedFixture::new();
+    let old_export = add(
+        &mut fixture,
+        "ART-EXPORT",
+        json!({}),
+        "export_manifest",
+        Vec::new(),
+    );
+    let mut new_export = old_export.clone();
+    new_export["revision_id"] = json!("REV-EXPORT-V2");
+    new_export["dependencies"] = json!([edge(&old_export, "SUPERSEDES")]);
+    new_export["dependency_manifest_sha256"] =
+        json!(sha256_canonical(&new_export["dependencies"]).unwrap());
+    fixture.add("ART-EXPORT-V2.json", new_export.clone(), false);
+    let changed = add(&mut fixture, "ART-CHG", json!({}), "research", Vec::new());
+    let mut inv = invalidation_entry("IMP-EXP", &changed, "APPROVAL_EXPIRY");
+    inv["blocked_export_ids"] = json!([old_export["revision_id"]]);
+    journal_full(&mut fixture, Vec::new(), Vec::new(), vec![inv]);
+    let context = fixture.load(true).unwrap();
+
+    let successor_findings = check_graph_dependencies(
+        &pointer(&new_export),
+        new_export["dependencies"].as_array().unwrap(),
+        Some(&context),
+    );
+    assert_eq!(
+        verdict(&successor_findings),
+        "PASS",
+        "{successor_findings:?}"
+    );
+
+    let old_findings = check_graph_dependencies(&pointer(&old_export), &[], Some(&context));
+    assert_eq!(verdict(&old_findings), "FAIL", "{old_findings:?}");
+    assert!(
+        has_finding(
+            &old_findings,
+            "Export artifact is blocked by an effective invalidation report"
+        ),
+        "{old_findings:?}"
+    );
 }

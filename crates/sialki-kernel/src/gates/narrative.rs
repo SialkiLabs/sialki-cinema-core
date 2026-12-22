@@ -20,10 +20,15 @@ use crate::gates::sidecar::{
 use icu_casemap::CaseMapper;
 use icu_normalizer::ComposingNormalizer;
 use serde_json::{json, Map, Value};
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 const SCHEMA: &str = "narrative-ledger";
 pub const REACHABILITY_CAP: i64 = 2_000_000;
+const MAX_VOICE_ALIASES: usize = 500;
+const MAX_VOICE_ALIAS_CHARS: usize = 50_000;
+const MAX_VOICE_MASK_STEPS: usize = 250_000;
+const VOICE_PLACEHOLDER: &str = "[…]";
 const SPAN_FIELDS: [&str; 5] = ["scenes", "events", "states", "beats", "lines"];
 const CAPS: [(&str, usize); 3] = [("scenes", 2_000), ("events", 40_000), ("edges", 160_000)];
 const GOAL_OPS: [&str; 3] = ["want", "change_goal", "act_on_goal"];
@@ -1349,86 +1354,235 @@ fn name(value: &str) -> String {
 
 /// A masked reader packet and its local scoring key. Callers must never export
 /// the key or substitute it for the masked packet in a report.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct VoiceSample {
     pub packet: Value,
-    pub key: Vec<(String, String, Value)>,
+    key: Vec<(String, String, Value)>,
 }
+
+impl VoiceSample {
+    /// Local blind scoring key. Callers must never expose this in packets or diagnostics.
+    pub fn scoring_key(&self) -> &[(String, String, Value)] {
+        &self.key
+    }
+}
+
+impl std::fmt::Debug for VoiceSample {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("VoiceSample")
+            .field("packet", &self.packet)
+            .field("key", &"[redacted]")
+            .finish()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum VoiceMaskError {
+    AliasBudgetExceeded,
+    PatternCompileFailed,
+    MatchBudgetExceeded,
+    ConfidentialityUnproven,
+}
+
+struct FoldedText {
+    text: String,
+    /// Origin NFKC byte span `(start, end)` for every byte of `text`.
+    origins: Vec<(usize, usize)>,
+}
+
+/// Full Unicode casefold of NFKC text with an exact byte span map back to the
+/// NFKC source so length changing folds such as sharp s and dotted I align.
+fn fold_with_spans(normalized: &str) -> FoldedText {
+    let mapper = CaseMapper::new();
+    let mut text = String::with_capacity(normalized.len());
+    let mut origins = Vec::with_capacity(normalized.len());
+    let mut buf = [0u8; 4];
+    for (norm_start, ch) in normalized.char_indices() {
+        let norm_end = norm_start + ch.len_utf8();
+        let slice = ch.encode_utf8(&mut buf);
+        let folded = mapper.fold_string(slice);
+        text.push_str(&folded);
+        origins.resize(text.len(), (norm_start, norm_end));
+    }
+    debug_assert_eq!(text.len(), origins.len());
+    FoldedText { text, origins }
+}
+
+fn is_word_char(character: char) -> bool {
+    character.is_alphanumeric() || character == '_'
+}
+
+fn next_char_boundary(text: &str, byte_index: usize) -> usize {
+    if byte_index >= text.len() {
+        return text.len();
+    }
+    match text[byte_index..].chars().next() {
+        Some(ch) => byte_index + ch.len_utf8(),
+        None => text.len(),
+    }
+}
+
+type MaskCandidate = (usize, Reverse<usize>, usize, usize);
+type LoadedNarrative<'a> = (
+    ScriptSpans,
+    Value,
+    Value,
+    BTreeMap<String, String>,
+    &'a DecisionContext,
+);
 
 struct VoiceMask {
     patterns: Vec<regex::Regex>,
 }
 
 impl VoiceMask {
-    fn new(aliases: &[String]) -> Self {
-        let patterns = aliases
-            .iter()
-            .map(|alias| {
-                let escaped = alias
-                    .split(' ')
-                    .map(regex::escape)
-                    .collect::<Vec<_>>()
-                    .join(r"[\s_-]+");
-                regex::RegexBuilder::new(&escaped)
-                    .case_insensitive(true)
-                    .build()
-                    .expect("escaped voice alias is a valid regex")
-            })
-            .collect();
-        VoiceMask { patterns }
-    }
-
-    fn matches(&self, text: &str) -> Vec<(usize, usize)> {
-        let mut candidates = Vec::new();
-        for (rank, pattern) in self.patterns.iter().enumerate() {
-            for found in pattern.find_iter(text) {
-                let before = text[..found.start()].chars().next_back();
-                let after = text[found.end()..].chars().next();
-                let word = |character: char| character.is_alphanumeric() || character == '_';
-                if before.is_some_and(word) || after.is_some_and(word) {
-                    continue;
-                }
-                candidates.push((found.start(), rank, found.end()));
-            }
+    fn new(aliases: &[String]) -> Result<Self, VoiceMaskError> {
+        if aliases.len() > MAX_VOICE_ALIASES {
+            return Err(VoiceMaskError::AliasBudgetExceeded);
         }
-        candidates.sort_unstable();
-        let mut selected = Vec::new();
-        let mut end = 0usize;
-        for (start, _, finish) in candidates {
-            if start < end {
+        let mut total_chars = 0usize;
+        let mut patterns = Vec::with_capacity(aliases.len());
+        for alias in aliases {
+            let normalized = name(alias);
+            if normalized.is_empty() {
                 continue;
             }
-            selected.push((start, finish));
-            end = finish;
+            total_chars = total_chars
+                .checked_add(normalized.chars().count())
+                .ok_or(VoiceMaskError::AliasBudgetExceeded)?;
+            if total_chars > MAX_VOICE_ALIAS_CHARS {
+                return Err(VoiceMaskError::AliasBudgetExceeded);
+            }
+            let escaped = normalized
+                .split_whitespace()
+                .map(regex::escape)
+                .collect::<Vec<_>>()
+                .join(r"[\s_-]+");
+            if escaped.is_empty() {
+                continue;
+            }
+            let pattern = regex::RegexBuilder::new(&escaped)
+                .build()
+                .map_err(|_| VoiceMaskError::PatternCompileFailed)?;
+            patterns.push(pattern);
         }
-        selected
+        Ok(VoiceMask { patterns })
     }
 
-    fn mask(&self, text: &str) -> String {
+    fn is_valid_boundary(folded: &FoldedText, start: usize, end: usize) -> bool {
+        if start >= end || end > folded.text.len() {
+            return false;
+        }
+        // Reject matches that start or end inside a single expanded NFKC char.
+        if start > 0 && folded.origins[start - 1] == folded.origins[start] {
+            return false;
+        }
+        if end < folded.text.len() && folded.origins[end - 1] == folded.origins[end] {
+            return false;
+        }
+        let before = folded.text[..start].chars().next_back();
+        let after = folded.text[end..].chars().next();
+        !(before.is_some_and(is_word_char) || after.is_some_and(is_word_char))
+    }
+
+    fn collect_candidates(
+        &self,
+        folded: &FoldedText,
+        steps: &mut usize,
+    ) -> Result<Vec<MaskCandidate>, VoiceMaskError> {
+        let mut candidates = Vec::new();
+        for (rank, pattern) in self.patterns.iter().enumerate() {
+            let mut cursor = 0usize;
+            while cursor <= folded.text.len() {
+                *steps = steps
+                    .checked_add(1)
+                    .ok_or(VoiceMaskError::MatchBudgetExceeded)?;
+                if *steps > MAX_VOICE_MASK_STEPS {
+                    return Err(VoiceMaskError::MatchBudgetExceeded);
+                }
+                let Some(found) = pattern.find_at(&folded.text, cursor) else {
+                    break;
+                };
+                let start = found.start();
+                let end = found.end();
+                if Self::is_valid_boundary(folded, start, end) {
+                    let norm_start = folded.origins[start].0;
+                    let norm_end = folded.origins[end - 1].1;
+                    candidates.push((norm_start, Reverse(norm_end - norm_start), rank, norm_end));
+                }
+                // Advance past start, never end, so overlapping matches remain visible.
+                let next = next_char_boundary(&folded.text, start);
+                if next <= cursor {
+                    break;
+                }
+                cursor = next;
+            }
+        }
+        Ok(candidates)
+    }
+
+    fn has_boundary_match(
+        &self,
+        folded: &FoldedText,
+        steps: &mut usize,
+    ) -> Result<bool, VoiceMaskError> {
+        for pattern in &self.patterns {
+            let mut cursor = 0usize;
+            while cursor <= folded.text.len() {
+                *steps = steps
+                    .checked_add(1)
+                    .ok_or(VoiceMaskError::MatchBudgetExceeded)?;
+                if *steps > MAX_VOICE_MASK_STEPS {
+                    return Err(VoiceMaskError::MatchBudgetExceeded);
+                }
+                let Some(found) = pattern.find_at(&folded.text, cursor) else {
+                    break;
+                };
+                if Self::is_valid_boundary(folded, found.start(), found.end()) {
+                    return Ok(true);
+                }
+                let next = next_char_boundary(&folded.text, found.start());
+                if next <= cursor {
+                    break;
+                }
+                cursor = next;
+            }
+        }
+        Ok(false)
+    }
+
+    fn mask(&self, text: &str) -> Result<String, VoiceMaskError> {
         let normalized = ComposingNormalizer::new_nfkc().normalize(text).into_owned();
-        let direct = self.matches(&normalized);
-        if direct.is_empty() {
-            let folded = CaseMapper::new().fold_string(&normalized);
-            return if self.matches(&folded).is_empty() {
-                normalized
-            } else {
-                "[…]".to_string()
-            };
-        }
-        let mut masked = String::with_capacity(normalized.len());
-        let mut prior = 0usize;
-        for (start, end) in direct {
-            masked.push_str(&normalized[prior..start]);
-            masked.push_str("[…]");
-            prior = end;
-        }
-        masked.push_str(&normalized[prior..]);
-        let folded = CaseMapper::new().fold_string(&masked);
-        if self.matches(&folded).is_empty() {
-            masked
+        let folded = fold_with_spans(&normalized);
+        let mut steps = 0usize;
+        let mut candidates = self.collect_candidates(&folded, &mut steps)?;
+        let masked = if candidates.is_empty() {
+            normalized
         } else {
-            "[…]".to_string()
+            candidates.sort_unstable();
+            let mut output = String::with_capacity(normalized.len());
+            let mut prior = 0usize;
+            for (start, _, _, end) in candidates {
+                if start < prior {
+                    continue;
+                }
+                output.push_str(&normalized[prior..start]);
+                output.push_str(VOICE_PLACEHOLDER);
+                prior = end;
+            }
+            output.push_str(&normalized[prior..]);
+            output
+        };
+        // Independent post mask check on the emitted output after fresh normalization.
+        let masked_normalized = ComposingNormalizer::new_nfkc()
+            .normalize(&masked)
+            .into_owned();
+        let masked_folded = fold_with_spans(&masked_normalized);
+        if self.has_boundary_match(&masked_folded, &mut steps)? {
+            return Err(VoiceMaskError::ConfidentialityUnproven);
         }
+        Ok(masked)
     }
 }
 
@@ -1480,23 +1634,24 @@ pub fn sample_voice(
             .cmp(&left.chars().count())
             .then_with(|| left.cmp(right))
     });
-    let mask = VoiceMask::new(&aliases);
+    let mask = VoiceMask::new(&aliases).ok()?;
     let mut rng = VoiceRandom::new(spec["seed"].as_u64()?);
     rng.shuffle(&mut principals);
     let mut profiles = Map::new();
     let mut chosen = Vec::new();
     for (alias, principal) in ["A", "B"].into_iter().zip(principals) {
-        let profile = mask.mask(str_of(&principal["profile"]));
-        let mut candidates: Vec<(Value, String)> = lines
-            .iter()
-            .filter(|line| line["speaker"] == principal["speaker"])
-            .filter_map(|line| {
-                let identity = str_of(&line["id"]);
-                let source = dialogue.get(identity).filter(|source| !source.is_empty())?;
-                let masked = mask.mask(source);
-                usable_dialogue(&masked).then(|| (line.clone(), masked))
-            })
-            .collect();
+        let profile = mask.mask(str_of(&principal["profile"])).ok()?;
+        let mut candidates: Vec<(Value, String)> = Vec::new();
+        for line in lines.iter().filter(|line| line["speaker"] == principal["speaker"]) {
+            let identity = str_of(&line["id"]);
+            let Some(source) = dialogue.get(identity).filter(|source| !source.is_empty()) else {
+                continue;
+            };
+            let masked = mask.mask(source).ok()?;
+            if usable_dialogue(&masked) {
+                candidates.push((line.clone(), masked));
+            }
+        }
         candidates.sort_by(|(left, _), (right, _)| {
             str_of(&left["id"])
                 .cmp(str_of(&right["id"]))
@@ -1677,7 +1832,7 @@ fn voice(
             &[],
             &[],
             target,
-            json!("Lock signer or answer-key custodian is unproven"),
+            json!("Lock signer or custodian of the answer key is unproven"),
         );
     }
     let custodian = &spec["answer_key_custodian"];
@@ -1750,7 +1905,7 @@ fn voice(
     let mut scores = BTreeMap::from([("A", 0usize), ("B", 0usize)]);
     let mut examples = Vec::new();
     for (index, ((actual, _, _), guess)) in sample
-        .key
+        .scoring_key()
         .iter()
         .zip(reviews[0]["guesses"].as_array().into_iter().flatten())
         .enumerate()
@@ -1797,46 +1952,45 @@ pub fn check_narrative(data: &Value, context: Option<&DecisionContext>) -> Vec<F
         )];
     }
 
-    let loaded =
-        (|| -> Result<(ScriptSpans, Value, Value, BTreeMap<String, String>), EvidenceError> {
-            let project = str_of(&data["project_id"]);
-            let source = ScriptSpans::read(context, project, &data["script"])?;
-            let (contract_envelope, raw) = revision(
-                context,
-                project,
-                &data["contract"],
-                "story_contract",
-                Some("story_contract_lock"),
-            )?;
-            let context = context.ok_or_else(|| {
-                EvidenceError::blocked("Complete authenticated project evidence is unavailable")
-            })?;
-            let bible = locked_bible(context, project, &data["bible"], &data["script"])?;
-            let cast_names: BTreeMap<String, String> = rows_of(&bible, "characters")
-                .iter()
-                .map(|row| {
-                    (
-                        str_of(&row["character_id"]).to_string(),
-                        str_of(&row["canonical_name"]).to_string(),
-                    )
-                })
-                .collect();
-            let text = std::str::from_utf8(&raw).map_err(|_| {
-                EvidenceError::InvalidValue("Contract bytes are not UTF-8".to_string())
-            })?;
-            let contract = parse_ijson(text).map_err(EvidenceError::InvalidValue)?;
-            let locked = contract.get("narrative").cloned();
-            let locked = match locked {
-                Some(locked) if validate(&locked, Some("LockedNarrative")).is_empty() => locked,
-                _ => {
-                    return Err(EvidenceError::blocked(
-                        "Locked contract has no evaluable v1 narrative projection",
-                    ))
-                }
-            };
-            Ok((source, contract_envelope, locked, cast_names))
-        })();
-    let (source, contract_envelope, locked, cast_names) = match loaded {
+    let loaded = (|| -> Result<LoadedNarrative<'_>, EvidenceError> {
+        let project = str_of(&data["project_id"]);
+        let source = ScriptSpans::read(context, project, &data["script"])?;
+        let (contract_envelope, raw) = revision(
+            context,
+            project,
+            &data["contract"],
+            "story_contract",
+            Some("story_contract_lock"),
+        )?;
+        let context = context.ok_or_else(|| {
+            EvidenceError::blocked("Complete authenticated project evidence is unavailable")
+        })?;
+        let bible = locked_bible(context, project, &data["bible"], &data["script"])?;
+        let cast_names: BTreeMap<String, String> = rows_of(&bible, "characters")
+            .iter()
+            .map(|row| {
+                (
+                    str_of(&row["character_id"]).to_string(),
+                    str_of(&row["canonical_name"]).to_string(),
+                )
+            })
+            .collect();
+        let text = std::str::from_utf8(&raw).map_err(|_| {
+            EvidenceError::InvalidValue("Contract bytes are not UTF-8".to_string())
+        })?;
+        let contract = parse_ijson(text).map_err(EvidenceError::InvalidValue)?;
+        let locked = contract.get("narrative").cloned();
+        let locked = match locked {
+            Some(locked) if validate(&locked, Some("LockedNarrative")).is_empty() => locked,
+            _ => {
+                return Err(EvidenceError::blocked(
+                    "Locked contract has no evaluable v1 narrative projection",
+                ))
+            }
+        };
+        Ok((source, contract_envelope, locked, cast_names, context))
+    })();
+    let (source, contract_envelope, locked, cast_names, context) = match loaded {
         Ok(tuple) => tuple,
         Err(EvidenceError::InvalidValue(_)) => {
             return vec![finding(
@@ -1888,7 +2042,7 @@ pub fn check_narrative(data: &Value, context: Option<&DecisionContext>) -> Vec<F
     findings.extend(beats(
         data,
         &locked,
-        context.unwrap(),
+        context,
         &mut graph,
         ordering_complete,
         &mut budget,
@@ -1990,7 +2144,7 @@ pub fn check_narrative(data: &Value, context: Option<&DecisionContext>) -> Vec<F
         &contract_envelope,
         &dialogue,
         &script_names,
-        context.unwrap(),
+        context,
     ));
     if !ordering_complete && !findings.iter().any(|item| item.rule == "BEAT-01") {
         findings.push(finding(
@@ -2018,4 +2172,51 @@ pub fn check_narrative(data: &Value, context: Option<&DecisionContext>) -> Vec<F
         }
     }
     ordered(findings)
+}
+
+#[cfg(test)]
+mod voice_mask_tests {
+    use super::*;
+
+    fn mask_with(aliases: &[&str], text: &str) -> Result<String, VoiceMaskError> {
+        let normalized: Vec<String> = aliases.iter().map(|s| (*s).to_string()).collect();
+        VoiceMask::new(&normalized)?.mask(text)
+    }
+
+    #[test]
+    fn match_step_budget_fails_closed() {
+        let aliases: Vec<String> = (0..500).map(|index| format!("n{index:03}")).collect();
+        let mask = VoiceMask::new(&aliases).expect("budget allows 500 aliases");
+        // Each alias matches 501 times at valid word boundaries -> 250_500 steps > 250_000.
+        let mut text = String::new();
+        for index in 0..500 {
+            let token = format!("n{index:03} ");
+            for _ in 0..501 {
+                text.push_str(&token);
+            }
+        }
+        assert_eq!(mask.mask(&text), Err(VoiceMaskError::MatchBudgetExceeded));
+    }
+
+    #[test]
+    fn alias_containing_placeholder_ellipsis_fails_closed() {
+        assert_eq!(
+            mask_with(&["…"], "Say … now."),
+            Err(VoiceMaskError::ConfidentialityUnproven)
+        );
+    }
+
+    #[test]
+    fn alias_budget_rejects_count_and_aggregate_chars() {
+        let too_many: Vec<String> = (0..501).map(|index| format!("a{index}")).collect();
+        assert_eq!(
+            VoiceMask::new(&too_many).err(),
+            Some(VoiceMaskError::AliasBudgetExceeded)
+        );
+        let too_long = vec!["a".repeat(MAX_VOICE_ALIAS_CHARS + 1)];
+        assert_eq!(
+            VoiceMask::new(&too_long).err(),
+            Some(VoiceMaskError::AliasBudgetExceeded)
+        );
+    }
 }

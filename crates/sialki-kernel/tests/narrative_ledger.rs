@@ -150,7 +150,42 @@ fn scenario() -> (IndexedFixture, Value) {
     scenario_with_voice(false)
 }
 
+const FROZEN_SCRIPT_SHA256: &str =
+    "ab63bca93e1075c05d0e9d184d10fb74362fb7071aa41bb1d895bd703c103dd2";
+const FROZEN_SELECTION_SHA256: &str =
+    "c859ae63a38664ce4530b7a990447a56ab1d13bb1bebd91347f68f8f69203f47";
+const FROZEN_PACKET_SHA256: &str =
+    "54ebc1a0229bcca540971b3f1e7ba56bcd12e6916692d537a7f44841c4398b2f";
+
+// Independently computed with CPython 3.12 (random.Random(42), NFKC, casefold).
+const FROZEN_SAMPLE: [(&str, &str, &str, &str, &str); 20] = [
+    ("V01", "B", "D15", "L60-L60@687:715", "[…] offers clue 15 to […]."),
+    ("V02", "B", "D05", "L18-L18@197:225", "[…] offers clue 05 to […]."),
+    ("V03", "B", "D13", "L54-L54@616:644", "[…] offers clue 13 to […]."),
+    ("V04", "B", "D01", "L6-L6@55:83", "[…] offers clue 01 to […]."),
+    ("V05", "B", "D17", "L66-L66@758:786", "[…] offers clue 17 to […]."),
+    ("V06", "A", "D16", "L63-L63@722:751", "[…] answers clue 16 to […]."),
+    ("V07", "B", "D19", "L72-L72@829:857", "[…] offers clue 19 to […]."),
+    ("V08", "A", "D10", "L39-L39@443:472", "[…] answers clue 10 to […]."),
+    ("V09", "B", "D07", "L30-L30@337:365", "[…] offers clue 07 to […]."),
+    ("V10", "A", "D04", "L15-L15@161:190", "[…] answers clue 04 to […]."),
+    ("V11", "A", "D08", "L33-L33@372:401", "[…] answers clue 08 to […]."),
+    ("V12", "A", "D14", "L57-L57@651:680", "[…] answers clue 14 to […]."),
+    ("V13", "B", "D11", "L42-L42@479:507", "[…] offers clue 11 to […]."),
+    ("V14", "A", "D18", "L69-L69@793:822", "[…] answers clue 18 to […]."),
+    ("V15", "B", "D03", "L12-L12@126:154", "[…] offers clue 03 to […]."),
+    ("V16", "A", "D20", "L75-L75@864:893", "[…] answers clue 20 to […]."),
+    ("V17", "A", "D02", "L9-L9@90:119", "[…] answers clue 02 to […]."),
+    ("V18", "A", "D12", "L45-L45@514:543", "[…] answers clue 12 to […]."),
+    ("V19", "B", "D09", "L36-L36@408:436", "[…] offers clue 09 to […]."),
+    ("V20", "A", "D06", "L21-L21@232:261", "[…] answers clue 06 to […]."),
+];
+
 fn scenario_with_voice(with_voice: bool) -> (IndexedFixture, Value) {
+    scenario_with_voice_and_custody(with_voice, with_voice)
+}
+
+fn scenario_with_voice_and_custody(with_voice: bool, with_custody: bool) -> (IndexedFixture, Value) {
     let mut fixture = IndexedFixture::new();
     let generated = with_voice.then(voice_script);
     let source = generated.as_deref().unwrap_or(SCRIPT);
@@ -283,7 +318,7 @@ fn scenario_with_voice(with_voice: bool) -> (IndexedFixture, Value) {
         "lock",
     );
 
-    if with_voice {
+    if with_voice && with_custody {
         fixture.add(
             "EVD-CUSTODY.json",
             evidence(
@@ -367,40 +402,61 @@ fn voice_sample(ledger: &Value) -> VoiceSample {
     .expect("twenty usable principal lines")
 }
 
-fn add_voice_review(
+fn assert_no_voice_leakage(finding: &Finding) {
+    let serialized = finding.to_value().to_string().to_lowercase();
+    for forbidden in [
+        "isha",
+        "ravi",
+        "answer_key",
+        "scoring_key",
+        "isha offers clue",
+        "ravi answers clue",
+        "hum-custodian",
+        "key-custodian",
+        "key-apr-contract",
+    ] {
+        assert!(
+            !serialized.contains(forbidden),
+            "unexpected leakage of {forbidden:?} in {serialized}"
+        );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn add_voice_review_with_evidence(
     fixture: &mut IndexedFixture,
     ledger: &Value,
     wrong_a: usize,
     wrong_b: usize,
     reader: &str,
     key: &str,
+    evidence_reader: &str,
+    evidence_key: &str,
     suffix: &str,
 ) {
-    let sample = voice_sample(ledger);
-    let mut guesses: Vec<Value> = sample
-        .key
+    let mut guesses: Vec<Value> = FROZEN_SAMPLE
         .iter()
-        .map(|(alias, _, _)| json!(alias))
+        .map(|(_, alias, _, _, _)| json!(alias))
         .collect();
     let mut remaining_a = wrong_a;
     let mut remaining_b = wrong_b;
-    for (guess, (actual, _, _)) in guesses.iter_mut().zip(&sample.key) {
-        let wrong = if actual == "A" && remaining_a > 0 {
+    for (guess, (_, actual, _, _, _)) in guesses.iter_mut().zip(&FROZEN_SAMPLE) {
+        let wrong = if *actual == "A" && remaining_a > 0 {
             remaining_a -= 1;
             true
-        } else if actual == "B" && remaining_b > 0 {
+        } else if *actual == "B" && remaining_b > 0 {
             remaining_b -= 1;
             true
         } else {
             false
         };
         if wrong {
-            *guess = json!(if actual == "A" { "B" } else { "A" });
+            *guess = json!(if *actual == "A" { "B" } else { "A" });
         }
     }
     let review = json!({
         "v": 1, "script": ledger["script"], "contract": ledger["contract"],
-        "sample_sha256": sha256_canonical(&sample.packet).unwrap(), "guesses": guesses,
+        "sample_sha256": FROZEN_PACKET_SHA256, "guesses": guesses,
         "reader": {"approver_type": "human", "human_id": reader, "authority": "founder"},
         "reader_key_id": key, "authentication_evidence_id": format!("EVD-READER-{suffix}"),
     });
@@ -426,28 +482,112 @@ fn add_voice_review(
             &format!("EVD-READER-{suffix}"),
             "human_authentication",
             Some(subject),
-            json!({"human_id": reader, "authority": "founder", "signer_key_id": key,
+            json!({"human_id": evidence_reader, "authority": "founder",
+                   "signer_key_id": evidence_key,
                    "authentication_method": "Independent reader fixture pin"}),
         ),
         true,
     );
 }
 
+fn add_voice_review(
+    fixture: &mut IndexedFixture,
+    ledger: &Value,
+    wrong_a: usize,
+    wrong_b: usize,
+    reader: &str,
+    key: &str,
+    suffix: &str,
+) {
+    add_voice_review_with_evidence(
+        fixture, ledger, wrong_a, wrong_b, reader, key, reader, key, suffix,
+    );
+}
+
+fn mask_profile_with_aliases(text: &str, aliases: &[&str]) -> Option<String> {
+    let lines: Vec<Value> = (1..=20)
+        .map(|index| {
+            let speaker = if index % 2 == 1 { "Alpha" } else { "Beta" };
+            let recipient = if index % 2 == 1 { "Beta" } else { "Alpha" };
+            json!({
+                "id": format!("D{index:02}"),
+                "speaker": speaker,
+                "recipient": recipient,
+                "span": {"script": {"artifact_id": "ART-SCRIPT"}, "first_line": index, "last_line": index, "element_id": format!("L{index}")},
+            })
+        })
+        .collect();
+    let dialogue: BTreeMap<String, String> = (1..=20)
+        .map(|index| (format!("D{index:02}"), format!("Neutral line {index:02}.")))
+        .collect();
+    let spec = json!({
+        "seed": 42,
+        "principals": [
+            {"speaker": "Alpha", "profile": text},
+            {"speaker": "Beta", "profile": "Neutral profile."},
+        ],
+    });
+    let names: BTreeSet<String> = aliases.iter().map(|alias| (*alias).to_string()).collect();
+    let sample = sample_voice(&lines, &dialogue, &spec, &names)?;
+    let profiles = sample.packet["profiles"].as_object()?;
+    profiles
+        .values()
+        .filter_map(Value::as_str)
+        .find(|value| *value != "Neutral profile.")
+        .map(str::to_string)
+}
+
 #[test]
 fn voice_sampling_is_replayable_and_masks_every_identity() {
     let (_fixture, ledger) = scenario_with_voice(true);
     let sample = voice_sample(&ledger);
-    assert_eq!(sample.key.len(), 20);
+    assert_eq!(ledger["script"]["content_sha256"], json!(FROZEN_SCRIPT_SHA256));
+    assert_eq!(sample.scoring_key().len(), 20);
     assert_eq!(sample.packet["lines"].as_array().unwrap().len(), 20);
+    assert_eq!(sample.packet["selection_sha256"], json!(FROZEN_SELECTION_SHA256));
+    assert_eq!(sha256_canonical(&sample.packet).unwrap(), FROZEN_PACKET_SHA256);
     assert_eq!(
-        sample.packet["selection_sha256"],
-        json!(sha256_canonical(&json!(sample.key)).unwrap()),
+        sample.packet["profiles"],
+        json!({
+            "A": "[…] answers with a precise challenge.",
+            "B": "[…] measures each promise before acting.",
+        })
     );
+    let packet_lines = sample.packet["lines"].as_array().unwrap();
+    for (index, (sample_id, alias, line_id, element_id, expected_dialogue)) in
+        FROZEN_SAMPLE.iter().enumerate()
+    {
+        let (actual_alias, actual_line_id, actual_span) = &sample.scoring_key()[index];
+        assert_eq!(actual_alias, alias, "slot {sample_id}");
+        assert_eq!(actual_line_id, line_id, "slot {sample_id}");
+        assert_eq!(actual_span["element_id"], json!(element_id), "slot {sample_id}");
+        assert_eq!(packet_lines[index]["sample_id"], json!(sample_id));
+        assert_eq!(packet_lines[index]["dialogue"], json!(expected_dialogue));
+    }
+
     let packet = sample.packet.to_string().to_lowercase();
     assert!(
         !packet.contains("isha") && !packet.contains("ravi"),
         "{packet}"
     );
+    let debug_text = format!("{sample:?}");
+    assert!(debug_text.contains("[redacted]"), "{debug_text}");
+    let debug_lower = debug_text.to_lowercase();
+    for forbidden in [
+        "isha",
+        "ravi",
+        "d01",
+        "d15",
+        "l60-l60",
+        "l6-l6",
+        "isha offers clue",
+        "ravi answers clue",
+    ] {
+        assert!(
+            !debug_lower.contains(forbidden),
+            "unexpected leakage of {forbidden:?} in {debug_text}"
+        );
+    }
 
     let mut reversed = ledger.clone();
     reversed["lines"].as_array_mut().unwrap().reverse();
@@ -471,9 +611,13 @@ fn voice_sampling_is_replayable_and_masks_every_identity() {
 #[test]
 fn voice_reader_review_enforces_both_score_thresholds() {
     for (wrong_a, wrong_b, expected) in [
-        (2, 2, Status::Pass),
-        (5, 0, Status::Fail),
-        (0, 0, Status::Pass),
+        (0, 4, Status::Pass), // 10/6 PASS
+        (4, 0, Status::Pass), // 6/10 PASS
+        (2, 2, Status::Pass), // 8/8 PASS
+        (0, 5, Status::Fail), // 10/5 FAIL
+        (3, 2, Status::Fail), // 7/8 FAIL
+        (5, 0, Status::Fail), // 5/10 FAIL
+        (0, 0, Status::Pass), // 10/10 PASS
     ] {
         let (mut fixture, ledger) = scenario_with_voice(true);
         add_voice_review(
@@ -489,17 +633,20 @@ fn voice_reader_review_enforces_both_score_thresholds() {
         let findings = check_narrative(&ledger, Some(&context));
         let voice = rule_rows(&findings, "VOICE-01");
         assert_eq!(voice.len(), 1, "{findings:?}");
-        assert_eq!(voice[0].status, expected, "{voice:?}");
+        assert_eq!(voice[0].status, expected, "case {}/{}", 10 - wrong_a, 10 - wrong_b);
         assert_eq!(voice[0].observed["overall"], json!(20 - wrong_a - wrong_b));
-        let report = voice[0].to_value().to_string().to_lowercase();
-        assert!(
-            !report.contains("isha") && !report.contains("ravi") && !report.contains("answer_key")
+        assert_eq!(
+            voice[0].observed["per_principal"],
+            json!({"A": 10 - wrong_a, "B": 10 - wrong_b})
         );
+        assert_eq!(voice[0].observed["sample_sha256"], json!(FROZEN_PACKET_SHA256));
+        assert_no_voice_leakage(voice[0]);
     }
 }
 
 #[test]
 fn voice_review_requires_unique_independent_reader_and_custody() {
+    // Lock signer person collision.
     let (mut fixture, ledger) = scenario_with_voice(true);
     add_voice_review(
         &mut fixture,
@@ -518,7 +665,121 @@ fn voice_review_requires_unique_independent_reader_and_custody() {
         voice[0].observed["reason"],
         json!("Unique independent reader evidence unavailable")
     );
+    assert_no_voice_leakage(voice[0]);
 
+    // Missing custody proof.
+    let (mut fixture, ledger) = scenario_with_voice_and_custody(true, false);
+    add_voice_review(
+        &mut fixture,
+        &ledger,
+        0,
+        0,
+        "HUM-READER",
+        "KEY-READER",
+        "NOCUST",
+    );
+    let context = fixture.load(true).unwrap();
+    let findings = check_narrative(&ledger, Some(&context));
+    let voice = rule_rows(&findings, "VOICE-01");
+    assert_eq!(voice[0].status, Status::Untested);
+    assert_eq!(
+        voice[0].observed,
+        json!("Lock signer or custodian of the answer key is unproven")
+    );
+    assert_no_voice_leakage(voice[0]);
+
+    // Custodian person collision.
+    let (mut fixture, ledger) = scenario_with_voice(true);
+    add_voice_review(
+        &mut fixture,
+        &ledger,
+        0,
+        0,
+        "HUM-CUSTODIAN",
+        "KEY-FRESH",
+        "CUSTP",
+    );
+    let context = fixture.load(true).unwrap();
+    let findings = check_narrative(&ledger, Some(&context));
+    let voice = rule_rows(&findings, "VOICE-01");
+    assert_eq!(voice[0].status, Status::Untested);
+    assert_eq!(
+        voice[0].observed["reason"],
+        json!("Unique independent reader evidence unavailable")
+    );
+    assert_no_voice_leakage(voice[0]);
+
+    // Custodian key collision.
+    let (mut fixture, ledger) = scenario_with_voice(true);
+    add_voice_review(
+        &mut fixture,
+        &ledger,
+        0,
+        0,
+        "HUM-FRESH",
+        "KEY-CUSTODIAN",
+        "CUSTK",
+    );
+    let context = fixture.load(true).unwrap();
+    let findings = check_narrative(&ledger, Some(&context));
+    let voice = rule_rows(&findings, "VOICE-01");
+    assert_eq!(voice[0].status, Status::Untested);
+    assert_eq!(
+        voice[0].observed["reason"],
+        json!("Unique independent reader evidence unavailable")
+    );
+    assert_no_voice_leakage(voice[0]);
+
+    // Lock signer key collision.
+    let (mut fixture, ledger) = scenario_with_voice(true);
+    add_voice_review(
+        &mut fixture,
+        &ledger,
+        0,
+        0,
+        "HUM-FRESH",
+        "KEY-APR-CONTRACT",
+        "LOCKK",
+    );
+    let context = fixture.load(true).unwrap();
+    let findings = check_narrative(&ledger, Some(&context));
+    let voice = rule_rows(&findings, "VOICE-01");
+    assert_eq!(voice[0].status, Status::Untested);
+    assert_eq!(
+        voice[0].observed["reason"],
+        json!("Unique independent reader evidence unavailable")
+    );
+    assert_no_voice_leakage(voice[0]);
+
+    // Mismatched authentication evidence (key mismatch and person mismatch).
+    for (ev_reader, ev_key, suffix) in [
+        ("HUM-READER", "KEY-OTHER", "KEYMIS"),
+        ("HUM-OTHER", "KEY-READER", "HUMMIS"),
+    ] {
+        let (mut fixture, ledger) = scenario_with_voice(true);
+        add_voice_review_with_evidence(
+            &mut fixture,
+            &ledger,
+            0,
+            0,
+            "HUM-READER",
+            "KEY-READER",
+            ev_reader,
+            ev_key,
+            suffix,
+        );
+        let context = fixture.load(true).unwrap();
+        let findings = check_narrative(&ledger, Some(&context));
+        let voice = rule_rows(&findings, "VOICE-01");
+        assert_eq!(voice[0].status, Status::Untested, "{suffix}");
+        assert_eq!(
+            voice[0].observed["reason"],
+            json!("Unique independent reader evidence unavailable")
+        );
+        assert_no_voice_leakage(voice[0]);
+    }
+
+    // Ambiguous multiple independent readers.
     let (mut fixture, ledger) = scenario_with_voice(true);
     add_voice_review(
         &mut fixture,
@@ -540,7 +801,120 @@ fn voice_review_requires_unique_independent_reader_and_custody() {
     );
     let context = fixture.load(true).unwrap();
     let findings = check_narrative(&ledger, Some(&context));
-    assert_eq!(rule_rows(&findings, "VOICE-01")[0].status, Status::Untested);
+    let voice = rule_rows(&findings, "VOICE-01");
+    assert_eq!(voice[0].status, Status::Untested);
+    assert_no_voice_leakage(voice[0]);
+}
+
+#[test]
+fn voice_mask_handles_overlaps_boundaries_and_unicode() {
+    // Overlapping rejected match does not skip a later valid match.
+    assert_eq!(
+        mask_profile_with_aliases("XAnn Ann Ann", &["Ann Ann"]).as_deref(),
+        Some("XAnn […]")
+    );
+    // Multi alias overlap trap: rejecting first alias match does not jump over Bob.
+    assert_eq!(
+        mask_profile_with_aliases("XAnn Ann Ann Bob", &["Ann Ann", "Bob"]).as_deref(),
+        Some("XAnn […] […]")
+    );
+    // Accepted overlapping match shadowed by another alias still allows later match.
+    assert_eq!(
+        mask_profile_with_aliases("Say AnnX Ann Ann Ann.", &["AnnX Ann", "Ann Ann"]).as_deref(),
+        Some("Say […] […].")
+    );
+    // Overlapping prefix aliases prefer leftmost longest.
+    assert_eq!(
+        mask_profile_with_aliases("Ann Marie met Ann.", &["Ann", "Ann Marie"]).as_deref(),
+        Some("[…] met […].")
+    );
+    // Repeated words mask every standalone hit or leftmost non overlapping pair.
+    assert_eq!(
+        mask_profile_with_aliases("Say Ann Ann Ann.", &["Ann"]).as_deref(),
+        Some("Say […] […] […].")
+    );
+    assert_eq!(
+        mask_profile_with_aliases("Ann Ann Ann", &["Ann Ann"]).as_deref(),
+        Some("[…] Ann")
+    );
+    // NFKC compatibility characters: fullwidth letters and ligatures.
+    assert_eq!(
+        mask_profile_with_aliases("Say \u{ff29}\u{ff53}\u{ff48}\u{ff41} now.", &["Isha"]).as_deref(),
+        Some("Say […] now.")
+    );
+    assert_eq!(
+        mask_profile_with_aliases("Say \u{fb01}ona now.", &["Fiona"]).as_deref(),
+        Some("Say […] now.")
+    );
+    // Dotted and dotless I remain distinct under full Unicode casefold.
+    assert_eq!(
+        mask_profile_with_aliases("Say İ and I\u{0307} and i and I and ı.", &["İ"]).as_deref(),
+        Some("Say […] and […] and i and I and ı.")
+    );
+    assert_eq!(
+        mask_profile_with_aliases("Say ı and i and I and İ.", &["ı"]).as_deref(),
+        Some("Say […] and i and I and İ.")
+    );
+    assert_eq!(
+        mask_profile_with_aliases("Say i and I and ı and İ.", &["i"]).as_deref(),
+        Some("Say […] and […] and ı and İ.")
+    );
+    // Sharp s and SS fold identically in both directions; embedded stays unmasked.
+    assert_eq!(
+        mask_profile_with_aliases("Say ß and SS and ẞ.", &["SS"]).as_deref(),
+        Some("Say […] and […] and […].")
+    );
+    assert_eq!(
+        mask_profile_with_aliases("Say SS and ß.", &["ß"]).as_deref(),
+        Some("Say […] and […].")
+    );
+    assert_eq!(
+        mask_profile_with_aliases("Say Straße now.", &["SS"]).as_deref(),
+        Some("Say Straße now.")
+    );
+    // Underscores, hyphens, and embedded substrings.
+    assert_eq!(
+        mask_profile_with_aliases("Say _Ann and Ann_ and Joanna.", &["Ann"]).as_deref(),
+        Some("Say _Ann and Ann_ and Joanna.")
+    );
+    assert_eq!(
+        mask_profile_with_aliases("Say Ann-Marie and ex-Ann.", &["Ann"]).as_deref(),
+        Some("Say […]-Marie and ex-[…].")
+    );
+    assert_eq!(
+        mask_profile_with_aliases("Say Ann-Marie and Ann_Marie.", &["Ann", "Ann Marie"]).as_deref(),
+        Some("Say […] and […].")
+    );
+}
+
+#[test]
+fn voice_mask_rejects_excessive_alias_budgets_without_panicking() {
+    let lines: Vec<Value> = (1..=20)
+        .map(|index| {
+            let speaker = if index % 2 == 1 { "Alpha" } else { "Beta" };
+            let recipient = if index % 2 == 1 { "Beta" } else { "Alpha" };
+            json!({
+                "id": format!("D{index:02}"),
+                "speaker": speaker,
+                "recipient": recipient,
+                "span": {"script": {"artifact_id": "ART-SCRIPT"}, "first_line": index, "last_line": index, "element_id": format!("L{index}")},
+            })
+        })
+        .collect();
+    let dialogue: BTreeMap<String, String> = (1..=20)
+        .map(|index| (format!("D{index:02}"), format!("Neutral line {index:02}.")))
+        .collect();
+    let spec = json!({
+        "seed": 42,
+        "principals": [
+            {"speaker": "Alpha", "profile": "Alpha speaks evenly."},
+            {"speaker": "Beta", "profile": "Beta speaks briskly."},
+        ],
+    });
+    let too_many: BTreeSet<String> = (0..501).map(|index| format!("Name{index:03}")).collect();
+    assert!(sample_voice(&lines, &dialogue, &spec, &too_many).is_none());
+    let too_long = BTreeSet::from(["x".repeat(50_001)]);
+    assert!(sample_voice(&lines, &dialogue, &spec, &too_long).is_none());
 }
 
 #[test]

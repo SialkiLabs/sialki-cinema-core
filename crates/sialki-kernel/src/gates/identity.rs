@@ -8,6 +8,7 @@ use crate::gates::context::DecisionContext;
 use crate::gates::report::{verify_report_integrity, Finding, Status};
 use crate::gates::schemas::{KernelSchemas, SCHEMA_NAMES};
 use serde_json::{json, Map, Value};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const REVISION_FIELDS: [&str; 5] = [
@@ -58,6 +59,7 @@ pub fn revision_key(pointer: &Value) -> Option<Vec<String>> {
 
 /// Bounded iterative traversal mirroring the oracle depth and node caps.
 /// serde_json values are trees, so object cycles cannot occur here.
+/// Depth and aggregate budget are enforced before each child push.
 pub fn walk_nodes(value: &Value) -> Result<Vec<(&Value, String, String)>, String> {
     let mut stack: Vec<(&Value, String, String, usize)> =
         vec![(value, String::new(), String::new(), 0)];
@@ -72,18 +74,86 @@ pub fn walk_nodes(value: &Value) -> Result<Vec<(&Value, String, String)>, String
         match node {
             Value::Object(map) => {
                 for (key, child) in map {
+                    if depth + 1 > 64 || count + stack.len() >= 250_000 {
+                        return Err(
+                            "Identity traversal exceeds its depth/node bound".to_string()
+                        );
+                    }
                     stack.push((child, format!("{path}/{key}"), key.clone(), depth + 1));
                 }
             }
             Value::Array(items) => {
                 for (index, child) in items.iter().enumerate() {
-                    stack.push((child, format!("{path}/{index}"), slot.clone(), depth + 1));
+                    if depth + 1 > 64 || count + stack.len() >= 250_000 {
+                        return Err(
+                            "Identity traversal exceeds its depth/node bound".to_string()
+                        );
+                    }
+                    stack.push((
+                        child,
+                        format!("{path}/{index}"),
+                        slot.clone(),
+                        depth + 1,
+                    ));
                 }
             }
             _ => {}
         }
     }
     Ok(out)
+}
+
+/// Streaming bounded visitor that retains no output vector and clones
+/// no Value bodies. One shared aggregate node budget is enforced across
+/// all traversed bodies via the caller supplied counter.
+fn visit_nodes_bounded<F>(
+    value: &Value,
+    depth_offset: usize,
+    count: &mut usize,
+    mut visitor: F,
+) -> Result<Vec<Finding>, String>
+where
+    F: FnMut(&Value, &str, &str) -> Vec<Finding>,
+{
+    let mut stack: Vec<(&Value, String, String, usize)> =
+        vec![(value, String::new(), String::new(), depth_offset)];
+    let mut findings = Vec::new();
+    while let Some((node, path, slot, depth)) = stack.pop() {
+        *count += 1;
+        if depth > 64 || *count > 250_000 {
+            return Err("Identity traversal exceeds its depth/node bound".to_string());
+        }
+        findings.extend(visitor(node, &path, &slot));
+        match node {
+            Value::Object(map) => {
+                for (key, child) in map {
+                    if depth + 1 > 64 || *count + stack.len() >= 250_000 {
+                        return Err(
+                            "Identity traversal exceeds its depth/node bound".to_string()
+                        );
+                    }
+                    stack.push((child, format!("{path}/{key}"), key.clone(), depth + 1));
+                }
+            }
+            Value::Array(items) => {
+                for (index, child) in items.iter().enumerate() {
+                    if depth + 1 > 64 || *count + stack.len() >= 250_000 {
+                        return Err(
+                            "Identity traversal exceeds its depth/node bound".to_string()
+                        );
+                    }
+                    stack.push((
+                        child,
+                        format!("{path}/{index}"),
+                        slot.clone(),
+                        depth + 1,
+                    ));
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(findings)
 }
 
 pub fn check_revision_reference(
@@ -202,6 +272,13 @@ fn schema_for(record: &Value) -> Option<(&'static str, Option<&'static str>)> {
     if object.contains_key("journal_id") {
         return Some(("work-journal", None));
     }
+    if object.contains_key("v")
+        && object.contains_key("scenes")
+        && object.contains_key("events")
+        && object.contains_key("edges")
+    {
+        return Some(("narrative-ledger", None));
+    }
     match object.get("record_type")?.as_str()? {
         "approval" => Some(("approval-and-rights", Some("approval"))),
         "right" => Some(("approval-and-rights", Some("right"))),
@@ -234,6 +311,177 @@ fn contains_id(shape: &Value) -> bool {
             .and_then(Value::as_array)
             .is_some_and(|items| items.iter().any(contains_id))
     }) || object.get("items").is_some_and(contains_id)
+}
+
+fn is_kernel_schema(name: &str) -> bool {
+    matches!(
+        name,
+        "artifact-envelope"
+            | "approval-and-rights"
+            | "blind-critic-packet"
+            | "production-bible"
+            | "work-journal"
+            | "read-receipt"
+            | "dispatch-manifest"
+            | "production-plan"
+    )
+}
+
+fn is_revision_like_def(definition: &Value) -> bool {
+    let Some(object) = definition.as_object() else {
+        return false;
+    };
+    if object.get("type").and_then(Value::as_str) != Some("object") {
+        return false;
+    }
+    let Some(required) = object.get("required").and_then(Value::as_array) else {
+        return false;
+    };
+    let required_names: BTreeSet<&str> = required
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    if required_names.len() != REVISION_FIELDS.len()
+        || !REVISION_FIELDS.iter().all(|field| required_names.contains(field))
+    {
+        return false;
+    }
+    object
+        .get("properties")
+        .and_then(Value::as_object)
+        .is_some_and(|properties| {
+            properties.len() == REVISION_FIELDS.len()
+                && REVISION_FIELDS.iter().all(|field| properties.contains_key(*field))
+        })
+}
+
+struct PointerSlotIndex {
+    by_schema: BTreeMap<&'static str, BTreeSet<String>>,
+    all: BTreeSet<String>,
+}
+
+fn pointer_slot_index() -> &'static PointerSlotIndex {
+    static INDEX: std::sync::OnceLock<PointerSlotIndex> = std::sync::OnceLock::new();
+    INDEX.get_or_init(|| {
+        let schemas = KernelSchemas::shared();
+        let mut ref_targets: BTreeMap<String, &'static str> = BTreeMap::new();
+        for name in SCHEMA_NAMES {
+            let schema = schemas.schema(name).expect("registered schema");
+            if let Some(id) = schema.get("$id").and_then(Value::as_str) {
+                ref_targets.insert(id.to_string(), name);
+                ref_targets.insert(id.replace("/1.1.0/", "/1.0.0/"), name);
+                if let Some(file_name) = id.rsplit('/').next() {
+                    ref_targets.insert(file_name.to_string(), name);
+                }
+            }
+            ref_targets.insert(format!("{name}.schema.json"), name);
+        }
+
+        let mut revision_like: BTreeSet<(&'static str, String)> = BTreeSet::new();
+        let mut all_defs: Vec<(&'static str, String, &Value)> = Vec::new();
+        for name in SCHEMA_NAMES {
+            let schema = schemas.schema(name).expect("registered schema");
+            if let Some(defs) = schema.get("$defs").and_then(Value::as_object) {
+                for (def_name, definition) in defs {
+                    if is_revision_like_def(definition) {
+                        revision_like.insert((name, def_name.clone()));
+                    }
+                    all_defs.push((name, def_name.clone(), definition));
+                }
+            }
+        }
+
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for &(schema_name, ref def_name, definition) in &all_defs {
+                if revision_like.contains(&(schema_name, def_name.clone())) {
+                    continue;
+                }
+                if shape_refs_revision_like(schema_name, definition, &revision_like, &ref_targets)
+                {
+                    revision_like.insert((schema_name, def_name.clone()));
+                    changed = true;
+                }
+            }
+        }
+
+        let mut by_schema: BTreeMap<&'static str, BTreeSet<String>> = BTreeMap::new();
+        let mut all = BTreeSet::new();
+        for name in SCHEMA_NAMES {
+            let schema = schemas.schema(name).expect("registered schema");
+            let entry = by_schema.entry(name).or_default();
+            for (node, _, _) in walk_nodes(schema).expect("bounded frozen schema") {
+                let Some(properties) = node.get("properties").and_then(Value::as_object) else {
+                    continue;
+                };
+                for (property_name, shape) in properties {
+                    if shape_refs_revision_like(name, shape, &revision_like, &ref_targets) {
+                        entry.insert(property_name.clone());
+                        all.insert(property_name.clone());
+                    }
+                }
+            }
+        }
+        PointerSlotIndex { by_schema, all }
+    })
+}
+
+fn revision_pointer_slots(schema_name: &str) -> &'static BTreeSet<String> {
+    let index = pointer_slot_index();
+    index.by_schema.get(schema_name).unwrap_or(&index.all)
+}
+
+fn all_revision_pointer_slots() -> &'static BTreeSet<String> {
+    &pointer_slot_index().all
+}
+
+fn resolve_def_ref(
+    current_schema: &'static str,
+    reference: &str,
+    ref_targets: &BTreeMap<String, &'static str>,
+) -> Option<(&'static str, String)> {
+    let (base, fragment) = reference.split_once('#')?;
+    let def_name = fragment
+        .strip_prefix("/$defs/")
+        .filter(|tail| !tail.contains('/'))?;
+    let target_schema = if base.is_empty() {
+        current_schema
+    } else {
+        *ref_targets.get(base)?
+    };
+    Some((target_schema, def_name.to_string()))
+}
+
+fn shape_refs_revision_like(
+    current_schema: &'static str,
+    shape: &Value,
+    revision_like: &BTreeSet<(&'static str, String)>,
+    ref_targets: &BTreeMap<String, &'static str>,
+) -> bool {
+    if is_revision_like_def(shape) {
+        return true;
+    }
+    if let Some(reference) = shape.get("$ref").and_then(Value::as_str) {
+        if let Some(target) = resolve_def_ref(current_schema, reference, ref_targets) {
+            if revision_like.contains(&target) {
+                return true;
+            }
+        }
+    }
+    for key in ["oneOf", "anyOf", "allOf"] {
+        if let Some(items) = shape.get(key).and_then(Value::as_array) {
+            if items.iter().any(|item| {
+                shape_refs_revision_like(current_schema, item, revision_like, ref_targets)
+            }) {
+                return true;
+            }
+        }
+    }
+    if let Some(inner) = shape.get("items") {
+        return shape_refs_revision_like(current_schema, inner, revision_like, ref_targets);
+    }
+    false
 }
 
 fn logical_fields() -> &'static BTreeSet<String> {
@@ -351,7 +599,7 @@ fn semantic_prefix(field: &str, participant: bool) -> Option<&'static str> {
     if let Some(prefix) = direct_prefix(field) {
         return Some(prefix);
     }
-    let singular = field.strip_suffix("_ids").unwrap_or(field);
+    let singular = field.strip_suffix('s').unwrap_or(field);
     const NAMES: &[&str] = &[
         "project_id",
         "artifact_id",
@@ -547,7 +795,14 @@ fn check_identity_admitted(
     let mut revisions: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut owners: BTreeMap<String, (String, String)> = BTreeMap::new();
     let mut logical: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    let mut bodies: Vec<(Value, String, String)> = Vec::new();
+    struct IdentityBody<'a> {
+        record: Cow<'a, Value>,
+        owner: String,
+        scope: String,
+        schema_name: Option<&'static str>,
+        scoped_narrative: bool,
+    }
+    let mut bodies: Vec<IdentityBody<'_>> = Vec::new();
     for (path, record) in &records {
         let owner = record
             .get("artifact_id")
@@ -597,7 +852,20 @@ fn check_identity_admitted(
                 if let Some(body) =
                     context.content_record(&revision_pointer(record).ok_or("Missing revision")?)
                 {
-                    bodies.push((body, owner.clone(), scope.clone()));
+                    let body_schema = schema_for(&body).map(|(name, _)| name);
+                    let scoped_narrative = record["kind"] == json!("story_contract")
+                        && body.get("narrative").is_some_and(|narrative| {
+                            KernelSchemas::shared()
+                                .validate(narrative, "narrative-ledger", Some("LockedNarrative"))
+                                .is_empty()
+                        });
+                    bodies.push(IdentityBody {
+                        record: Cow::Owned(body),
+                        owner: owner.clone(),
+                        scope: scope.clone(),
+                        schema_name: body_schema,
+                        scoped_narrative,
+                    });
                 }
             }
         }
@@ -615,50 +883,85 @@ fn check_identity_admitted(
                 }
             }
         }
-        bodies.push((record.clone(), owner, scope));
+        let record_schema = schema_for(record).map(|(name, _)| name);
+        bodies.push(IdentityBody {
+            record: Cow::Borrowed(record),
+            owner,
+            scope,
+            schema_name: record_schema,
+            scoped_narrative: false,
+        });
     }
 
     let mut declarations = BTreeSet::new();
     let mut references = Vec::new();
-    for (record, owner, scope) in bodies {
-        for (node, path, slot) in walk_nodes(&record)? {
+    let mut total_count = 0usize;
+    for IdentityBody {
+        record,
+        owner,
+        scope,
+        schema_name,
+        scoped_narrative,
+    } in bodies
+    {
+        let pointer_slots = match schema_name {
+            Some(name) => revision_pointer_slots(name),
+            None => all_revision_pointer_slots(),
+        };
+        let kernel_enforced = schema_name.is_none_or(is_kernel_schema);
+        let record_ref = record.as_ref();
+        let node_findings = visit_nodes_bounded(record_ref, 0, &mut total_count, |node, path, slot| {
+            let mut node_findings = Vec::new();
             let Some(object) = node.as_object() else {
-                continue;
+                return node_findings;
             };
             if object.len() == REVISION_FIELDS.len()
                 && REVISION_FIELDS.iter().all(|key| object.contains_key(*key))
             {
-                findings.extend(check_revision_reference(
+                node_findings.extend(check_revision_reference(
                     node,
                     Some(context),
                     "I-01",
-                    expected_kinds(&slot),
+                    expected_kinds(slot),
                     None,
                 ));
-                continue;
+                return node_findings;
             }
             let report_candidate = slot == "candidate"
-                && record["report_type"] == "validation_report"
-                && verify_report_integrity(&record).is_ok();
-            if object.contains_key("artifact_id")
-                && object.contains_key("revision_id")
-                && !object.contains_key("kind")
+                && record_ref["report_type"] == "validation_report"
+                && verify_report_integrity(record_ref).is_ok();
+            let has_foreign_project = object
+                .get("project_id")
+                .is_some_and(|project| *project != context.data()["project_id"]);
+            let looks_like_malformed_pointer = !path.is_empty()
                 && !report_candidate
+                && (object.contains_key("artifact_id") || object.contains_key("revision_id"))
+                && REVISION_FIELDS
+                    .iter()
+                    .filter(|key| object.contains_key(**key))
+                    .count()
+                    >= 2;
+            if (pointer_slots.contains(slot) && !report_candidate) || looks_like_malformed_pointer
             {
-                findings.push(finding(
+                node_findings.push(finding(
                     Status::Fail,
-                    vec![path.clone()],
+                    vec![path.to_string()],
                     "Incomplete or extended revision pointer",
                 ));
+                if has_foreign_project {
+                    node_findings.push(finding(
+                        Status::Fail,
+                        vec![path.to_string()],
+                        "Nested record declares an identity belonging to another project",
+                    ));
+                }
+                return node_findings;
             }
-            if object
-                .get("project_id")
-                .is_some_and(|project| *project != context.data()["project_id"])
-            {
-                findings.push(finding(
+            if has_foreign_project {
+                node_findings.push(finding(
                     Status::Fail,
-                    vec![path.clone()],
-                    "Nested record declares a cross-project identity",
+                    vec![path.to_string()],
+                    "Nested record declares an identity belonging to another project",
                 ));
             }
             if object.get("anchor_id").is_some_and(|anchor| {
@@ -667,19 +970,19 @@ fn check_identity_admitted(
                         .get("revision")
                         .and_then(|revision| revision.get("artifact_id"))
             }) {
-                findings.push(finding(
+                node_findings.push(finding(
                     Status::Fail,
-                    vec![path.clone()],
+                    vec![path.to_string()],
                     "Anchor identity differs from its exact revision artifact",
                 ));
             }
-            let declaration = collection_declaration(&slot);
+            let declaration = collection_declaration(slot);
             if let Some(field) = declaration.filter(|field| object.contains_key(*field)) {
                 let identity = node[field].as_str().unwrap_or("").to_string();
                 if !declarations.insert((owner.clone(), scope.clone(), identity.clone())) {
-                    findings.push(finding(
+                    node_findings.push(finding(
                         Status::Fail,
-                        vec![path.clone(), identity.clone()],
+                        vec![path.to_string(), identity.clone()],
                         "Duplicate logical declaration in the same revision scope",
                     ));
                 }
@@ -704,14 +1007,14 @@ fn check_identity_admitted(
                             .as_str()
                             .is_some_and(|identity| identity.starts_with("HUM-"));
                         if !valid {
-                            findings.push(finding(
+                            node_findings.push(finding(
                                 Status::Fail,
                                 vec![format!("{path}/{field}")],
                                 "Authority slot requires a HUM identity",
                             ));
                         } else {
                             let human_id = human_id.as_str().unwrap().to_string();
-                            let mut subject = record
+                            let mut subject = record_ref
                                 .get("subject")
                                 .filter(|subject| !subject.is_null())
                                 .cloned();
@@ -728,14 +1031,14 @@ fn check_identity_admitted(
                                 }
                             }
                             let Some(subject) = subject else {
-                                findings.push(finding(
+                                node_findings.push(finding(
                                     Status::Blocked,
                                     vec![human_id],
                                     "Authority lacks an exact indexed subject binding",
                                 ));
                                 continue;
                             };
-                            let proof_ids: Vec<String> = record["evidence_refs"]
+                            let proof_ids: Vec<String> = record_ref["evidence_refs"]
                                 .as_array()
                                 .map(|refs| {
                                     refs.iter()
@@ -769,10 +1072,10 @@ fn check_identity_admitted(
                                     })
                             };
                             let Some(human) = human else {
-                                findings.push(finding(Status::Blocked, vec![human_id], "Authority identity has no independently authenticated subject proof"));
+                                node_findings.push(finding(Status::Blocked, vec![human_id], "Authority identity has no independently authenticated subject proof"));
                                 continue;
                             };
-                            findings.extend(
+                            node_findings.extend(
                                 check_authenticated_human(
                                     Some(&human),
                                     &proof_ids,
@@ -791,6 +1094,11 @@ fn check_identity_admitted(
                 if !logical_fields().contains(field) && !participant {
                     continue;
                 }
+                let in_scoped_narrative = scoped_narrative
+                    && (path == "/narrative" || path.starts_with("/narrative/"));
+                if (!kernel_enforced || in_scoped_narrative) && !participant {
+                    continue;
+                }
                 let values: Vec<&Value> = value
                     .as_array()
                     .map(|items| items.iter().collect())
@@ -803,7 +1111,7 @@ fn check_identity_admitted(
                                 .is_none_or(|prefix| identity.starts_with(&format!("{prefix}-")))
                     });
                     if !valid {
-                        findings.push(finding(
+                        node_findings.push(finding(
                             Status::Fail,
                             vec![
                                 format!("{path}/{field}"),
@@ -820,11 +1128,13 @@ fn check_identity_admitted(
                             .split_once('-')
                             .is_some_and(|(prefix, _)| referenced_prefix(prefix))
                     {
-                        references.push((identity.to_string(), path.clone()));
+                        references.push((identity.to_string(), path.to_string()));
                     }
                 }
             }
-        }
+            node_findings
+        })?;
+        findings.extend(node_findings);
     }
     for (identity, owners) in &logical {
         if owners.len() != 1 {

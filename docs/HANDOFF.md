@@ -3,12 +3,177 @@
 Cold resume entry point. Read [AGENTS.md](../AGENTS.md) (six laws) and
 [ARCHITECTURE.md](ARCHITECTURE.md) first.
 
+## Task 8A | Live identity, whole graph, and voice gates
+
+Base on local `main` was `d6b0d3f52712099b1144b15454a02b7572b659a4`.
+Initial Task 8A commit is `e5a6ff85e6dc31dc1c2fda26ec799aa62c514bfd`.
+Audit remediation Waves 1 through 4 cleared locally on Windows above
+`e5a6ff8`. Resolve the remediation commit with
+`git log -1 --format=%H -- crates/sialki-kernel/src/gates/identity.rs`.
+Publication and hosted CI follow owner push.
+
+`cinema_gate_validate` admits `i-01`, `i-03`, and `voice-01` during an
+active project session. Controller proof and the existing chair,
+architect, writer, and preproduction seats use the same evaluators. A
+critic receives `BLIND_ENVELOPE_VIOLATION`; a closed session returns
+`CAPABILITY_DENIED`.
+
+All three gates require one admitted script envelope matching the stored
+project, draft ID, source format, SHA-256, and contained bytes. Missing
+or ambiguous candidates block with process exit 3. Evaluators retain the
+actual envelope revision ID and dependency manifest digest rather than
+synthesizing candidate pins.
+
+I-01 validates the complete supported candidate schema, exact five field
+revision references, declaration ownership, semantic ID families,
+artifact history, authority proof, and references into the admitted
+index. External model, provider request, and tokenizer strings remain
+external identifiers.
+
+I-03 checks every admitted envelope and the current work journal head.
+It reuses `routing::check_dag` for revision and work graphs, so
+disconnected work cycles are visible. Depth 64 passes and depth 65
+fails. `DERIVES_FROM` and `CONTAINS` propagate `TRANSITIVE_STALE`;
+`REFERENCES` requires reference revalidation; `RESPONDS_TO`, `APPROVES`,
+and `SUPERSEDES` are audit edges. Freshness includes exact PASS report
+coverage, approvals, revocations, tombstones, invalidation reports,
+predecessor completion, and final events.
+
+VOICE-01 uses a private pure Rust CPython compatible MT19937 replay.
+Integer seeds use CPython `init_by_array`; `getrandbits`, bounded draws,
+both sample branches, and shuffle are vector tested. NFKC masking covers
+normalized speaker aliases in profiles and dialogue. The answer key
+remains local and no unmasked dialogue enters a standalone gate report.
+The narrative evaluator preserves `UNTESTED` when no locked sample or
+verified review exists; standalone blocks without a verified PASS or
+FAIL review.
+
+Service integration enforces D1 (unique admitted script envelope), D2
+(unique narrative ledger validated against the schema), D4 (VOICE-01
+prerequisite blocking), and D6 (active project session). Go process
+tests exercise the live gates through the actual gateway and kernel with
+clean, dangling, ambiguous, passing review, and failing review contexts.
+
+### Task 8A audit remediation
+
+All 4 High, 6 Medium, 4 Low, and 3 Info findings against `e5a6ff8` were
+remediated across Waves 1 through 4:
+
+- High (`H-01` through `H-04`): closed identity, graph freshness,
+  validation report and predecessor manifest revocation checks, and
+  narrative custody and independence enforcement (signed off in Waves 1
+  through 3).
+- Medium (`M-01` through `M-06`): scoped local narrative ledger IDs
+  (`S1`, `Open`, `Learn`) away from global kernel prefix checks in
+  `identity.rs` including schema validated `/narrative` projections
+  (`narrative-ledger#/$defs/LockedNarrative`) inside `story_contract`
+  envelopes uncovered by the combined M-01 + M-05 service test (with
+  negative coverage proving kernel checks stay active outside
+  `/narrative` and on non conforming narrative objects); reconciled all
+  effective invalidation report effects and fixed two `graph.rs` edge
+  cases so `revalidation_required` propagates through a child already
+  marked stale and a superseded blocked export cannot fail a fresh
+  successor graph; completed full end to end Rust MCP service tests
+  (`M-05`) covering wrong `draft_id`, wrong source format, altered
+  bytes, missing versus malformed (`CONTEXT_INVALID`), unauthenticated,
+  and incomplete contexts, wrong and duplicate ledgers, missing,
+  passing, and failing independent reader reviews with zero answer key
+  or dialogue leakage, combined M-01 + M-05 context passing `i-01`,
+  `i-03`, and `voice-01`, FDX script binding, all four delegated seats
+  across all three live gates, closed session denial, and deferred Task
+  8B gates.
+- Low (`L-01` through `L-04`): hardened `assertGate()` in
+  `go/cmd/sialki-mcp/process_test.go` to require matching rule ID, check
+  status, and `process_exit_code` together (message substring additive
+  only) and reject unexpected `CONTEXT_INVALID` rows during ordinary
+  missing prerequisite checks; exercised passing (`exit 0`) and failing
+  (`exit 2`) standalone `voice-01` reviews through real `sialki-mcp`
+  and `sialki-kerneld` processes with zero leakage assertions; clarified
+  standalone MCP `voice-01` evidence versus internal evaluator scores
+  and `max_depth=64` as the maximum permitted depth in
+  `packages/skills/sialki-cinema-operator/SKILL.md`.
+- Info (`I-01` through `I-03`): documented the four deliberate defensive
+  refinements in [ARCHITECTURE.md](ARCHITECTURE.md), updated Task 7
+  publication and hosted CI evidence below, removed the erroneous UCRT
+  baseline failure claim and proposed allowlist change, and recorded
+  exact reproducible Windows verification commands and counts here.
+
+### Task 8A verification on Windows
+
+All checks ran with `CARGO_INCREMENTAL=0`, `CI=true`, and
+`CGO_ENABLED=0`. No `sialki-desktop` process was running.
+
+- `cargo clippy --workspace --all-targets --locked -- -D warnings`:
+  passed with zero warnings.
+- `cargo test --workspace --locked`: passed 480 tests across 44 suites
+  with 0 failed, 0 ignored, and 0 filtered out.
+- `cargo test --locked -p sialki-crdt --no-default-features`: passed 14
+  tests across 2 suites with 0 failed, 0 ignored, and 0 filtered out.
+- `cargo audit --deny warnings`: passed with live fetch from
+  `https://github.com/RustSec/advisory-db.git`, loading 1,683 security
+  advisories, updating the crates.io index, and scanning 687 crate
+  dependencies with exit 0.
+- `cargo build-kernel-release-windows`: passed (static CRT binary at
+  `target/x86_64-pc-windows-msvc/release/sialki-kerneld.exe`).
+- Go release builds (`sialki.exe`, `sialki-mcp.exe`, `sialki-cloud.exe`
+  with `-trimpath`), `go vet ./...`, and `go build ./...`: passed. The
+  cgo dependency list was empty (`CGO_DEPS=[]`).
+- `go test -count=1 -v ./...` with all five `SIALKI_TEST_*` absolute
+  paths: 7 packages passed (3 packages have no test files), 68 top level
+  tests and 81 subtests passed, 0 failures, 0 skips, 0 cached.
+  `TestReleaseBinaryDependencies` passed for all four binaries:
+  `sialki-kerneld` (`advapi32.dll`, `api-ms-win-core-synch-l1-2-0.dll`,
+  `bcryptprimitives.dll`, `kernel32.dll`, `ntdll.dll`), `sialki-mcp`
+  (`kernel32.dll`), `sialki` (`kernel32.dll`), and `sialki-cloud`
+  (`kernel32.dll`).
+- Protected paths matched `d6b0d3f` with zero diff. Both diff checks
+  and the Law 5 scan passed. The immutable oracle stayed clean at
+  `083c7841a0a905b2de27683a9f0d8d4b87904f88`.
+
+```powershell
+$env:CARGO_INCREMENTAL='0'
+$env:CI='true'
+$env:CGO_ENABLED='0'
+Get-Process sialki-desktop -ErrorAction SilentlyContinue
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+cargo test --locked -p sialki-crdt --no-default-features
+cargo audit --deny warnings
+cargo build-kernel-release-windows
+$root=$pwd.Path
+$env:SIALKI_TEST_KERNEL = Join-Path $root 'target/x86_64-pc-windows-msvc/release/sialki-kerneld.exe'
+$env:SIALKI_TEST_CLI = Join-Path $root 'target/release/sialki.exe'
+$env:SIALKI_TEST_GATEWAY = Join-Path $root 'target/release/sialki-mcp.exe'
+$env:SIALKI_TEST_RELEASE_GATEWAY = $env:SIALKI_TEST_GATEWAY
+$env:SIALKI_TEST_CLOUD = Join-Path $root 'target/release/sialki-cloud.exe'
+Push-Location go
+go build -trimpath -o $env:SIALKI_TEST_CLI ./cmd/sialki
+go build -trimpath -o $env:SIALKI_TEST_GATEWAY ./cmd/sialki-mcp
+go build -trimpath -o $env:SIALKI_TEST_CLOUD ./cmd/sialki-cloud
+go vet ./...
+go build ./...
+go list -deps -f '{{if .CgoFiles}}{{.ImportPath}}{{end}}' ./...
+go test -count=1 -v ./...
+Pop-Location
+git diff --exit-code d6b0d3f -- proto/ Cargo.toml Cargo.lock .cargo/audit.toml vendor/ testdata/ crates/sialki-kernel/src/gates/report.rs crates/sialki-kernel/src/gates/fdx.rs .github/workflows/ci.yml apps/desktop/ packages/ui/ go/cmd/sialki-mcp/packaging_test.go
+git diff --check
+git diff --cached --check
+git --no-optional-locks -C ..\_SIALKI-CINEMA-ENGINE status --porcelain
+git --no-optional-locks -C ..\_SIALKI-CINEMA-ENGINE rev-parse HEAD
+```
+
+See the Task 8A section of [ARCHITECTURE.md](ARCHITECTURE.md) for the
+full gate specification and deliberate defensive refinements.
+
 ## Task 7 | Audit remediation
 
 Local Windows clearance against parent
-`d6211bc56e4d5e3baaec8aeb208b1244ad36b86b`. Resolve the remediation
-commit with `git log -1 --format=%H -- crates/sialki-kernel/src/gates/rational.rs`.
-Publication and hosted CI remain pending.
+`d6211bc56e4d5e3baaec8aeb208b1244ad36b86b`. Published as commit
+`d6b0d3f52712099b1144b15454a02b7572b659a4`. Hosted CI run
+[50510861473](https://github.com/SialkiLabs/sialki-cinema-core/actions/runs/50510861473)
+passed on all three runners: `ubuntu-latest` job `155854622568` in
+7m39s, `macos-latest` job `155854622820` in 12m8s, and `windows-latest`
+job `155854622830` in 13m20s.
 
 M-01 reduces unsigned magnitudes before restoring the sign, checks
 floor bounds and compares full 256 bit products. Addition and
@@ -184,72 +349,6 @@ git --no-optional-locks -C ..\_SIALKI-CINEMA-ENGINE rev-parse HEAD
 Next, after owner publication, compare the pinned digest on hosted
 macOS and Linux with Windows. Task 7 hosted CI, import in an external
 editor and device runtime checks remain unverified.
-
-## Task 8A | Live identity, whole graph, and voice gates
-
-Base on local `main` was `d6b0d3f52712099b1144b15454a02b7572b659a4`.
-No push was performed.
-
-`cinema_gate_validate` now admits `i-01`, `i-03`, and `voice-01` during
-an active project session. Controller proof and the existing chair,
-architect, writer, and preproduction seats use the same evaluators. A
-critic receives `BLIND_ENVELOPE_VIOLATION`; a closed session returns
-`CAPABILITY_DENIED`.
-
-All three gates require one admitted script envelope matching the stored
-project, draft ID, source format, SHA-256, and contained bytes. Missing
-or ambiguous candidates block with process exit 3. Evaluators retain the
-actual envelope revision ID and dependency manifest digest rather than
-synthesizing candidate pins.
-
-I-01 validates the complete supported candidate schema, exact five field
-revision references, declaration ownership, semantic ID families,
-artifact history, authority proof, and references into the admitted
-index. External model, provider request, and tokenizer strings remain
-external identifiers. Ten identity gate tests cover declaration parity,
-reference validation, and schema field discovery.
-
-I-03 checks every admitted envelope and the current work journal head.
-It reuses `routing::check_dag` for revision and work graphs, so
-disconnected work cycles are visible. Depth 64 passes and depth 65
-fails. `DERIVES_FROM` and `CONTAINS` propagate `TRANSITIVE_STALE`;
-`REFERENCES` requires reference revalidation; `RESPONDS_TO`, `APPROVES`,
-and `SUPERSEDES` are audit edges. Nine graph tests cover the depth
-boundary, stale propagation, and work graph validation.
-
-VOICE-01 uses a private pure Rust CPython compatible MT19937 replay.
-Integer seeds use CPython `init_by_array`; `getrandbits`, bounded draws,
-both sample branches, and shuffle are vector tested. NFKC masking covers
-normalized speaker aliases in profiles and dialogue. The answer key
-remains local and no unmasked dialogue enters a standalone gate report.
-The narrative evaluator preserves `UNTESTED` when no locked sample or
-verified review exists; standalone blocks without a verified PASS/FAIL
-review. Eighteen narrative tests cover voice sampling, masking, and
-reader review thresholds.
-
-Service integration enforces D1 (unique admitted script envelope), D2
-(unique schema-valid narrative ledger), D4 (VOICE-01 prerequisite
-blocking), and D6 (active project session). Four service tests cover
-live gate admission, envelope binding, and critic denial. Go process
-tests exercise the live gates through the actual gateway and kernel with
-clean, dangling, and ambiguous contexts.
-
-### Task 8A verification on Windows
-
-Windows verification passed 434 workspace tests in 44 suites and 14
-CRDT tests in two suites without default features. Both had zero
-failures, ignored tests or filtered tests. Seven Go packages passed 147
-subtests with 2 failures (pre-existing baseline `TestReleaseBinary-
-Dependencies/sialki-kerneld` UCRT DLL detection, not introduced by Task
-8A). Three packages had no test files. Clippy, Cargo audit under the
-existing policy (1,663 advisories and 687 dependencies), the Windows
-kernel release, all three Go release builds, Go vet and Go build passed.
-The cgo dependency listing was empty. The protected paths had no diff.
-Law 5 scan found no em dashes, en dashes, or prose hyphen violations.
-The oracle stayed clean at `083c7841a0a905b2de27683a9f0d8d4b87904f88`.
-
-See the Task 8A section of [ARCHITECTURE.md](ARCHITECTURE.md) for the
-full gate specification.
 
 ## Task 6 | iOS App Sandbox and hosted compilation
 
@@ -2232,7 +2331,11 @@ freeze outranks the dash law for fixtures.
    `checked_mul` (they return Result on overflow), matching the std
    checked arithmetic convention rather than the std::ops traits.
 
-## Scope Deferred at the Step 2b Handoff
+## Scope Deferred at the Step 2b Handoff (Historical Snapshot)
+
+The bullets below record what was deferred at the historical Step 2b
+handoff. Items marked ported in Task 8A are now complete locally in the
+working tree (see the Task 8A section at the top of this file).
 
 - Journal governance semantic admission: the oracle structural branch
   depends on the lease, state, effects and dispatch gate subsystems,
@@ -2243,24 +2346,28 @@ freeze outranks the dash law for fixtures.
 - `dispatch_gate.py` (dispatch store gate), production plan gate and
   closure gate: unported; anything needing them fails closed.
 - Full declaration aware I-01 identity gate and I-03 whole graph gate:
-  ported in Task 8A. I-01 validates declaration ownership, semantic ID
-  families, authority proof, and five field revision references. I-03
-  checks every admitted envelope and the work journal head with depth
-  64/65 boundary validation.
+  historically deferred at Step 2b; now ported and remediated in Task
+  8A. I-01 validates declaration ownership, semantic ID families,
+  authority proof, and five field revision references. I-03 checks every
+  admitted envelope and the work journal head with depth 64/65 boundary
+  validation.
 - Routing library pins (286 files, 69 skills, 217 references) are engine
   installation owned; Core ships the measurement machinery with
-  installation owned approved baselines. Skill packs arrive in Phase 4.
+  installation owned approved baselines. Skill packs arrived in Phase 4.
   With no tokenizer the handoff budget check reports I-18 BLOCKED.
-- Blind read receipt Ed25519 host confinement verification lands with
+- Blind read receipt Ed25519 host confinement verification landed with
   Step 3 IPC.
-- VOICE-01 narrative voice sampling: ported in Task 8A with CPython
-  compatible MT19937, NFKC masking, and verified reader review scoring.
-  Narrative beat disposition exception path is ported but has no
-  dedicated negative test yet.
-- Authenticated local IPC (Named Pipe / UDS); kerneld only opens the ledger.
-- Seat token brokering over IPC; `sialki connect` host config writers.
+- VOICE-01 narrative voice sampling: historically deferred at Step 2b;
+  now ported and remediated in Task 8A with CPython compatible MT19937,
+  NFKC masking, and verified reader review scoring. Narrative beat
+  disposition exception path is ported but has no dedicated negative
+  test yet.
+- Authenticated local IPC (Named Pipe / UDS); landed in Step 3.
+- Seat token brokering over IPC; `sialki connect` host config writers;
+  landed in Steps 3 and 4.
 - Cloud relay (Phase 2), Typst PDF crate (Phase 2), Loro CRDT crate and
-  Tauri desktop (Phase 3), skill packs (Phase 4).
+  Tauri desktop (Phase 3), skill packs (Phase 4): landed in subsequent
+  waves above.
 
 ## CI Results
 
@@ -2312,13 +2419,15 @@ freeze outranks the dash law for fixtures.
 
 ## Next Concrete Step
 
-Task 8A live identity, whole graph, and voice gates cleared locally on
-Windows. Owner publication of local `main` and hosted CI are pending.
-Task 8B deferred MCP gates remain open. Tasks 9 and 10 remain open.
-Keep M-05 separate. External editor import, native saves on macOS and
-Linux, device runtime and live blind host confinement remain unverified.
-Finding submission requires a provisioned external attester under
-`host-attesters.json`. The pre-existing `TestReleaseBinaryDependencies/
-sialki-kerneld` UCRT DLL detection failure at baseline needs a separate
-fix to add `api-ms-win-crt-*` DLLs to the Windows system library
-allowlist in `packaging_test.go`.
+Task 8A live identity, whole graph, and voice gates plus audit
+remediation Waves 1 through 4 passed locally on Windows with zero
+failures, zero skips, and `TestReleaseBinaryDependencies` passing for
+all four release binaries and live `cargo audit --deny warnings`
+clearance. Owner push of local `main` and hosted three OS CI
+verification are next. Task 8B deferred
+MCP gates (`dispatch_gate`, `production_plan`, `closure`) remain open.
+Tasks 9 and 10 remain open. Keep Task 7 M-05 (legacy Fountain and FDX
+response duplication) separate. External editor import, native saves on
+macOS and Linux, device runtime, and live blind host confinement remain
+unverified; finding submission requires a provisioned external attester
+under `host-attesters.json`.

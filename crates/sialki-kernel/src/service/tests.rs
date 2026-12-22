@@ -1527,3 +1527,1105 @@ fn pdf_and_otio_export_bind_capability_and_a_live_session() {
         "CAPABILITY_DENIED"
     );
 }
+
+fn service_voice_script() -> Vec<u8> {
+    let headings = [
+        "INT. LOCKER ROOM - NIGHT",
+        "INT. FOYER - DAY",
+        "INT. OFFICE - DAY",
+    ];
+    let actions = [
+        ("Isha opens the locker.", "She takes the photograph."),
+        ("Isha tests the keypad.", "The display goes black."),
+        ("Isha reads the code.", "She buries the paper."),
+    ];
+    let mut source = String::new();
+    for scene in 0..3 {
+        source.push_str(headings[scene]);
+        source.push_str("\n\n");
+        source.push_str(actions[scene].0);
+        source.push_str("\n\n");
+        let start = scene * 6 + 1;
+        let end = if scene == 2 { 8 } else { 6 };
+        for index in start..start + end {
+            let line = if index % 2 == 1 {
+                format!("ISHA\nIsha offers clue {index:02} to Ravi.")
+            } else {
+                format!("RAVI\nRavi answers clue {index:02} to Isha.")
+            };
+            source.push_str(&line);
+            source.push_str("\n\n");
+        }
+        source.push_str(actions[scene].1);
+        source.push_str("\n\n");
+    }
+    source.into_bytes()
+}
+
+fn live_pointer(record: &Value) -> Value {
+    crate::gates::identity::revision_pointer(record).expect("revision pointer")
+}
+
+fn live_creator() -> Value {
+    json!({
+        "seat": 0, "model": "Kimi-K3.1-Pro", "provider": "qoder_hosted",
+        "correlation_group": "moonshot-kimi", "run_id": "RUN-LIVE",
+        "host": "qoder_desktop", "skills": [],
+    })
+}
+
+fn live_envelope(
+    artifact_id: &str,
+    revision_id: &str,
+    kind: &str,
+    content_path: &str,
+    media_type: &str,
+    raw: &[u8],
+    dependencies: Value,
+) -> Value {
+    let at = "2026-11-22T00:00:00Z";
+    json!({
+        "schema_version": "1.1.0", "project_id": PROJECT, "format": "feature",
+        "artifact_id": artifact_id, "revision_id": revision_id, "kind": kind,
+        "content_path": content_path, "media_type": media_type,
+        "content_sha256": sha256_bytes(raw),
+        "dependency_manifest_sha256": sha256_canonical(&dependencies).unwrap(),
+        "lifecycle_state": "DRAFT", "dependencies": dependencies,
+        "creator": live_creator(), "created_at": at, "provenance": [],
+        "rights_refs": [], "approval_refs": [], "data_classification": "INTERNAL",
+        "permitted_providers": ["local_only"],
+        "retention": {"policy_id": "POL-LIVE", "delete_after": null},
+        "validation_report_ref": null,
+    })
+}
+
+fn live_evidence(evidence_id: &str, kind: &str, subject: Value, details: Value) -> Value {
+    let at = "2026-11-22T00:00:00Z";
+    let later = "2026-11-23T00:00:00Z";
+    let mut record = json!({
+        "record_type": "runtime_evidence", "schema_version": "1.1.0", "project_id": PROJECT,
+        "evidence_id": evidence_id, "kind": kind, "subject": subject,
+        "checked_at": at, "expires_at": later, "issuer_id": "ISS-01",
+        "verified": true, "details": details,
+    });
+    record["content_sha256"] = json!(sha256_canonical(&record).unwrap());
+    record
+}
+
+fn live_approval(
+    approval_id: &str,
+    approval_type: &str,
+    subject: &Value,
+    operations: &[&str],
+    evidence_id: &str,
+) -> Value {
+    let at = "2026-11-22T00:00:00Z";
+    let later = "2026-11-23T00:00:00Z";
+    json!({
+        "record_type": "approval", "schema_version": "1.1.0", "project_id": PROJECT,
+        "approval_id": approval_id, "approval_type": approval_type, "subject": subject,
+        "approver": {"approver_type": "human", "human_id": "HUM-01", "authority": "founder"},
+        "status": "ACTIVE", "issued_at": at, "expires_at": later,
+        "scope": {"format": "feature", "operations": operations, "artifact_ids": [subject["artifact_id"]]},
+        "policy_version": "1.1.0", "evidence_refs": [evidence_id],
+        "decision_reason": "Service test lock", "revocation": null, "cost_terms": null,
+    })
+}
+
+fn live_pass_report(target: &Value, report_artifact_id: &str, report_revision_id: &str) -> (Value, Vec<u8>) {
+    use crate::gates::report::{build_report, CandidatePin, Finding as GateFinding, ReportRequest, Status as GateStatus};
+
+    let at = "2026-11-22T00:00:00Z";
+    let checks = ["SCHEMA", "I-01", "I-02", "I-03", "I-06", "I-04"]
+        .into_iter()
+        .map(|rule| GateFinding {
+            rule: rule.to_string(),
+            status: GateStatus::Pass,
+            evidence: vec![target["content_sha256"].as_str().unwrap().to_string()],
+            message: "Verified service fixture check".to_string(),
+        })
+        .collect();
+    let report = build_report(&ReportRequest {
+        project_id: PROJECT.to_string(),
+        subcommand: "envelope".to_string(),
+        started_at: at.to_string(),
+        finished_at: at.to_string(),
+        candidate: Some(CandidatePin {
+            artifact_id: target["artifact_id"].as_str().unwrap().to_string(),
+            revision_id: target["revision_id"].as_str().unwrap().to_string(),
+            content_sha256: target["content_sha256"].as_str().unwrap().to_string(),
+            dependency_manifest_sha256: target["dependency_manifest_sha256"]
+                .as_str()
+                .unwrap()
+                .to_string(),
+        }),
+        checks,
+        strict: false,
+    })
+    .unwrap();
+    let raw = canonicalize(&report).unwrap().into_bytes();
+    let env = live_envelope(
+        report_artifact_id,
+        report_revision_id,
+        "validation_report",
+        &format!("{report_artifact_id}-content.json"),
+        "application/json",
+        &raw,
+        json!([]),
+    );
+    (env, raw)
+}
+
+#[derive(Default)]
+struct VoiceContextOptions {
+    wrong_script_id: bool,
+    wrong_format_extension: Option<&'static str>,
+    altered_script_bytes: bool,
+    graph_complete: Option<bool>,
+    authenticated: Option<bool>,
+    wrong_ledger_revision: bool,
+    duplicate_ledger: bool,
+    review_wrongs: Option<(usize, usize)>,
+}
+
+fn write_voice_context(
+    fixture: &StateFixture,
+    draft_id: &str,
+    draft_format: &str,
+    source: &[u8],
+    options: VoiceContextOptions,
+) {
+    use crate::gates::fountain::{parse_fountain, Kind};
+
+    let project = fixture.workspace.join("projects").join(PROJECT);
+    let _ = fs::remove_dir_all(project.join(".cinema-council"));
+    fs::create_dir_all(project.join(".cinema-council")).unwrap();
+    let mut records = Vec::new();
+    let mut trusted = Vec::new();
+
+    let write_bytes = |name: &str, raw: &[u8]| {
+        fs::write(project.join(name), raw).unwrap();
+        sha256_bytes(raw)
+    };
+    let add_json = |records: &mut Vec<Value>, name: &str, value: &Value| {
+        let raw = canonicalize(value).unwrap().into_bytes();
+        let sha = write_bytes(name, &raw);
+        records.push(json!({"path": name, "content_sha256": sha}));
+        sha
+    };
+    let add_trusted = |records: &mut Vec<Value>, trusted: &mut Vec<Value>, name: &str, value: &Value| {
+        let sha = add_json(records, name, value);
+        trusted.push(json!({
+            "project_id": PROJECT,
+            "evidence_id": value["evidence_id"],
+            "issuer_id": value["issuer_id"],
+            "content_sha256": sha,
+        }));
+    };
+
+    let script_ext = options.wrong_format_extension.unwrap_or(draft_format);
+    let script_content_name = format!("voice-script.{script_ext}");
+    let script_file_bytes = if options.altered_script_bytes {
+        b"INT. OTHER - DAY\n\nDifferent bytes.\n".to_vec()
+    } else {
+        source.to_vec()
+    };
+    write_bytes(&script_content_name, &script_file_bytes);
+    let script_artifact_id = if options.wrong_script_id {
+        "ART-WRONG-DRAFT".to_string()
+    } else {
+        draft_id.to_string()
+    };
+    let mut script_env = live_envelope(
+        &script_artifact_id,
+        "REV-SCRIPT",
+        "script",
+        &script_content_name,
+        "text/plain",
+        &script_file_bytes,
+        json!([]),
+    );
+    script_env["lifecycle_state"] = json!("LOCKED");
+    script_env["approval_refs"] = json!(["APR-SCRIPT"]);
+    let (script_report_env, script_report_raw) =
+        live_pass_report(&script_env, "ART-RPT-SCRIPT", "REV-RPT-SCRIPT");
+    write_bytes("ART-RPT-SCRIPT-content.json", &script_report_raw);
+    add_json(&mut records, "ART-RPT-SCRIPT.json", &script_report_env);
+    script_env["validation_report_ref"] = live_pointer(&script_report_env);
+    add_json(&mut records, "script-env.json", &script_env);
+    let script_ref = live_pointer(&script_env);
+    add_json(
+        &mut records,
+        "APR-SCRIPT.json",
+        &live_approval("APR-SCRIPT", "script_lock", &script_ref, &["lock"], "EVD-APR-SCRIPT"),
+    );
+    add_trusted(
+        &mut records,
+        &mut trusted,
+        "EVD-APR-SCRIPT.json",
+        &live_evidence(
+            "EVD-APR-SCRIPT",
+            "human_authentication",
+            script_ref.clone(),
+            json!({"human_id": "HUM-01", "authority": "founder", "signer_key_id": "KEY-APR-SCRIPT",
+                   "authentication_method": "Service fixture pin"}),
+        ),
+    );
+
+    let parsed = parse_fountain(source).unwrap();
+    let headings: Vec<_> = parsed
+        .elements
+        .iter()
+        .filter(|e| e.kind == Kind::SceneHeading)
+        .collect();
+    let acts: Vec<_> = parsed
+        .elements
+        .iter()
+        .filter(|e| e.kind == Kind::Action)
+        .collect();
+    let span_of = |e: &crate::gates::fountain::SpannedElement| {
+        json!({
+            "script": script_ref,
+            "first_line": e.line_start,
+            "last_line": e.line_end,
+            "element_id": e.span_id(),
+        })
+    };
+
+    let bible_scenes: Vec<Value> = (1..=3usize)
+        .map(|index| {
+            let sid = format!("SCN-0{index}");
+            json!({
+                "scene_id": sid, "scene_number": index.to_string(),
+                "presentation_order": 3 - index, "timeline_id": "TL-01",
+                "story_day_id": "DAY-01", "location_id": "LOC-01",
+                "character_ids": ["CHR-01"], "shot_ids": [],
+                "script_span": {
+                    "path": script_content_name, "scene_id": sid,
+                    "start_line": headings[index - 1].line_start,
+                    "end_line": acts[2 * (index - 1) + 1].line_end,
+                    "start_page": null, "end_page": null,
+                },
+                "facts": [], "information_states": [],
+            })
+        })
+        .collect();
+    let bible_events: Vec<Value> = (1..=3usize)
+        .map(|index| {
+            json!({
+                "event_id": format!("EVT-0{index}"), "scene_id": format!("SCN-0{index}"),
+                "story_day_id": "DAY-01", "chronological_order": index,
+                "description": "A recorded event",
+            })
+        })
+        .collect();
+    let bible_body = json!({
+        "schema_version": "1.1.0", "project_id": PROJECT, "format": "feature",
+        "bible_id": "BIB-01", "revision_id": "REV-BIBLE", "status": "LOCKED",
+        "script_revision": script_ref,
+        "track_policy": {"physical": "IN_SCOPE", "ai": "OUT_OF_SCOPE", "generation_authorized": false},
+        "world_rules": [],
+        "timelines": [{"timeline_id": "TL-01", "label": "Main", "time_basis": "relative_story",
+                       "story_days": [{"day_id": "DAY-01", "label": "First", "ordinal": 1}],
+                       "events": bible_events}],
+        "causality_edges": [], "scenes": bible_scenes,
+        "characters": [{
+            "character_id": "CHR-01", "canonical_name": "CHR-01", "subject_type": "FICTIONAL",
+            "drama": {"want": "Find truth", "need": "Trust", "stakes": "Friendship",
+                      "opposition_ids": [], "arc": "Growth", "relationship_ids": []},
+            "psychology": {"values": [], "belief": "Trust", "pressure_choices": [],
+                           "evidence_ids": [], "invented_diagnosis": false},
+            "voice": {"register": "Quiet", "cadence": "Even", "lexicon": [],
+                      "subtext_tactics": [], "pronunciation": [], "voice_rights_ids": []},
+            "visual": {"silhouette": "Upright", "physical_details": [], "palette": [],
+                       "hair_makeup": "Natural", "immutable_traits": [], "permitted_variations": []},
+            "casting": {"age_range": {"minimum": 18, "maximum": 35}, "performance_requirements": [],
+                        "language_dialect": [], "physical_vocal_requirements": [], "accessibility": [],
+                        "intimacy_stunt_boundaries": [], "availability_ids": []},
+            "likeness_consent_status": "NOT_REQUIRED", "rights_record_ids": [], "ai_turnaround_anchors": [],
+        }],
+        "wardrobe": [], "props": [],
+        "locations": [{
+            "location_id": "LOC-01", "name": "Room",
+            "physical": {"interior_exterior": "INT", "dimensions_m": [3, 3, 3],
+                         "power_spec": "Test only", "acoustic_constraints": [], "accessibility": [],
+                         "permits_rights_ids": [], "hazards": [], "capacity": 2, "timezone": "UTC"},
+            "ai": {"environment_anchors": [], "lighting_anchors": [], "geography": "Room",
+                   "immutable_features": [], "lighting_states": [], "lock_prompt": "Keep room"},
+        }],
+        "storyboards": [], "animatic_keyframes": [], "rights_record_ids": [],
+        "approval_ids": ["APR-SCRIPT", "APR-VISUAL", "APR-SAFETY"],
+        "documentary": null, "stage": null, "commercial": null,
+        "continuity_exports": [], "drift_audits": [], "audio_certifications": [],
+        "generation_requests": [],
+    });
+    let visual_raw = b"{}";
+    write_bytes("ART-VISUAL-content.json", visual_raw);
+    let mut visual_env = live_envelope(
+        "ART-VISUAL",
+        "REV-VISUAL",
+        "canon_asset",
+        "ART-VISUAL-content.json",
+        "application/json",
+        visual_raw,
+        json!([]),
+    );
+    visual_env["lifecycle_state"] = json!("LOCKED");
+    visual_env["approval_refs"] = json!(["APR-VISUAL"]);
+    let (visual_report_env, visual_report_raw) =
+        live_pass_report(&visual_env, "ART-RPT-VISUAL", "REV-RPT-VISUAL");
+    write_bytes("ART-RPT-VISUAL-content.json", &visual_report_raw);
+    add_json(&mut records, "ART-RPT-VISUAL.json", &visual_report_env);
+    visual_env["validation_report_ref"] = live_pointer(&visual_report_env);
+    add_json(&mut records, "ART-VISUAL.json", &visual_env);
+    let visual_ref = live_pointer(&visual_env);
+    add_json(
+        &mut records,
+        "APR-VISUAL.json",
+        &live_approval("APR-VISUAL", "visual_canon_lock", &visual_ref, &["lock"], "EVD-APR-VISUAL"),
+    );
+    add_trusted(
+        &mut records,
+        &mut trusted,
+        "EVD-APR-VISUAL.json",
+        &live_evidence(
+            "EVD-APR-VISUAL",
+            "human_authentication",
+            visual_ref.clone(),
+            json!({"human_id": "HUM-01", "authority": "founder", "signer_key_id": "KEY-APR-VISUAL",
+                   "authentication_method": "Service fixture pin"}),
+        ),
+    );
+
+    let bible_raw = canonicalize(&bible_body).unwrap().into_bytes();
+    write_bytes("ART-BIBLE.json", &bible_raw);
+    let bible_deps = json!([{"edge": "REFERENCES", "target": visual_ref, "invalidation_policy": "REVALIDATE_REFERENCE"}]);
+    let mut bible_env = live_envelope(
+        "ART-BIBLE",
+        "REV-BIBLE",
+        "production_bible",
+        "ART-BIBLE.json",
+        "application/json",
+        &bible_raw,
+        bible_deps,
+    );
+    bible_env["approval_refs"] = json!(["APR-SAFETY"]);
+    add_json(&mut records, "ART-BIBLE-env.json", &bible_env);
+    let bible_ref = live_pointer(&bible_env);
+    add_json(
+        &mut records,
+        "APR-SAFETY.json",
+        &live_approval(
+            "APR-SAFETY",
+            "physical_safety_legal_clearance",
+            &bible_ref,
+            &["physical_production"],
+            "EVD-APR-SAFETY",
+        ),
+    );
+    add_trusted(
+        &mut records,
+        &mut trusted,
+        "EVD-APR-SAFETY.json",
+        &live_evidence(
+            "EVD-APR-SAFETY",
+            "human_authentication",
+            bible_ref.clone(),
+            json!({"human_id": "HUM-01", "authority": "founder", "authentication_method": "Service fixture pin"}),
+        ),
+    );
+    for department in [
+        "production",
+        "script",
+        "camera",
+        "lighting",
+        "sound",
+        "art",
+        "costume",
+        "safety",
+        "legal",
+    ] {
+        let evd_id = format!("EVD-{department}");
+        add_trusted(
+            &mut records,
+            &mut trusted,
+            &format!("{evd_id}.json"),
+            &live_evidence(
+                &evd_id,
+                "department_review",
+                bible_ref.clone(),
+                json!({"department": department, "status": "APPROVED"}),
+            ),
+        );
+    }
+
+    let contract_body = json!({
+        "narrative": {
+            "required_beats": [{"id": "Payoff", "prerequisites": [], "outcome_event": "Open", "scene_id": "S1"}],
+            "optional_beats": [{"id": "Seed", "prerequisites": [], "outcome_event": "Learn", "scene_id": "S3"}],
+            "initial_states": [],
+            "voice": {
+                "seed": 42,
+                "principals": [
+                    {"speaker": "Isha", "profile": "Isha measures each promise before acting."},
+                    {"speaker": "Ravi", "profile": "Ravi answers with a precise challenge."},
+                ],
+                "answer_key_custodian": {"human_id": "HUM-CUSTODIAN", "signer_key_id": "KEY-CUSTODIAN"},
+            },
+            "motivated_goal_changes": [],
+        }
+    });
+    let contract_raw = canonicalize(&contract_body).unwrap().into_bytes();
+    write_bytes("ART-CONTRACT-content.json", &contract_raw);
+    let mut contract_env = live_envelope(
+        "ART-CONTRACT",
+        "REV-CONTRACT",
+        "story_contract",
+        "ART-CONTRACT-content.json",
+        "application/json",
+        &contract_raw,
+        json!([]),
+    );
+    contract_env["lifecycle_state"] = json!("LOCKED");
+    contract_env["approval_refs"] = json!(["APR-CONTRACT"]);
+    let (contract_report_env, contract_report_raw) =
+        live_pass_report(&contract_env, "ART-RPT-CONTRACT", "REV-RPT-CONTRACT");
+    write_bytes("ART-RPT-CONTRACT-content.json", &contract_report_raw);
+    add_json(&mut records, "ART-RPT-CONTRACT.json", &contract_report_env);
+    contract_env["validation_report_ref"] = live_pointer(&contract_report_env);
+    add_json(&mut records, "ART-CONTRACT.json", &contract_env);
+    let contract_ref = live_pointer(&contract_env);
+    add_json(
+        &mut records,
+        "APR-CONTRACT.json",
+        &live_approval(
+            "APR-CONTRACT",
+            "story_contract_lock",
+            &contract_ref,
+            &["lock"],
+            "EVD-APR-CONTRACT",
+        ),
+    );
+    add_trusted(
+        &mut records,
+        &mut trusted,
+        "EVD-APR-CONTRACT.json",
+        &live_evidence(
+            "EVD-APR-CONTRACT",
+            "human_authentication",
+            contract_ref.clone(),
+            json!({"human_id": "HUM-01", "authority": "founder", "signer_key_id": "KEY-APR-CONTRACT",
+                   "authentication_method": "Service fixture pin"}),
+        ),
+    );
+    add_trusted(
+        &mut records,
+        &mut trusted,
+        "EVD-CUSTODY.json",
+        &live_evidence(
+            "EVD-CUSTODY",
+            "human_authentication",
+            contract_ref.clone(),
+            json!({"human_id": "HUM-CUSTODIAN", "authority": "founder", "signer_key_id": "KEY-CUSTODIAN",
+                   "authentication_method": "Service custody fixture pin"}),
+        ),
+    );
+
+    let scenes: Vec<Value> = headings
+        .iter()
+        .enumerate()
+        .map(|(index, element)| {
+            json!({"id": format!("S{}", index + 1), "presentation": index + 1,
+                   "timeline": "Main", "span": span_of(element)})
+        })
+        .collect();
+    let event = |id: &str, scene: &str, tick: i64, act: usize| {
+        json!({"id": id, "scene_id": scene, "timeline": "Main", "story_tick": tick,
+               "within_tick": 0, "world": "objective", "span": span_of(acts[act])})
+    };
+    let open = event("Open", "S1", 30, 0);
+    let reveal = event("Reveal", "S2", 10, 2);
+    let learn = event("Learn", "S3", 20, 4);
+    let mut lines = Vec::new();
+    let mut scene = 0usize;
+    for element in &parsed.elements {
+        if element.kind == Kind::SceneHeading {
+            scene += 1;
+        } else if element.kind == Kind::Dialogue {
+            let index = lines.len() + 1;
+            let (speaker, recipient) = if index % 2 == 1 {
+                ("Isha", "Ravi")
+            } else {
+                ("Ravi", "Isha")
+            };
+            lines.push(json!({
+                "id": format!("D{index:02}"), "speaker": speaker, "recipient": recipient,
+                "scene_id": format!("S{scene}"), "span": span_of(element),
+                "tactic": "Press", "stated_goal": "Goal", "hidden_goal": null,
+            }));
+        }
+    }
+    let ledger_script_ref = if options.wrong_ledger_revision {
+        let mut wrong = script_ref.clone();
+        wrong["revision_id"] = json!("REV-OTHER-SCRIPT");
+        wrong
+    } else {
+        script_ref.clone()
+    };
+    let ledger = json!({
+        "v": 1, "project_id": PROJECT, "script": ledger_script_ref,
+        "contract": contract_ref, "bible": bible_ref,
+        "scenes": scenes, "events": [open.clone(), reveal, learn.clone()],
+        "edges": [{"from_event": "Open", "to_event": "Reveal", "kind": "reveals_to_audience"}],
+        "states": [
+            {"event_id": open["id"], "actor": "Isha", "fact": "LockerCode", "op": "use", "goal_id": null, "span": open["span"]},
+            {"event_id": learn["id"], "actor": "Isha", "fact": "LockerCode", "op": "learn", "goal_id": null, "span": learn["span"]},
+        ],
+        "beats": [{"id": "Payoff", "prerequisites": [], "outcome_event": "Open", "scene_id": "S1",
+                   "contract_ref": contract_ref, "required": true, "span": open["span"]}],
+        "lines": lines, "exceptions": [],
+    });
+    assert!(
+        crate::gates::schemas::KernelSchemas::shared()
+            .validate(&ledger, "narrative-ledger", None)
+            .is_empty()
+    );
+    let ledger_raw = canonicalize(&ledger).unwrap().into_bytes();
+    write_bytes("ART-LEDGER-content.json", &ledger_raw);
+    let ledger_env = live_envelope(
+        "ART-LEDGER",
+        "REV-LEDGER",
+        "research",
+        "ART-LEDGER-content.json",
+        "application/json",
+        &ledger_raw,
+        json!([]),
+    );
+    add_json(&mut records, "ART-LEDGER.json", &ledger_env);
+    if options.duplicate_ledger {
+        let second_env = live_envelope(
+            "ART-LEDGER-DUP",
+            "REV-LEDGER-DUP",
+            "research",
+            "ART-LEDGER-content.json",
+            "application/json",
+            &ledger_raw,
+            json!([]),
+        );
+        add_json(&mut records, "ART-LEDGER-DUP.json", &second_env);
+    }
+
+    if let Some((mut wrong_a, mut wrong_b)) = options.review_wrongs {
+        let dialogue: std::collections::BTreeMap<String, String> = (1..=20)
+            .map(|index| {
+                let text = if index % 2 == 1 {
+                    format!("Isha offers clue {index:02} to Ravi.")
+                } else {
+                    format!("Ravi answers clue {index:02} to Isha.")
+                };
+                (format!("D{index:02}"), text)
+            })
+            .collect();
+        let sample = crate::gates::narrative::sample_voice(
+            ledger["lines"].as_array().unwrap(),
+            &dialogue,
+            &contract_body["narrative"]["voice"],
+            &std::collections::BTreeSet::from(["Isha".to_string(), "Ravi".to_string()]),
+        )
+        .expect("voice sample");
+        let sample_sha = sha256_canonical(&sample.packet).unwrap();
+        let guesses: Vec<Value> = sample
+            .scoring_key()
+            .iter()
+            .map(|(actual, _, _)| {
+                let wrong = if actual == "A" && wrong_a > 0 {
+                    wrong_a -= 1;
+                    true
+                } else if actual == "B" && wrong_b > 0 {
+                    wrong_b -= 1;
+                    true
+                } else {
+                    false
+                };
+                if wrong {
+                    json!(if actual == "A" { "B" } else { "A" })
+                } else {
+                    json!(actual)
+                }
+            })
+            .collect();
+        let review = json!({
+            "v": 1, "script": script_ref, "contract": contract_ref,
+            "sample_sha256": sample_sha, "guesses": guesses,
+            "reader": {"approver_type": "human", "human_id": "HUM-READER", "authority": "founder"},
+            "reader_key_id": "KEY-READER", "authentication_evidence_id": "EVD-READER",
+        });
+        let review_raw = canonicalize(&review).unwrap().into_bytes();
+        write_bytes("ART-REVIEW-content.json", &review_raw);
+        let review_env = live_envelope(
+            "ART-REVIEW",
+            "REV-REVIEW",
+            "review",
+            "ART-REVIEW-content.json",
+            "application/json",
+            &review_raw,
+            json!([]),
+        );
+        add_json(&mut records, "ART-REVIEW.json", &review_env);
+        add_trusted(
+            &mut records,
+            &mut trusted,
+            "EVD-READER.json",
+            &live_evidence(
+                "EVD-READER",
+                "human_authentication",
+                live_pointer(&review_env),
+                json!({"human_id": "HUM-READER", "authority": "founder", "signer_key_id": "KEY-READER",
+                       "authentication_method": "Service reader fixture pin"}),
+            ),
+        );
+    }
+
+    let at = "2026-11-22T00:00:00Z";
+    let context = json!({
+        "schema_version": "1.1.0", "project_id": PROJECT, "decision_at": at,
+        "check_stage": "ADMISSION", "operation": "validate", "holder_run_id": null,
+        "current_fencing_token": null,
+        "graph_complete": options.graph_complete.unwrap_or(true),
+        "records": records, "requested_purpose": "local_authoring",
+        "requested_medium": "text", "requested_provider": "local_only",
+        "requested_territory": "WORLDWIDE", "retention_until": null,
+        "model_id": null, "region": null, "meter": null,
+    });
+    let context_raw = canonicalize(&context).unwrap().into_bytes();
+    let context_sha = write_bytes(".cinema-council/context.json", &context_raw);
+    let trust_path = fixture.private.join(crate::state::TRUST_INDEX_FILE);
+    fs::create_dir_all(trust_path.parent().unwrap()).unwrap();
+    let contexts = if options.authenticated.unwrap_or(true) {
+        json!([{"project_id": PROJECT, "content_sha256": context_sha}])
+    } else {
+        json!([])
+    };
+    let trust_raw = canonicalize(&json!({
+        "schema_version": "1.1.0", "contexts": contexts, "evidence": trusted,
+    }))
+    .unwrap()
+    .into_bytes();
+    fs::write(&trust_path, trust_raw).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(
+            trust_path.parent().unwrap(),
+            fs::Permissions::from_mode(0o700),
+        )
+        .unwrap();
+        fs::set_permissions(&trust_path, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+}
+
+fn assert_no_voice_report_leakage(report: &GateReport) {
+    let serialized = format!("{:?}", report.checks).to_lowercase();
+    for forbidden in [
+        "isha",
+        "ravi",
+        "answer_key",
+        "scoring_key",
+        "isha offers clue",
+        "ravi answers clue",
+        "hum-custodian",
+        "key-custodian",
+        "key-apr-contract",
+        "d01",
+        "d15",
+        "l60-l60",
+    ] {
+        assert!(
+            !serialized.contains(forbidden),
+            "unexpected leakage of {forbidden:?} in {serialized}"
+        );
+    }
+}
+
+#[test]
+fn live_gate_binding_rejects_wrong_id_wrong_format_and_wrong_bytes() {
+    let source = service_voice_script();
+    for (label, opts) in [
+        (
+            "wrong_draft_id",
+            VoiceContextOptions {
+                wrong_script_id: true,
+                review_wrongs: Some((0, 0)),
+                ..Default::default()
+            },
+        ),
+        (
+            "wrong_format",
+            VoiceContextOptions {
+                wrong_format_extension: Some("fdx"),
+                review_wrongs: Some((0, 0)),
+                ..Default::default()
+            },
+        ),
+        (
+            "altered_bytes",
+            VoiceContextOptions {
+                altered_script_bytes: true,
+                review_wrongs: Some((0, 0)),
+                ..Default::default()
+            },
+        ),
+    ] {
+        let (fixture, mut service, _session) = setup();
+        let (draft, _) = submit_for_export(&mut service, DraftFormat::Fountain, source.clone());
+        write_voice_context(&fixture, &draft, "fountain", &source, opts);
+        for gate in ["i-01", "i-03", "voice-01"] {
+            let report = validate_gate(&mut service, &draft, gate, None).unwrap();
+            assert_eq!(report.process_exit_code, 3, "{label} {gate}: {report:?}");
+            assert!(
+                report
+                    .checks
+                    .iter()
+                    .any(|check| check.rule_id == gate.to_uppercase()
+                        || check.rule_id == "CONTEXT_INVALID"),
+                "{label} {gate}: {report:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn live_gate_distinguishes_missing_malformed_unauthenticated_and_incomplete_contexts() {
+    let source = service_voice_script();
+
+    // Missing context (Ok(None)): no CONTEXT_INVALID check.
+    let (_fixture, mut service, _session) = setup();
+    let (draft, _) = submit_for_export(&mut service, DraftFormat::Fountain, source.clone());
+    for gate in ["i-01", "i-03", "voice-01"] {
+        let report = validate_gate(&mut service, &draft, gate, None).unwrap();
+        assert_eq!(report.process_exit_code, 3, "missing {gate}: {report:?}");
+        assert!(
+            report
+                .checks
+                .iter()
+                .all(|check| check.rule_id != "CONTEXT_INVALID"),
+            "missing {gate} unexpectedly reported CONTEXT_INVALID: {report:?}"
+        );
+        assert!(
+            report
+                .checks
+                .iter()
+                .any(|check| check.rule_id == gate.to_uppercase()),
+            "missing {gate}: {report:?}"
+        );
+    }
+
+    // Malformed context: reports CONTEXT_INVALID distinctly.
+    let (fixture, mut service, _session) = setup();
+    let (draft, _) = submit_for_export(&mut service, DraftFormat::Fountain, source.clone());
+    let ctx_dir = fixture
+        .workspace
+        .join("projects")
+        .join(PROJECT)
+        .join(".cinema-council");
+    fs::create_dir_all(&ctx_dir).unwrap();
+    fs::write(ctx_dir.join("context.json"), b"{\"malformed\":true}").unwrap();
+    for gate in ["i-01", "i-03", "voice-01"] {
+        let report = validate_gate(&mut service, &draft, gate, None).unwrap();
+        assert_eq!(report.process_exit_code, 3, "malformed {gate}: {report:?}");
+        assert!(
+            report
+                .checks
+                .iter()
+                .any(|check| check.rule_id == "CONTEXT_INVALID"),
+            "malformed {gate} did not report CONTEXT_INVALID: {report:?}"
+        );
+    }
+
+    // Unauthenticated context: BLOCKED (exit 3).
+    let (fixture, mut service, _session) = setup();
+    let (draft, _) = submit_for_export(&mut service, DraftFormat::Fountain, source.clone());
+    write_voice_context(
+        &fixture,
+        &draft,
+        "fountain",
+        &source,
+        VoiceContextOptions {
+            authenticated: Some(false),
+            review_wrongs: Some((0, 0)),
+            ..Default::default()
+        },
+    );
+    for gate in ["i-01", "i-03", "voice-01"] {
+        let report = validate_gate(&mut service, &draft, gate, None).unwrap();
+        assert_eq!(
+            report.process_exit_code, 3,
+            "unauthenticated {gate}: {report:?}"
+        );
+    }
+
+    // Incomplete context (graph_complete: false): BLOCKED (exit 3).
+    let (fixture, mut service, _session) = setup();
+    let (draft, _) = submit_for_export(&mut service, DraftFormat::Fountain, source.clone());
+    write_voice_context(
+        &fixture,
+        &draft,
+        "fountain",
+        &source,
+        VoiceContextOptions {
+            graph_complete: Some(false),
+            review_wrongs: Some((0, 0)),
+            ..Default::default()
+        },
+    );
+    for gate in ["i-01", "i-03", "voice-01"] {
+        let report = validate_gate(&mut service, &draft, gate, None).unwrap();
+        assert_eq!(report.process_exit_code, 3, "incomplete {gate}: {report:?}");
+    }
+}
+
+#[test]
+fn voice_gate_rejects_wrong_ledger_duplicate_ledgers_and_missing_review() {
+    let source = service_voice_script();
+    for (label, opts) in [
+        (
+            "wrong_ledger_revision",
+            VoiceContextOptions {
+                wrong_ledger_revision: true,
+                review_wrongs: Some((0, 0)),
+                ..Default::default()
+            },
+        ),
+        (
+            "duplicate_ledger",
+            VoiceContextOptions {
+                duplicate_ledger: true,
+                review_wrongs: Some((0, 0)),
+                ..Default::default()
+            },
+        ),
+        (
+            "missing_review",
+            VoiceContextOptions {
+                review_wrongs: None,
+                ..Default::default()
+            },
+        ),
+    ] {
+        let (fixture, mut service, _session) = setup();
+        let (draft, _) = submit_for_export(&mut service, DraftFormat::Fountain, source.clone());
+        write_voice_context(&fixture, &draft, "fountain", &source, opts);
+        let report = validate_gate(&mut service, &draft, "voice-01", None).unwrap();
+        assert_eq!(report.process_exit_code, 3, "{label}: {report:?}");
+        assert!(
+            report
+                .checks
+                .iter()
+                .any(|check| check.rule_id == "VOICE-01"),
+            "{label}: {report:?}"
+        );
+        assert_no_voice_report_leakage(&report);
+    }
+}
+
+#[test]
+fn voice_gate_scores_passing_and_failing_reviews_without_leakage() {
+    let source = service_voice_script();
+    for (label, wrongs, expected_exit) in [
+        ("passing_review", (0, 0), 0),
+        ("failing_review", (0, 5), 2),
+    ] {
+        let (fixture, mut service, _session) = setup();
+        let (draft, _) = submit_for_export(&mut service, DraftFormat::Fountain, source.clone());
+        write_voice_context(
+            &fixture,
+            &draft,
+            "fountain",
+            &source,
+            VoiceContextOptions {
+                review_wrongs: Some(wrongs),
+                ..Default::default()
+            },
+        );
+        let report = validate_gate(&mut service, &draft, "voice-01", None).unwrap();
+        assert_eq!(report.process_exit_code, expected_exit, "{label}: {report:?}");
+        assert!(
+            report
+                .checks
+                .iter()
+                .any(|check| check.rule_id == "VOICE-01"),
+            "{label}: {report:?}"
+        );
+        assert_no_voice_report_leakage(&report);
+    }
+}
+
+#[test]
+fn combined_m01_and_m05_context_passes_all_three_live_gates() {
+    let source = service_voice_script();
+    let (fixture, mut service, _session) = setup();
+    let (draft, _) = submit_for_export(&mut service, DraftFormat::Fountain, source.clone());
+    write_voice_context(
+        &fixture,
+        &draft,
+        "fountain",
+        &source,
+        VoiceContextOptions {
+            review_wrongs: Some((0, 0)),
+            ..Default::default()
+        },
+    );
+    for gate in ["i-01", "i-03", "voice-01"] {
+        let report = validate_gate(&mut service, &draft, gate, None).unwrap();
+        assert_eq!(report.process_exit_code, 0, "{gate}: {report:?}");
+        assert!(
+            report
+                .checks
+                .iter()
+                .any(|check| check.rule_id == gate.to_uppercase()),
+            "{gate}: {report:?}"
+        );
+        assert_no_voice_report_leakage(&report);
+    }
+}
+
+#[test]
+fn fdx_script_binding_works_across_live_gates() {
+    let source = br#"<FinalDraft Type="Screenplay"><Content><Paragraph Type="Scene Heading"><Text>INT. ROOM - DAY</Text></Paragraph><Paragraph Type="Action"><Text>Sam opens the door.</Text></Paragraph></Content></FinalDraft>"#.to_vec();
+    let (fixture, mut service, _session) = setup();
+    let (draft, _) = submit_for_export(&mut service, DraftFormat::Fdx, source.clone());
+    let project = fixture.workspace.join("projects").join(PROJECT);
+    let at = "2026-11-22T00:00:00Z";
+    fs::write(project.join("live-draft.fdx"), &source).unwrap();
+    let script = json!({
+        "schema_version": "1.1.0", "project_id": PROJECT, "format": "feature", "kind": "script",
+        "artifact_id": draft, "revision_id": "REV-FDX-SCRIPT",
+        "content_sha256": sha256_bytes(&source),
+        "dependency_manifest_sha256": sha256_canonical(&json!([])).unwrap(),
+        "content_path": "live-draft.fdx", "media_type": "application/xml",
+        "lifecycle_state": "DRAFT", "dependencies": [],
+        "creator": live_creator(), "created_at": at, "provenance": [],
+        "rights_refs": [], "approval_refs": [], "data_classification": "INTERNAL",
+        "permitted_providers": ["local_only"],
+        "retention": {"policy_id": "POL-LIVE", "delete_after": null},
+        "validation_report_ref": null,
+    });
+    let write = |path: &Path, value: &Value| {
+        let raw = canonicalize(value).unwrap().into_bytes();
+        fs::write(path, &raw).unwrap();
+        sha256_bytes(&raw)
+    };
+    let records = vec![json!({
+        "path": "live-fdx.json",
+        "content_sha256": write(&project.join("live-fdx.json"), &script),
+    })];
+    fs::create_dir(project.join(".cinema-council")).unwrap();
+    let context = json!({
+        "schema_version": "1.1.0", "project_id": PROJECT, "decision_at": at,
+        "check_stage": "ADMISSION", "operation": "validate", "holder_run_id": null,
+        "current_fencing_token": null, "graph_complete": true, "records": records,
+        "requested_purpose": "local_authoring", "requested_medium": "text",
+        "requested_provider": "local_only", "requested_territory": "WORLDWIDE",
+        "retention_until": null, "model_id": null, "region": null, "meter": null,
+    });
+    let context_sha = write(&project.join(".cinema-council/context.json"), &context);
+    let trust_path = fixture.private.join(crate::state::TRUST_INDEX_FILE);
+    fs::create_dir_all(trust_path.parent().unwrap()).unwrap();
+    write(
+        &trust_path,
+        &json!({"schema_version": "1.1.0", "contexts": [
+            {"project_id": PROJECT, "content_sha256": context_sha},
+        ], "evidence": []}),
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(
+            trust_path.parent().unwrap(),
+            fs::Permissions::from_mode(0o700),
+        )
+        .unwrap();
+        fs::set_permissions(&trust_path, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    for gate in ["i-01", "i-03"] {
+        let report = validate_gate(&mut service, &draft, gate, None).unwrap();
+        assert_eq!(report.process_exit_code, 0, "fdx {gate}: {report:?}");
+    }
+    let voice = validate_gate(&mut service, &draft, "voice-01", None).unwrap();
+    assert_eq!(voice.process_exit_code, 3, "fdx voice-01: {voice:?}");
+}
+
+#[test]
+fn all_four_delegated_seats_authorized_across_all_three_live_gates() {
+    let source = service_voice_script();
+    let (fixture, mut service, session) = setup();
+    let (draft, digest) = submit_for_export(&mut service, DraftFormat::Fountain, source.clone());
+    write_voice_context(
+        &fixture,
+        &draft,
+        "fountain",
+        &source,
+        VoiceContextOptions {
+            review_wrongs: Some((0, 0)),
+            ..Default::default()
+        },
+    );
+    let mut seats = Vec::new();
+    for role in [
+        SeatRole::Chair,
+        SeatRole::StoryArchitect,
+        SeatRole::Writer,
+        SeatRole::Preprod,
+    ] {
+        let mut req = issue(&session, 300, role);
+        req.draft_sha256 = digest.clone();
+        let Reply::SeatIssue(result) = call(&mut service, Operation::SeatIssue(req), None).unwrap()
+        else {
+            panic!("expected delegated seat");
+        };
+        let claims = result.claims.unwrap();
+        for gate in ["i-01", "i-03", "voice-01"] {
+            let report = validate_gate(&mut service, &draft, gate, Some(claims.clone())).unwrap();
+            assert_eq!(report.process_exit_code, 0, "{role:?} {gate}: {report:?}");
+        }
+        seats.push((role, claims));
+    }
+    call(&mut service, close_request(&session), None).unwrap();
+    for (role, claims) in seats {
+        for gate in ["i-01", "i-03", "voice-01"] {
+            assert_eq!(
+                validate_gate(&mut service, &draft, gate, Some(claims.clone()))
+                    .unwrap_err()
+                    .code,
+                "CAPABILITY_DENIED",
+                "{role:?} {gate} after close"
+            );
+        }
+    }
+}
+
+#[test]
+fn deferred_task_8b_gates_remain_blocked() {
+    let (_fixture, mut service, _session) = setup();
+    let source = b"INT. ROOM - DAY\n\nSam opens the door.\n".to_vec();
+    let (draft, _) = submit_for_export(&mut service, DraftFormat::Fountain, source);
+    for deferred in [
+        "dispatch_gate",
+        "dispatch",
+        "production plan",
+        "production_plan",
+        "production_plan_gate",
+        "closure",
+        "closure_gate",
+    ] {
+        let report = validate_gate(&mut service, &draft, deferred, None).unwrap();
+        assert_eq!(report.process_exit_code, 3, "{deferred}: {report:?}");
+        assert!(
+            report
+                .checks
+                .iter()
+                .any(|check| check.rule_id == deferred),
+            "{deferred}: {report:?}"
+        );
+    }
+}
