@@ -1,10 +1,11 @@
 //! I-03 whole project exact revision and current work graph validation.
 
 use crate::canonical::{sha256_bytes, sha256_canonical};
-use crate::gates::approvals::check_human_approval;
+use crate::gates::approvals::check_human_approval_in_graph;
 use crate::gates::context::{decision_time, DecisionContext};
 use crate::gates::identity::{check_revision_reference, revision_key, revision_pointer};
 use crate::gates::report::{verify_report_integrity, Finding, Status};
+use crate::gates::revocation::{build_revocation_closure, RevocationClosure};
 use crate::gates::rights::{check_rights_clearance, RightsRequest};
 use crate::gates::routing::check_dag;
 use crate::gates::schemas::KernelSchemas;
@@ -50,6 +51,8 @@ struct MandatoryEvidenceResult {
 
 struct GraphCache {
     captured_digests: Option<BTreeSet<String>>,
+    revocation_closure: Option<RevocationClosure>,
+    revocation_closure_builds: usize,
     report_results: BTreeMap<(Key, Key), Vec<Finding>>,
     mandatory_evidence_results: BTreeMap<Key, MandatoryEvidenceResult>,
     fresh_results: BTreeMap<(Key, bool), Vec<Finding>>,
@@ -61,6 +64,14 @@ struct GraphCache {
     budget_exceeded: bool,
 }
 
+fn budget_finding(steps: usize) -> Finding {
+    finding(
+        Status::Blocked,
+        vec![format!("steps={steps}")],
+        "Graph verification exceeded its aggregate step budget",
+    )
+}
+
 fn charge_budget(
     steps: &mut usize,
     budget_exceeded: &mut bool,
@@ -69,11 +80,7 @@ fn charge_budget(
     *steps = steps.saturating_add(1);
     if *steps > step_budget {
         *budget_exceeded = true;
-        Err(finding(
-            Status::Blocked,
-            vec![format!("steps={}", *steps)],
-            "Graph verification exceeded its aggregate step budget",
-        ))
+        Err(budget_finding(*steps))
     } else {
         Ok(())
     }
@@ -83,6 +90,8 @@ impl GraphCache {
     fn with_budget(step_budget: usize) -> GraphCache {
         GraphCache {
             captured_digests: None,
+            revocation_closure: None,
+            revocation_closure_builds: 0,
             report_results: BTreeMap::new(),
             mandatory_evidence_results: BTreeMap::new(),
             fresh_results: BTreeMap::new(),
@@ -97,6 +106,25 @@ impl GraphCache {
 
     fn charge(&mut self) -> Result<(), Finding> {
         charge_budget(&mut self.steps, &mut self.budget_exceeded, self.step_budget)
+    }
+
+    fn ensure_revocation_closure(
+        &mut self,
+        context: &DecisionContext,
+    ) -> Result<&RevocationClosure, Finding> {
+        if self.revocation_closure.is_none() {
+            let closure = build_revocation_closure(context, || {
+                charge_budget(&mut self.steps, &mut self.budget_exceeded, self.step_budget)
+                    .map_err(|_| ())
+            })
+            .map_err(|()| budget_finding(self.steps))?;
+            self.revocation_closure_builds = self.revocation_closure_builds.saturating_add(1);
+            self.revocation_closure = Some(closure);
+        }
+        Ok(self
+            .revocation_closure
+            .as_ref()
+            .expect("revocation closure initialized"))
     }
 
     fn ensure_captured_digests(
@@ -477,12 +505,13 @@ fn exact_output_report(
     subject: &Value,
     context: &DecisionContext,
     captured: &BTreeSet<String>,
-) -> bool {
+    mut charge: impl FnMut() -> Result<(), Finding>,
+) -> Result<bool, Finding> {
     if !context.graph_complete() || verify_report_integrity(body).is_err() {
-        return false;
+        return Ok(false);
     }
     let Some(actual) = context.revision(subject) else {
-        return false;
+        return Ok(false);
     };
     let expected = json!({
         "artifact_id": actual["artifact_id"],
@@ -495,7 +524,7 @@ fn exact_output_report(
         || body["project_id"] != data["project_id"]
         || body["candidate"] != expected
     {
-        return false;
+        return Ok(false);
     }
 
     let mut required: BTreeSet<String> = ["SCHEMA", "I-01", "I-02", "I-03", "I-06"]
@@ -542,45 +571,56 @@ fn exact_output_report(
         required.extend(payload_rule);
     }
     let Some(checks) = body["checks"].as_array() else {
-        return false;
+        return Ok(false);
     };
-    let reported: BTreeSet<&str> = checks
-        .iter()
-        .filter_map(|check| check["rule"].as_str())
-        .collect();
-    if !required.iter().all(|rule| reported.contains(rule.as_str())) {
-        return false;
+    let mut reported: BTreeSet<&str> = BTreeSet::new();
+    for check in checks {
+        charge()?;
+        if let Some(rule) = check["rule"].as_str() {
+            reported.insert(rule);
+        }
+    }
+    for rule in &required {
+        charge()?;
+        if !reported.contains(rule.as_str()) {
+            return Ok(false);
+        }
     }
 
-    if checks.iter().any(|check| {
-        check["status"] != json!("PASS")
-            || !check["evidence"].as_array().is_some_and(|evidence| {
-                evidence
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .any(|item| captured.contains(item))
-            })
-    }) {
-        return false;
-    }
-    if checks.iter().any(|check| {
-        check["rule"]
+    for check in checks {
+        charge()?;
+        if check["status"] != json!("PASS") {
+            return Ok(false);
+        }
+        let Some(evidence) = check["evidence"].as_array() else {
+            return Ok(false);
+        };
+        let is_sidecar = check["rule"]
             .as_str()
-            .is_some_and(|rule| sidecar.contains(rule))
-            && !check["evidence"]
-                .as_array()
-                .is_some_and(|evidence| evidence.contains(&actual["content_sha256"]))
-    }) {
-        return false;
+            .is_some_and(|rule| sidecar.contains(rule));
+        let mut has_captured = false;
+        let mut has_content_sha = false;
+        for item in evidence {
+            charge()?;
+            if !has_captured && item.as_str().is_some_and(|entry| captured.contains(entry)) {
+                has_captured = true;
+            }
+            if is_sidecar && !has_content_sha && *item == actual["content_sha256"] {
+                has_content_sha = true;
+            }
+        }
+        if !has_captured || (is_sidecar && !has_content_sha) {
+            return Ok(false);
+        }
     }
-    match (
+    Ok(match (
         decision_time(text(&body["started_at"])),
         decision_time(text(&body["finished_at"])),
         decision_time(text(&data["decision_at"])),
     ) {
         (Ok(started), Ok(finished), Ok(at)) => started <= finished && finished <= at,
         _ => false,
-    }
+    })
 }
 
 fn check_exact_pass_report(
@@ -622,11 +662,20 @@ fn check_exact_pass_report(
                 return vec![limit];
             }
         }
-        let captured = match cache.ensure_captured_digests(context) {
-            Ok(captured) => captured,
+        if let Err(limit) = cache.ensure_captured_digests(context) {
+            return vec![limit];
+        }
+        let captured = cache
+            .captured_digests
+            .as_ref()
+            .expect("captured digests initialized");
+        let is_exact = match exact_output_report(&body, subject, context, captured, || {
+            charge_budget(&mut cache.steps, &mut cache.budget_exceeded, cache.step_budget)
+        }) {
+            Ok(is_exact) => is_exact,
             Err(limit) => return vec![limit],
         };
-        if !exact_output_report(&body, subject, context, captured) {
+        if !is_exact {
             vec![finding(
                 Status::Fail,
                 Vec::new(),
@@ -772,7 +821,7 @@ fn check_approval_refs(
             findings.push(limit);
             return (findings, unresolved_revocation_blocked);
         }
-        let approval = context.record(identity);
+        let approval = context.record_ref(identity);
         let Some(approval) = approval else {
             findings.push(finding(
                 if context.graph_complete() {
@@ -789,16 +838,32 @@ fn check_approval_refs(
             .as_array()
             .and_then(|operations| operations.first())
             .and_then(Value::as_str);
-        for row in check_human_approval(
-            Some(&approval),
+        if let Err(limit) = cache.ensure_revocation_closure(context) {
+            findings.push(limit);
+            return (findings, unresolved_revocation_blocked);
+        }
+        let closure = cache
+            .revocation_closure
+            .as_ref()
+            .expect("revocation closure initialized");
+        let rows = match check_human_approval_in_graph(
+            Some(approval),
             Some(reference),
-            None,
-            Some(context),
             operation,
-        )
-        .into_iter()
-        .filter_map(remap)
-        {
+            context,
+            closure,
+            || {
+                charge_budget(&mut cache.steps, &mut cache.budget_exceeded, cache.step_budget)
+                    .map_err(|_| ())
+            },
+        ) {
+            Ok(rows) => rows,
+            Err(()) => {
+                findings.push(budget_finding(cache.steps));
+                return (findings, unresolved_revocation_blocked);
+            }
+        };
+        for row in rows.into_iter().filter_map(remap) {
             if row.status == Status::Blocked && row.message == UNRESOLVED_REVOCATION_MESSAGE {
                 unresolved_revocation_blocked.push(row);
             } else {
@@ -918,11 +983,36 @@ fn evaluate_fresh_revision(
                             ));
                         }
                     }
-                    findings.extend(
-                        check_human_approval(Some(&content), None, None, Some(context), None)
-                            .into_iter()
-                            .filter_map(remap),
-                    );
+                    if let Err(limit) = cache.ensure_revocation_closure(context) {
+                        findings.push(limit);
+                        return findings;
+                    }
+                    let closure = cache
+                        .revocation_closure
+                        .as_ref()
+                        .expect("revocation closure initialized");
+                    let rows = match check_human_approval_in_graph(
+                        Some(&content),
+                        None,
+                        None,
+                        context,
+                        closure,
+                        || {
+                            charge_budget(
+                                &mut cache.steps,
+                                &mut cache.budget_exceeded,
+                                cache.step_budget,
+                            )
+                            .map_err(|_| ())
+                        },
+                    ) {
+                        Ok(rows) => rows,
+                        Err(()) => {
+                            findings.push(budget_finding(cache.steps));
+                            return findings;
+                        }
+                    };
+                    findings.extend(rows.into_iter().filter_map(remap));
                 }
                 "right" => findings.extend(
                     check_rights_clearance(Some(&content), &rights_request(context), Some(context))
@@ -1724,13 +1814,25 @@ mod tests {
         json!({"edge": "DERIVES_FROM", "target": ptr(target), "invalidation_policy": "TRANSITIVE_STALE"})
     }
 
-    fn pass_report_env(fixture: &mut MiniFixture, target: &Value, name: &str) -> Value {
+    fn pass_report_env_with_extra_evidence(
+        fixture: &mut MiniFixture,
+        target: &Value,
+        name: &str,
+        extra_evidence: Vec<String>,
+    ) -> Value {
+        let mut first_evidence = vec![target["content_sha256"].as_str().unwrap().to_string()];
+        first_evidence.extend(extra_evidence);
         let checks = ["SCHEMA", "I-01", "I-02", "I-03", "I-06", "I-04"]
             .into_iter()
-            .map(|rule| Finding {
+            .enumerate()
+            .map(|(index, rule)| Finding {
                 rule: rule.to_string(),
                 status: Status::Pass,
-                evidence: vec![target["content_sha256"].as_str().unwrap().to_string()],
+                evidence: if index == 0 {
+                    first_evidence.clone()
+                } else {
+                    vec![target["content_sha256"].as_str().unwrap().to_string()]
+                },
                 message: "Fixture pass".to_string(),
             })
             .collect();
@@ -1755,9 +1857,24 @@ mod tests {
         fixture.add_env(name, report, "validation_report", Vec::new())
     }
 
-    fn locked_artifact(fixture: &mut MiniFixture, name: &str, approval_id: &str) -> Value {
+    fn pass_report_env(fixture: &mut MiniFixture, target: &Value, name: &str) -> Value {
+        pass_report_env_with_extra_evidence(fixture, target, name, Vec::new())
+    }
+
+    fn locked_artifact_with_extras(
+        fixture: &mut MiniFixture,
+        name: &str,
+        approval_id: &str,
+        extra_approval_evidence: Vec<String>,
+        extra_report_evidence: Vec<String>,
+    ) -> Value {
         let mut art = fixture.add_env(name, json!({}), "story_contract", Vec::new());
-        let report = pass_report_env(fixture, &art, &format!("{name}-RPT"));
+        let report = pass_report_env_with_extra_evidence(
+            fixture,
+            &art,
+            &format!("{name}-RPT"),
+            extra_report_evidence,
+        );
         art["approval_refs"] = json!([approval_id]);
         art["validation_report_ref"] = ptr(&report);
         art["lifecycle_state"] = json!("LOCKED");
@@ -1773,6 +1890,8 @@ mod tests {
         });
         evd["content_sha256"] = json!(sha256_canonical(&evd).unwrap());
         fixture.add(&format!("EVD-{approval_id}.json"), evd, true);
+        let mut evidence_refs = extra_approval_evidence;
+        evidence_refs.push(format!("EVD-{approval_id}"));
         fixture.add(
             &format!("{approval_id}.json"),
             json!({
@@ -1782,12 +1901,16 @@ mod tests {
                 "approver": {"approver_type": "human", "human_id": "HUM-01", "authority": "founder"},
                 "status": "ACTIVE", "issued_at": WHEN, "expires_at": LATER,
                 "scope": {"format": "feature", "operations": ["lock"], "artifact_ids": [name]},
-                "policy_version": "1.1.0", "evidence_refs": [format!("EVD-{approval_id}")],
+                "policy_version": "1.1.0", "evidence_refs": evidence_refs,
                 "decision_reason": "Unit lock", "revocation": null, "cost_terms": null,
             }),
             false,
         );
         art
+    }
+
+    fn locked_artifact(fixture: &mut MiniFixture, name: &str, approval_id: &str) -> Value {
+        locked_artifact_with_extras(fixture, name, approval_id, Vec::new(), Vec::new())
     }
 
     fn work_item(inputs: &[Value], id: &str, depends: Vec<String>) -> Value {
@@ -1953,6 +2076,111 @@ mod tests {
                     .message
                     .contains("Graph verification exceeded its aggregate step budget")),
             "{under_budget:?}"
+        );
+    }
+
+    #[test]
+    fn revocation_closure_stays_none_without_approvals() {
+        let mut plain = MiniFixture::new();
+        let leaf = plain.add_env("ART-LEAF", json!({}), "research", Vec::new());
+        let plain_ctx = plain.load();
+        let (findings, cache) = check_graph_dependencies_with_budget(
+            &ptr(&leaf),
+            &[],
+            Some(&plain_ctx),
+            64,
+            MAX_GRAPH_STEPS,
+        );
+        assert_eq!(findings[0].status, Status::Pass, "{findings:?}");
+        assert!(cache.revocation_closure.is_none());
+        assert_eq!(cache.revocation_closure_builds, 0);
+    }
+
+    #[test]
+    fn closure_builds_once_and_meters_approval_and_report_evidence() {
+        let run_ten = |extra_approval: Vec<String>, extra_report: Vec<String>| {
+            let mut fixture = MiniFixture::new();
+            let mut first = None;
+            for i in 0..10 {
+                let (apr_ev, rpt_ev) = if i == 0 {
+                    (extra_approval.clone(), extra_report.clone())
+                } else {
+                    (Vec::new(), Vec::new())
+                };
+                let art = locked_artifact_with_extras(
+                    &mut fixture,
+                    &format!("ART-IN-{i}"),
+                    &format!("APR-IN-{i}"),
+                    apr_ev,
+                    rpt_ev,
+                );
+                if i == 0 {
+                    first = Some(art);
+                }
+            }
+            let ctx = fixture.load();
+            check_graph_dependencies_with_budget(
+                &ptr(first.as_ref().unwrap()),
+                &[],
+                Some(&ctx),
+                64,
+                MAX_GRAPH_STEPS,
+            )
+        };
+
+        let (base_findings, base_cache) = run_ten(Vec::new(), Vec::new());
+        assert_eq!(base_findings[0].status, Status::Pass, "{base_findings:?}");
+        assert!(base_cache.revocation_closure.is_some());
+        assert_eq!(base_cache.revocation_closure_builds, 1);
+
+        let extra_k: usize = 25;
+        let extra_approval_refs: Vec<String> =
+            (0..extra_k).map(|i| format!("EVD-EXTRA-{i}")).collect();
+        let (apr_findings, apr_cache) = run_ten(extra_approval_refs, Vec::new());
+        assert_eq!(apr_findings[0].status, Status::Pass, "{apr_findings:?}");
+        assert_eq!(apr_cache.revocation_closure_builds, 1);
+        assert!(
+            apr_cache.steps >= base_cache.steps + 2 * extra_k,
+            "expected at least {} steps, got {}",
+            base_cache.steps + 2 * extra_k,
+            apr_cache.steps
+        );
+
+        let extra_m: usize = 40;
+        let extra_report_evidence: Vec<String> =
+            (0..extra_m).map(|i| format!("ev-{i}")).collect();
+        let (rpt_findings, rpt_cache) = run_ten(Vec::new(), extra_report_evidence);
+        assert_eq!(rpt_findings[0].status, Status::Pass, "{rpt_findings:?}");
+        assert_eq!(rpt_cache.revocation_closure_builds, 1);
+        assert!(
+            rpt_cache.steps >= base_cache.steps + extra_m,
+            "expected at least {} steps, got {}",
+            base_cache.steps + extra_m,
+            rpt_cache.steps
+        );
+    }
+
+    #[test]
+    fn independent_fixed_step_cap_blocks_excess_approval_evidence() {
+        let mut fixture = MiniFixture::new();
+        let extra_approval_refs: Vec<String> =
+            (0..200).map(|i| format!("EVD-EXTRA-{i}")).collect();
+        let art = locked_artifact_with_extras(
+            &mut fixture,
+            "ART-LOCK",
+            "APR-01",
+            extra_approval_refs,
+            Vec::new(),
+        );
+        let ctx = fixture.load();
+        let fixed_budget = 150;
+        let (findings, cache) =
+            check_graph_dependencies_with_budget(&ptr(&art), &[], Some(&ctx), 64, fixed_budget);
+        assert!(cache.budget_exceeded);
+        assert!(
+            findings.iter().any(|row| row.status == Status::Blocked
+                && row.message == "Graph verification exceeded its aggregate step budget"),
+            "{findings:?}"
         );
     }
 }

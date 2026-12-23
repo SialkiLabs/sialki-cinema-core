@@ -95,6 +95,7 @@ fn exact_semantic_reference_failures_are_rejected() {
         match mutation {
             "digest" | "project" | "dangling" => payload["subject"] = reference,
             "anchor" => {
+                add(&mut fixture, "ART-OTHER", json!({}), "research");
                 let mut right = common::right_record("RGT-01", "original_authorship", &reference);
                 right["holder_id"] = json!("PRT-01");
                 fixture.add("RGT-01.json", right, false);
@@ -133,6 +134,13 @@ fn exact_semantic_reference_failures_are_rejected() {
                 ),
                 "expected anchor mismatch finding, got: {findings:?}"
             );
+            assert!(
+                !findings.iter().any(|row| row
+                    .message
+                    .contains("Referenced logical identity is never declared")),
+                "unexpected undeclared identity finding, got: {findings:?}"
+            );
+            assert_eq!(findings.len(), 1, "{findings:?}");
             let mut control_fixture = IndexedFixture::new();
             let control_source = add(&mut control_fixture, "ART-SOURCE", json!({}), "research");
             let control_ref = pointer(&control_source);
@@ -839,6 +847,75 @@ fn oversized_logical_id_array_exceeds_shared_traversal_budget() {
     let mut fixture = IndexedFixture::new();
     let payload = json!({"scene_ids": vec![json!("SCN-01"); 250_001]});
     let candidate = add(&mut fixture, "ART-HUGE", payload, "research");
+    let context = fixture.load(true).unwrap();
+    let findings = check_identity(&candidate, Some(&context));
+    assert_eq!(verdict(&findings), "FAIL", "{findings:?}");
+    assert!(
+        has_finding(
+            &findings,
+            "Malformed, cyclic or excessive structured identity input"
+        ),
+        "expected traversal budget finding, got: {findings:?}"
+    );
+}
+
+#[test]
+fn unvalidated_journal_lookalike_keeps_all_pointer_slots_active() {
+    let mut fixture = IndexedFixture::new();
+    let candidate = add(
+        &mut fixture,
+        "ART-FAKE-JOURNAL",
+        json!({
+            "journal_id": "JRN-FAKE",
+            "validation_report_ref": "not-a-pointer",
+        }),
+        "research",
+    );
+    let context = fixture.load(true).unwrap();
+    let findings = check_identity(&candidate, Some(&context));
+    assert_eq!(verdict(&findings), "FAIL", "{findings:?}");
+    assert!(
+        has_finding(&findings, "Incomplete or extended revision pointer"),
+        "expected pointer validation finding, got: {findings:?}"
+    );
+}
+
+#[test]
+fn unvalidated_approval_lookalike_keeps_all_pointer_slots_active() {
+    let mut fixture = IndexedFixture::new();
+    let candidate = add(
+        &mut fixture,
+        "ART-FAKE-APPROVAL",
+        json!({
+            "approval_id": "APR-FAKE",
+            "validation_report_ref": 42,
+        }),
+        "research",
+    );
+    let context = fixture.load(true).unwrap();
+    let findings = check_identity(&candidate, Some(&context));
+    assert_eq!(verdict(&findings), "FAIL", "{findings:?}");
+    assert!(
+        has_finding(&findings, "Incomplete or extended revision pointer"),
+        "expected pointer validation finding, got: {findings:?}"
+    );
+}
+
+#[test]
+fn oversized_authority_evidence_refs_exceeds_shared_traversal_budget() {
+    let mut fixture = IndexedFixture::new();
+    let source = add(&mut fixture, "ART-SOURCE", json!({}), "research");
+    let payload = json!({
+        "subject": pointer(&source),
+        "approver": {
+            "approver_type": "human",
+            "human_id": "HUM-01",
+            "authority": "founder",
+        },
+        "evidence_refs": vec![json!("EVD-MISS"); 130_000],
+    });
+    assert!(walk_nodes(&payload).is_ok());
+    let candidate = add(&mut fixture, "ART-AUTH-HUGE", payload, "research");
     let context = fixture.load(true).unwrap();
     let findings = check_identity(&candidate, Some(&context));
     assert_eq!(verdict(&findings), "FAIL", "{findings:?}");

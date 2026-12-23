@@ -455,9 +455,9 @@ impl Service {
                 ]
             }
         };
-        let mut candidates: Vec<Value> = context
-            .records()
-            .into_iter()
+        let mut candidates: Vec<&Value> = context
+            .indexed_records_slice()
+            .iter()
             .map(|(_, record)| record)
             .filter(|record| {
                 record["kind"] == json!("script")
@@ -480,14 +480,14 @@ impl Service {
             )];
         }
         let script = candidates.remove(0);
-        let Some(script_reference) = revision_pointer(&script) else {
+        let Some(script_reference) = revision_pointer(script) else {
             return vec![blocked(
                 rule,
                 "The admitted script envelope lacks an exact revision",
             )];
         };
         match gate {
-            "i-01" => check_identity(&script, Some(&context)),
+            "i-01" => check_identity(script, Some(&context)),
             "i-03" => check_graph_dependencies(
                 &script_reference,
                 script["dependencies"]
@@ -502,18 +502,18 @@ impl Service {
 
     fn evaluate_voice(&self, context: &DecisionContext, script: &Value) -> Vec<Finding> {
         let mut ledgers = Vec::new();
-        for (_, envelope) in context.records() {
+        for (_, envelope) in context.indexed_records_slice() {
             if envelope["media_type"] != json!("application/json") {
                 continue;
             }
-            let Some(reference) = revision_pointer(&envelope) else {
+            let Some(reference) = revision_pointer(envelope) else {
                 continue;
             };
-            let Some(ledger) = context.content_record(&reference) else {
+            let Some(ledger) = context.content_record_shared(&reference) else {
                 continue;
             };
             if KernelSchemas::shared()
-                .validate(&ledger, "narrative-ledger", None)
+                .validate(ledger.as_ref(), "narrative-ledger", None)
                 .is_empty()
                 && ledger["script"] == *script
             {
@@ -526,7 +526,7 @@ impl Service {
                 "A unique schema valid narrative ledger for the exact script revision is required",
             )];
         }
-        let reviews: Vec<_> = check_narrative(&ledgers[0], Some(context))
+        let reviews: Vec<_> = check_narrative(ledgers[0].as_ref(), Some(context))
             .into_iter()
             .filter(|finding| finding.rule == "VOICE-01")
             .collect();

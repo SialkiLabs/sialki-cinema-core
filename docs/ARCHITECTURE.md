@@ -713,6 +713,12 @@ on attempt 1 across all three runners: `ubuntu-latest` job `158126405440` in
 7m29s, `windows-latest` job `158126405683` in 10m32s, and `macos-latest` job
 `158126404953` in 14m11s.
 
+Commit `b62ab2c2d278428654757a51abbb16e517112aa8` passed hosted CI run
+[51381807351](https://github.com/SialkiLabs/sialki-cinema-core/actions/runs/51381807351)
+(`attempt 1`) across all three runners: `ubuntu-latest` job `158753248694` in
+8m40s, `windows-latest` job `158753248657` in 10m57s, and `macos-latest` job
+`158753248283` in 15m23s.
+
 `cinema_gate_validate` now admits `i-01`, `i-03`, and `voice-01` only during
 an active project session. Controller proof and the existing chair, architect,
 writer, and preproduction seats use the same evaluators. A critic receives
@@ -762,7 +768,10 @@ fixture parity:
 
 - `H-02` pointer enforcement: schema derived `PointerSlotSpec`
   (`allows_object`, `allows_array`, `allows_null`) is validated before the
-  nonobject early return in I-01. Structural malformed pointer checks remain
+  nonobject early return in I-01. Every inferred schema from `schema_for`
+  must pass full schema validation via `validated_schema` before narrowing
+  `pointer_slots`; unvalidated lookalikes fall back to
+  `all_revision_pointer_slots()`. Structural malformed pointer checks remain
   active on contained JSON body roots, exempting only admitted envelope roots
   and schema validated `production-bible` roots. The authenticated
   `validation_report` `/candidate` exception is preserved.
@@ -783,14 +792,22 @@ fixture parity:
   and pointer checks stay active everywhere.
 - `M-02` and `M-03` resource bounds: `DecisionContext` exposes borrowed and
   `Arc` accessors (`record_ref`, `data_ref`, `indexed_records_slice`,
-  `trusted_evidence_slice`, and `content_record_shared`) to avoid deep clones.
-  I-01 streams nodes incrementally under one shared 250,000 node identity
-  budget with bounded logical ID slice iteration. I-03 initializes
-  `captured_digests` lazily (skipping unconditional raw content hashing when
-  no validation reports are checked and avoiding rehash when an envelope
-  carries `content_sha256`), caches predecessor completion and causal target
-  sets, and fails closed with `BLOCKED` (exit code 3) if the aggregate
-  50,000 step graph budget is exceeded.
+  `trusted_evidence_slice`, and `content_record_shared`) to avoid deep clones
+  and pre indexes unique `record_ref` and `trusted_evidence_ref` lookups at
+  admission. `identity.rs` streams nodes incrementally under one shared
+  250,000 node identity budget with bounded logical ID slice iteration, and
+  streams authority authentication through
+  `check_human_authentication_borrowed` without premature `Vec` collection or
+  owning context reads; `service/operations.rs` uses borrowed live gate reads.
+  `graph.rs` initializes `captured_digests` lazily (skipping unconditional raw
+  content hashing when no validation reports are checked and avoiding rehash
+  when an envelope carries `content_sha256`), lazily builds one decision scoped
+  `RevocationClosure` per graph check (at most once when approvals are
+  evaluated), delegates approval checks through budgeted
+  `check_human_approval_in_graph`, meters nested report `evidence` items inside
+  `exact_output_report`, caches predecessor completion and causal target sets,
+  and fails closed with `BLOCKED` (exit code 3) if the aggregate 50,000 step
+  graph budget is exceeded.
 - `H-04` and `M-04` voice masking: one idempotent NFKC, full Unicode casefold,
   then NFKC pipeline per Unicode starter cluster is shared across alias
   preparation (`CanonicalAlias`), dialogue and profile masking, and post mask

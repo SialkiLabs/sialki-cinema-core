@@ -3,7 +3,7 @@
 //!
 //! The standalone gate uses the same exact helpers as every admission gate.
 
-use crate::gates::approvals::check_authenticated_human;
+use crate::gates::approvals::check_human_authentication_borrowed;
 use crate::gates::context::DecisionContext;
 use crate::gates::report::{verify_report_integrity, Finding, Status};
 use crate::gates::schemas::{KernelSchemas, SCHEMA_NAMES};
@@ -131,7 +131,6 @@ struct NodeVisit<'a> {
     slot: &'a str,
     in_pointer_array: bool,
     in_scoped_narrative: bool,
-    count: usize,
     stack_len: usize,
 }
 
@@ -147,7 +146,7 @@ fn visit_nodes_bounded<F>(
     mut visitor: F,
 ) -> Result<Vec<Finding>, String>
 where
-    F: FnMut(&Value, &NodeVisit<'_>) -> Result<Vec<Finding>, String>,
+    F: FnMut(&Value, &NodeVisit<'_>, &mut usize) -> Result<Vec<Finding>, String>,
 {
     let mut stack: Vec<VisitFrame<'_>> = vec![VisitFrame {
         node: value,
@@ -176,10 +175,9 @@ where
             slot: &slot,
             in_pointer_array,
             in_scoped_narrative,
-            count: *count,
             stack_len: stack.len(),
         };
-        findings.extend(visitor(node, &visit)?);
+        findings.extend(visitor(node, &visit, count)?);
         match node {
             Value::Object(map) => {
                 for (key, child) in map {
@@ -948,6 +946,26 @@ struct BodyScanTarget<'a> {
     valid_body_root: bool,
 }
 
+fn validated_schema(
+    value: &Value,
+    is_envelope_root: bool,
+) -> (Option<&'static str>, bool, bool) {
+    match schema_for(value) {
+        Some((name, def))
+            if KernelSchemas::shared()
+                .validate(value, name, def)
+                .is_empty() =>
+        {
+            (
+                Some(name),
+                is_kernel_schema(name),
+                !is_envelope_root && name == "production-bible",
+            )
+        }
+        _ => (None, true, false),
+    }
+}
+
 fn scan_identity_body(
     state: &mut IdentityScanState<'_>,
     target: BodyScanTarget<'_>,
@@ -976,7 +994,7 @@ fn scan_identity_body(
         &mut state.total_count,
         pointer_slots,
         scoped_narrative,
-        |node, visit| {
+        |node, visit, count| {
             let mut node_findings = Vec::new();
             let path = visit.path;
             let slot = visit.slot;
@@ -1135,7 +1153,6 @@ fn scan_identity_body(
                     }
                 }
             }
-            let mut pending_logical = 0usize;
             for (field, value) in object {
                 let escaped_field = escape_json_pointer(field);
                 if authority_slot(field) {
@@ -1154,83 +1171,121 @@ fn scan_identity_body(
                                 "Authority slot requires a HUM identity",
                             ));
                         } else {
-                            let human_id = human_id.as_str().unwrap().to_string();
-                            let mut subject = record_ref
+                            let human_id = human_id.as_str().unwrap();
+                            let mut subject: Option<Cow<'_, Value>> = record_ref
                                 .get("subject")
                                 .filter(|subject| !subject.is_null())
-                                .cloned();
+                                .map(Cow::Borrowed);
                             if subject.is_none() {
-                                let bound: Vec<_> = records
-                                    .iter()
-                                    .filter(|(_, record)| {
-                                        record.get("artifact_id").and_then(Value::as_str)
-                                            == Some(owner)
-                                            && record.get("revision_id").and_then(Value::as_str)
-                                                == Some(scope)
-                                    })
-                                    .collect();
-                                if bound.len() == 1 {
-                                    subject = revision_pointer(&bound[0].1);
+                                let mut unique_bound: Option<&Value> = None;
+                                let mut ambiguous = false;
+                                for (_, record) in records {
+                                    *count = count.saturating_add(1);
+                                    if count.saturating_add(visit.stack_len) > 250_000 {
+                                        return Err(
+                                            "Identity traversal exceeds its depth/node bound"
+                                                .to_string(),
+                                        );
+                                    }
+                                    if record.get("artifact_id").and_then(Value::as_str)
+                                        == Some(owner)
+                                        && record.get("revision_id").and_then(Value::as_str)
+                                            == Some(scope)
+                                    {
+                                        if unique_bound.is_some() {
+                                            ambiguous = true;
+                                            break;
+                                        }
+                                        unique_bound = Some(record);
+                                    }
+                                }
+                                if !ambiguous {
+                                    subject = unique_bound
+                                        .and_then(revision_pointer)
+                                        .map(Cow::Owned);
                                 }
                             }
                             let Some(subject) = subject else {
                                 node_findings.push(finding(
                                     Status::Blocked,
-                                    vec![human_id],
+                                    vec![human_id.to_string()],
                                     "Authority lacks an exact indexed subject binding",
                                 ));
                                 continue;
                             };
-                            let proof_ids: Vec<String> = record_ref["evidence_refs"]
-                                .as_array()
-                                .map(|refs| {
-                                    refs.iter()
-                                        .filter_map(Value::as_str)
-                                        .map(str::to_string)
-                                        .collect()
-                                })
-                                .unwrap_or_else(|| {
-                                    trusted_evidence
-                                        .iter()
-                                        .map(|(identity, _)| identity.clone())
-                                        .collect()
-                                });
-                            let human = if value.is_object() {
-                                Some(value.clone())
+                            let human: Option<Cow<'_, Value>> = if value.is_object() {
+                                Some(Cow::Borrowed(value))
                             } else {
-                                trusted_evidence.iter().find_map(|(_, proof)| {
+                                let mut found = None;
+                                for (_, proof) in trusted_evidence {
+                                    *count = count.saturating_add(1);
+                                    if count.saturating_add(visit.stack_len) > 250_000 {
+                                        return Err(
+                                            "Identity traversal exceeds its depth/node bound"
+                                                .to_string(),
+                                        );
+                                    }
                                     let proof_record = proof.record_ref();
-                                    (proof_record["kind"] == "human_authentication"
-                                        && proof_record["subject"] == subject
-                                        && proof_record["details"]["human_id"]
-                                            == json!(human_id))
-                                    .then(|| {
-                                        json!({
-                                            "approver_type": "human", "human_id": human_id,
+                                    if proof_record["kind"] == "human_authentication"
+                                        && proof_record["subject"] == *subject
+                                        && proof_record["details"]["human_id"].as_str()
+                                            == Some(human_id)
+                                    {
+                                        found = Some(Cow::Owned(json!({
+                                            "approver_type": "human",
+                                            "human_id": human_id,
                                             "authority": proof_record["details"]["authority"],
-                                        })
-                                    })
-                                })
+                                        })));
+                                        break;
+                                    }
+                                }
+                                found
                             };
                             let Some(human) = human else {
                                 node_findings.push(finding(
                                     Status::Blocked,
-                                    vec![human_id],
+                                    vec![human_id.to_string()],
                                     "Authority identity has no independently authenticated subject proof",
                                 ));
                                 continue;
                             };
-                            node_findings.extend(
-                                check_authenticated_human(
-                                    Some(&human),
-                                    &proof_ids,
-                                    &subject,
+                            let evidence_array = record_ref
+                                .get("evidence_refs")
+                                .and_then(Value::as_array)
+                                .or_else(|| object.get("evidence_refs").and_then(Value::as_array));
+                            let mut charge = || -> Result<(), ()> {
+                                *count = count.saturating_add(1);
+                                if count.saturating_add(visit.stack_len) > 250_000 {
+                                    Err(())
+                                } else {
+                                    Ok(())
+                                }
+                            };
+                            let checks = match evidence_array {
+                                Some(refs) => check_human_authentication_borrowed(
+                                    human.as_ref(),
+                                    subject.as_ref(),
+                                    refs.iter().filter_map(Value::as_str),
                                     Some(context),
                                     "I-01",
-                                    None,
-                                )
-                                .into_iter()
-                                .filter(|check| check.status != Status::Pass),
+                                    &mut charge,
+                                ),
+                                None => check_human_authentication_borrowed(
+                                    human.as_ref(),
+                                    subject.as_ref(),
+                                    trusted_evidence.iter().map(|(id, _)| id.as_str()),
+                                    Some(context),
+                                    "I-01",
+                                    &mut charge,
+                                ),
+                            }
+                            .map_err(|()| {
+                                "Identity traversal exceeds its depth/node bound".to_string()
+                            })?;
+                            node_findings.extend(
+                                checks
+                                    .into_iter()
+                                    .filter(|check| check.status != Status::Pass),
                             );
                         }
                     }
@@ -1249,13 +1304,8 @@ fn scan_identity_body(
                 let prefix = semantic_prefix(field, participant);
                 for identity in items {
                     if is_array {
-                        pending_logical += 1;
-                        if visit
-                            .count
-                            .saturating_add(visit.stack_len)
-                            .saturating_add(pending_logical)
-                            > 250_000
-                        {
+                        *count = count.saturating_add(1);
+                        if count.saturating_add(visit.stack_len) > 250_000 {
                             return Err(
                                 "Identity traversal exceeds its depth/node bound".to_string(),
                             );
@@ -1415,29 +1465,7 @@ fn check_identity_admitted(
         if let Some(body) = contained_body {
             let body_ref = body.as_ref();
             let (body_schema, body_kernel_enforced, body_root_exempt) =
-                match schema_for(body_ref).map(|(name, _)| name) {
-                    Some("narrative-ledger") => {
-                        let valid = KernelSchemas::shared()
-                            .validate(body_ref, "narrative-ledger", None)
-                            .is_empty();
-                        if valid {
-                            (Some("narrative-ledger"), false, false)
-                        } else {
-                            (None, true, false)
-                        }
-                    }
-                    Some("production-bible") => {
-                        let valid = KernelSchemas::shared()
-                            .validate(body_ref, "production-bible", None)
-                            .is_empty();
-                        if valid {
-                            (Some("production-bible"), true, true)
-                        } else {
-                            (None, true, false)
-                        }
-                    }
-                    other => (other, other.is_none_or(is_kernel_schema), false),
-                };
+                validated_schema(body_ref, false);
             let scoped_narrative = record["kind"] == json!("story_contract")
                 && body_ref.get("narrative").is_some_and(|narrative| {
                     KernelSchemas::shared()
@@ -1458,8 +1486,8 @@ fn check_identity_admitted(
                 },
             )?;
         }
-        let record_schema = schema_for(record).map(|(name, _)| name);
-        let record_kernel_enforced = record_schema.is_none_or(is_kernel_schema);
+        let (record_schema, record_kernel_enforced, record_root_exempt) =
+            validated_schema(record, true);
         scan_identity_body(
             &mut state,
             BodyScanTarget {
@@ -1470,7 +1498,7 @@ fn check_identity_admitted(
                 kernel_enforced: record_kernel_enforced,
                 scoped_narrative: false,
                 is_envelope_root: true,
-                valid_body_root: false,
+                valid_body_root: record_root_exempt,
             },
         )?;
     }

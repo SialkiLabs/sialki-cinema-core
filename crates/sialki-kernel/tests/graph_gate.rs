@@ -1420,3 +1420,97 @@ fn excess_nested_graph_work_blocks_with_exit_code_3() {
     assert_eq!(built["result"], json!("BLOCKED"));
     assert_eq!(built["exit_code"], json!(3));
 }
+
+#[test]
+fn excess_nested_report_evidence_blocks_with_exit_code_3() {
+    let mut fixture = IndexedFixture::new();
+    let mut candidate = add(
+        &mut fixture,
+        "ART-LOCK",
+        json!({}),
+        "story_contract",
+        Vec::new(),
+    );
+    let mut oversized_evidence = vec![candidate["content_sha256"].as_str().unwrap().to_string()];
+    oversized_evidence.extend((0..50_005).map(|i| format!("ev-{i}")));
+    let checks = ["SCHEMA", "I-01", "I-02", "I-03", "I-06", "I-04"]
+        .into_iter()
+        .enumerate()
+        .map(|(index, rule)| Finding {
+            rule: rule.to_string(),
+            status: Status::Pass,
+            evidence: if index == 0 {
+                oversized_evidence.clone()
+            } else {
+                vec![candidate["content_sha256"].as_str().unwrap().to_string()]
+            },
+            message: "Exact independently recorded check in this fixture".to_string(),
+        })
+        .collect();
+    let report_body = build_report(&ReportRequest {
+        project_id: "PRJ-TEST".to_string(),
+        subcommand: "envelope".to_string(),
+        started_at: WHEN.to_string(),
+        finished_at: WHEN.to_string(),
+        candidate: Some(CandidatePin {
+            artifact_id: candidate["artifact_id"].as_str().unwrap().to_string(),
+            revision_id: candidate["revision_id"].as_str().unwrap().to_string(),
+            content_sha256: candidate["content_sha256"].as_str().unwrap().to_string(),
+            dependency_manifest_sha256: candidate["dependency_manifest_sha256"]
+                .as_str()
+                .unwrap()
+                .to_string(),
+        }),
+        checks,
+        strict: false,
+    })
+    .unwrap();
+    let report = add(
+        &mut fixture,
+        "ART-BIG-RPT",
+        report_body,
+        "validation_report",
+        Vec::new(),
+    );
+    candidate["approval_refs"] = json!(["APR-01"]);
+    candidate["validation_report_ref"] = pointer(&report);
+    candidate["lifecycle_state"] = json!("LOCKED");
+    replace(&mut fixture, "ART-LOCK.json", candidate.clone());
+    let subject = pointer(&candidate);
+    fixture.add(
+        "authentication.json",
+        evidence(
+            "EVD-AUTH",
+            "human_authentication",
+            Some(subject.clone()),
+            json!({"human_id": "HUM-01", "authority": "founder",
+                   "authentication_method": "Independent operator fixture pin"}),
+        ),
+        true,
+    );
+    fixture.add(
+        "approval.json",
+        approval_record("APR-01", "story_contract_lock", &subject, &["lock"]),
+        false,
+    );
+    let context = fixture.load(true).unwrap();
+    let findings = check_graph_dependencies(&pointer(&candidate), &[], Some(&context));
+    assert_eq!(verdict(&findings), "BLOCKED", "{findings:?}");
+    assert!(
+        findings.iter().any(|row| row.status == Status::Blocked
+            && row.message == "Graph verification exceeded its aggregate step budget"),
+        "{findings:?}"
+    );
+    let built = build_report(&ReportRequest {
+        project_id: "PRJ-TEST".to_string(),
+        subcommand: "envelope".to_string(),
+        started_at: WHEN.to_string(),
+        finished_at: WHEN.to_string(),
+        candidate: None,
+        checks: findings,
+        strict: false,
+    })
+    .unwrap();
+    assert_eq!(built["result"], json!("BLOCKED"));
+    assert_eq!(built["exit_code"], json!(3));
+}

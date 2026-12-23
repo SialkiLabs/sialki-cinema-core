@@ -193,13 +193,81 @@ impl TrustedEvidence {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RecordLocation {
+    Record(usize),
+    WorkItem {
+        record_index: usize,
+        item_index: usize,
+    },
+    Ambiguous,
+}
+
+fn insert_record_location(
+    index: &mut BTreeMap<String, RecordLocation>,
+    id: &str,
+    location: RecordLocation,
+) {
+    index
+        .entry(id.to_string())
+        .and_modify(|existing| *existing = RecordLocation::Ambiguous)
+        .or_insert(location);
+}
+
+fn index_record(
+    index: &mut BTreeMap<String, RecordLocation>,
+    record_index: usize,
+    record: &Value,
+) {
+    let mut seen = [""; ID_KEYS.len() + 1];
+    let mut seen_len = 0usize;
+    for key in std::iter::once("artifact_id").chain(ID_KEYS) {
+        if let Some(id) = record.get(key).and_then(Value::as_str) {
+            if !seen[..seen_len].contains(&id) {
+                seen[seen_len] = id;
+                seen_len += 1;
+                insert_record_location(index, id, RecordLocation::Record(record_index));
+            }
+        }
+    }
+    if let Some(items) = record.get("work_items").and_then(Value::as_array) {
+        for (item_index, item) in items.iter().enumerate() {
+            if let Some(id) = item.get("work_item_id").and_then(Value::as_str) {
+                insert_record_location(
+                    index,
+                    id,
+                    RecordLocation::WorkItem {
+                        record_index,
+                        item_index,
+                    },
+                );
+            }
+        }
+    }
+}
+
+fn index_trusted_evidence(
+    evidence: &[(String, TrustedEvidence)],
+) -> BTreeMap<String, Option<usize>> {
+    let mut index = BTreeMap::new();
+    for (position, (evidence_id, _)) in evidence.iter().enumerate() {
+        index
+            .entry(evidence_id.clone())
+            .and_modify(|existing| *existing = None)
+            .or_insert(Some(position));
+    }
+    index
+}
+
 #[derive(Debug)]
 pub struct DecisionContext {
     data: Value,
     raw_sha256: String,
     indexed_records: Vec<(String, Value)>,
+    record_index: BTreeMap<String, RecordLocation>,
     revisions: HashMap<Vec<String>, Option<usize>>,
     trusted_evidence: Vec<(String, TrustedEvidence)>,
+    trusted_evidence_index: BTreeMap<String, Option<usize>>,
     index_authenticated: bool,
     contained_content: BTreeMap<String, Vec<u8>>,
     contained_json: BTreeMap<String, Arc<Value>>,
@@ -230,11 +298,13 @@ impl DecisionContext {
         self.index_authenticated && self.data["graph_complete"] == json!(true)
     }
 
+    pub fn trusted_evidence_ref(&self, evidence_id: &str) -> Option<&TrustedEvidence> {
+        let index = (*self.trusted_evidence_index.get(evidence_id)?)?;
+        self.trusted_evidence.get(index).map(|(_, item)| item)
+    }
+
     pub fn evidence(&self, evidence_id: &str) -> Option<&TrustedEvidence> {
-        self.trusted_evidence
-            .iter()
-            .find(|(key, _)| key == evidence_id)
-            .map(|(_, item)| item)
+        self.trusted_evidence_ref(evidence_id)
     }
 
     pub fn trusted_evidence(&self) -> Vec<(String, Value)> {
@@ -248,31 +318,27 @@ impl DecisionContext {
         &self.trusted_evidence
     }
 
+    pub fn record_ref(&self, record_id: &str) -> Option<&Value> {
+        match self.record_index.get(record_id).copied()? {
+            RecordLocation::Record(record_index) => self
+                .indexed_records
+                .get(record_index)
+                .map(|(_, record)| record),
+            RecordLocation::WorkItem {
+                record_index,
+                item_index,
+            } => self
+                .indexed_records
+                .get(record_index)
+                .and_then(|(_, record)| record.get("work_items"))
+                .and_then(Value::as_array)
+                .and_then(|items| items.get(item_index)),
+            RecordLocation::Ambiguous => None,
+        }
+    }
+
     pub fn record(&self, record_id: &str) -> Option<Value> {
-        let mut matches = Vec::new();
-        for (_, record) in &self.indexed_records {
-            let mut keys = vec!["artifact_id"];
-            keys.extend(ID_KEYS);
-            if keys
-                .iter()
-                .any(|key| record.get(*key).and_then(Value::as_str) == Some(record_id))
-            {
-                matches.push(record.clone());
-            }
-            if let Some(items) = record.get("work_items").and_then(Value::as_array) {
-                for item in items {
-                    if item.get("work_item_id").and_then(Value::as_str) == Some(record_id)
-                    {
-                        matches.push(item.clone());
-                    }
-                }
-            }
-        }
-        if matches.len() == 1 {
-            matches.pop()
-        } else {
-            None
-        }
+        self.record_ref(record_id).cloned()
     }
 
     pub fn resolve_revision(&self, pointer: &Value) -> Option<Value> {
@@ -450,6 +516,7 @@ fn admit(
     let mut paths: HashSet<String> = HashSet::new();
     let mut identities: HashSet<(String, String)> = HashSet::new();
     let mut records = Vec::new();
+    let mut record_index = BTreeMap::new();
     let mut revisions = HashMap::new();
     let mut contents: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     let mut contained_json = BTreeMap::new();
@@ -602,6 +669,7 @@ fn admit(
                 .and_modify(|index| *index = None)
                 .or_insert(Some(records.len()));
         }
+        index_record(&mut record_index, records.len(), &record);
         records.push((relative.to_string(), record));
     }
 
@@ -613,14 +681,183 @@ fn admit(
         .contains(&context_pin);
     canonicalize(&data).map_err(|_| AdmitError::Invalid)?;
     normalize_integers(&mut data)?;
+    let trusted_evidence_index = index_trusted_evidence(&admitted);
     Ok(DecisionContext {
         data,
         raw_sha256,
         indexed_records: records,
+        record_index,
         revisions,
         trusted_evidence: admitted,
+        trusted_evidence_index,
         index_authenticated,
         contained_content: contents,
         contained_json: json_contents,
     })
+}
+
+#[cfg(test)]
+impl DecisionContext {
+    pub(crate) fn from_test_parts(
+        data: Value,
+        raw_sha256: String,
+        indexed_records: Vec<(String, Value)>,
+        trusted_evidence: Vec<(String, Value)>,
+        index_authenticated: bool,
+        contained_content: BTreeMap<String, Vec<u8>>,
+    ) -> Self {
+        let mut record_index = BTreeMap::new();
+        let mut revisions = HashMap::new();
+        for (position, (_, record)) in indexed_records.iter().enumerate() {
+            if let Some(key) = revision_key(record) {
+                revisions
+                    .entry(key)
+                    .and_modify(|index| *index = None)
+                    .or_insert(Some(position));
+            }
+            index_record(&mut record_index, position, record);
+        }
+        let trusted_evidence: Vec<(String, TrustedEvidence)> = trusted_evidence
+            .into_iter()
+            .map(|(id, record)| {
+                let canonical = canonicalize(&record).unwrap_or_default().into_bytes();
+                let digest = sha256_bytes(&canonical);
+                (
+                    id,
+                    TrustedEvidence {
+                        canonical_bytes: canonical,
+                        raw_sha256: digest,
+                        record,
+                    },
+                )
+            })
+            .collect();
+        let trusted_evidence_index = index_trusted_evidence(&trusted_evidence);
+        Self {
+            data,
+            raw_sha256,
+            indexed_records,
+            record_index,
+            revisions,
+            trusted_evidence,
+            trusted_evidence_index,
+            index_authenticated,
+            contained_content,
+            contained_json: BTreeMap::new(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scan_record_linear(context: &DecisionContext, record_id: &str) -> Option<Value> {
+        let mut matches = Vec::new();
+        for (_, record) in context.indexed_records_slice() {
+            if std::iter::once("artifact_id")
+                .chain(ID_KEYS)
+                .any(|key| record.get(key).and_then(Value::as_str) == Some(record_id))
+            {
+                matches.push(record.clone());
+            }
+            if let Some(items) = record.get("work_items").and_then(Value::as_array) {
+                for item in items {
+                    if item.get("work_item_id").and_then(Value::as_str) == Some(record_id) {
+                        matches.push(item.clone());
+                    }
+                }
+            }
+        }
+        if matches.len() == 1 {
+            matches.pop()
+        } else {
+            None
+        }
+    }
+
+    #[test]
+    fn record_ref_matches_record_for_unique_missing_work_item_and_ambiguous_ids() {
+        let unique_env = json!({"artifact_id": "ART-01", "revision_id": "REV-01"});
+        let multi_key_same_id = json!({"artifact_id": "CLM-SINGLE", "claim_id": "CLM-SINGLE"});
+        let dup_a = json!({"approval_id": "APR-DUP", "label": "a"});
+        let dup_b = json!({"approval_id": "APR-DUP", "label": "b"});
+        let work_unique = json!({"work_item_id": "WRK-01"});
+        let work_dup_a = json!({"work_item_id": "WRK-DUP", "label": "a"});
+        let work_dup_b = json!({"work_item_id": "WRK-DUP", "label": "b"});
+        let work_collides_top = json!({"work_item_id": "CLM-COLLIDE"});
+        let top_collides_work = json!({"claim_id": "CLM-COLLIDE"});
+        let journal = json!({
+            "journal_id": "JRN-01",
+            "work_items": [work_unique, work_dup_a, work_dup_b, work_collides_top],
+        });
+        let records = vec![
+            ("art.json".to_string(), unique_env),
+            ("single.json".to_string(), multi_key_same_id),
+            ("dup-a.json".to_string(), dup_a),
+            ("dup-b.json".to_string(), dup_b),
+            ("top-collide.json".to_string(), top_collides_work),
+            ("journal.json".to_string(), journal),
+        ];
+        let context = DecisionContext::from_test_parts(
+            json!({"graph_complete": true}),
+            "0".repeat(64),
+            records,
+            Vec::new(),
+            true,
+            BTreeMap::new(),
+        );
+
+        for id in [
+            "ART-01",
+            "CLM-SINGLE",
+            "JRN-01",
+            "WRK-01",
+            "NOPE-01",
+            "APR-DUP",
+            "WRK-DUP",
+            "CLM-COLLIDE",
+        ] {
+            let expected = scan_record_linear(&context, id);
+            assert_eq!(context.record_ref(id), expected.as_ref(), "record_ref mismatch for {id}");
+            assert_eq!(context.record(id), expected, "record mismatch for {id}");
+        }
+
+        assert!(std::ptr::eq(
+            context.record_ref("ART-01").unwrap(),
+            &context.indexed_records_slice()[0].1
+        ));
+        assert!(std::ptr::eq(
+            context.record_ref("WRK-01").unwrap(),
+            &context.indexed_records_slice()[5].1["work_items"][0]
+        ));
+    }
+
+    #[test]
+    fn trusted_evidence_ref_handles_unique_missing_and_duplicate_ids() {
+        let evd_unique = json!({"evidence_id": "EVD-01", "kind": "human_authentication"});
+        let evd_dup_a = json!({"evidence_id": "EVD-DUP", "kind": "human_authentication", "n": 1});
+        let evd_dup_b = json!({"evidence_id": "EVD-DUP", "kind": "human_authentication", "n": 2});
+        let context = DecisionContext::from_test_parts(
+            json!({"graph_complete": true}),
+            "0".repeat(64),
+            Vec::new(),
+            vec![
+                ("EVD-01".to_string(), evd_unique.clone()),
+                ("EVD-DUP".to_string(), evd_dup_a),
+                ("EVD-DUP".to_string(), evd_dup_b),
+            ],
+            true,
+            BTreeMap::new(),
+        );
+
+        let admitted = context.trusted_evidence_ref("EVD-01").unwrap();
+        assert_eq!(admitted.record_ref(), &evd_unique);
+        assert!(std::ptr::eq(admitted, &context.trusted_evidence_slice()[0].1));
+        assert!(std::ptr::eq(context.evidence("EVD-01").unwrap(), admitted));
+        assert!(context.trusted_evidence_ref("EVD-404").is_none());
+        assert!(context.evidence("EVD-404").is_none());
+        assert!(context.trusted_evidence_ref("EVD-DUP").is_none());
+        assert!(context.evidence("EVD-DUP").is_none());
+    }
 }

@@ -14,15 +14,129 @@ Published Task 8A remediation commit
 in 7m29s, `windows-latest` job `158126405683` in 10m32s, and `macos-latest`
 job `158126404953` in 14m11s.
 
-Task 8A signoff clearance remediation (Waves 1 through 4) cleared locally on
-Windows above `3261c5ce98d57920d93d3d980ed418c614b5d67a`, closing all 9
-residual Codex findings (`H-02`, `H-03`, `H-04`, `M-01`, `M-02`, `M-03`,
-`M-06`, `L-03`, and `I-01`). Resolve the clearance commit with
-`git log -1 --format=%H -- crates/sialki-kernel/src/gates/narrative.rs`.
+Task 8A signoff clearance remediation (Waves 1 through 4) was published as
+commit `b62ab2c2d278428654757a51abbb16e517112aa8` and passed hosted CI run
+[51381807351](https://github.com/SialkiLabs/sialki-cinema-core/actions/runs/51381807351)
+(`attempt 1`) across all three runners: `ubuntu-latest` job `158753248694`
+in 8m40s, `windows-latest` job `158753248657` in 10m57s, and `macos-latest`
+job `158753248283` in 15m23s. Codex signoff on `b62ab2c` closed 12 of 17
+findings, leaving 5 residual findings open (`H-02`, `M-02`, `M-03`, `L-03`,
+and `I-01`).
+
+The final clearance pass above `b62ab2c2d278428654757a51abbb16e517112aa8`
+remediates all 5 residual findings locally on Windows. Resolve the final
+clearance commit with
+`git log -1 --format=%H -- crates/sialki-kernel/src/gates/graph.rs`.
 Publication, hosted three OS CI (including `go test -race`), and final read
 only Codex signoff follow owner push before Task 8B admission.
 
-### Task 8A signoff clearance remediation (above 3261c5c)
+### Task 8A final clearance pass (above b62ab2c)
+
+Modified files in the final clearance pass (10 total):
+
+- `crates/sialki-kernel/src/gates/approvals.rs`
+- `crates/sialki-kernel/src/gates/context.rs`
+- `crates/sialki-kernel/src/gates/graph.rs`
+- `crates/sialki-kernel/src/gates/identity.rs`
+- `crates/sialki-kernel/src/gates/revocation.rs`
+- `crates/sialki-kernel/src/service/operations.rs`
+- `crates/sialki-kernel/tests/graph_gate.rs`
+- `crates/sialki-kernel/tests/identity_gate.rs`
+- `docs/ARCHITECTURE.md`
+- `docs/HANDOFF.md`
+
+Remediated residual findings:
+
+- `H-02`: every inferred schema from `schema_for` must pass full schema
+  validation via `validated_schema` before narrowing `pointer_slots`;
+  unvalidated lookalikes fall back to `all_revision_pointer_slots()`.
+  Regressions added in `identity_gate.rs`
+  (`unvalidated_journal_lookalike_keeps_all_pointer_slots_active` and
+  `unvalidated_approval_lookalike_keeps_all_pointer_slots_active`).
+- `M-02`: `DecisionContext` pre indexes unique `record_ref` and
+  `trusted_evidence_ref` lookups at admission; `identity.rs` streams authority
+  authentication through `check_human_authentication_borrowed` without
+  premature `Vec` collection or owning context reads (with the temporary
+  `#[allow(dead_code)]` attribute removed from `approvals.rs`);
+  `service/operations.rs` uses borrowed live gate reads; `identity_gate.rs`
+  adds `oversized_authority_evidence_refs_exceeds_shared_traversal_budget`.
+- `M-03`: zero owning context calls remain in `graph.rs`
+  (`context.record(identity)` in `check_approval_refs` replaced with
+  `context.record_ref(identity)`). `GraphCache` adds lazy decision scoped
+  `revocation_closure: Option<RevocationClosure>` and
+  `revocation_closure_builds: usize` via `ensure_revocation_closure`, builds
+  the closure at most once per graph check, wires both `check_approval_refs`
+  and the `evaluate_fresh_revision` `"approval"` JSON branch through budgeted
+  `check_human_approval_in_graph` (with the temporary `#[allow(dead_code)]`
+  attribute removed from `approvals.rs`), meters every check, required rule,
+  and nested `evidence` entry inside `exact_output_report` without early exit
+  on `evidence` iteration, and aborts with `Status::Blocked` (exit code 3)
+  without caching truncated results when the shared 50,000 step budget is
+  exceeded. Added unit tests in `graph.rs`
+  (`revocation_closure_stays_none_without_approvals`,
+  `closure_builds_once_and_meters_approval_and_report_evidence`, and
+  `independent_fixed_step_cap_blocks_excess_approval_evidence`) and an
+  integration test in `tests/graph_gate.rs`
+  (`excess_nested_report_evidence_blocks_with_exit_code_3`).
+- `L-03`: tightened the `anchor` mutation assertion in
+  `crates/sialki-kernel/tests/identity_gate.rs` to declare `ART-OTHER`,
+  forbid unexpected undeclared logical identity findings, and assert
+  `findings.len() == 1`.
+- `I-01`: recorded hosted CI run `51381807351` (`attempt 1`) for `b62ab2c`
+  and reconciled all six defensive refinement bullets in
+  [ARCHITECTURE.md](ARCHITECTURE.md).
+
+#### Final clearance pass local verification on Windows
+
+All Cargo commands ran with `CARGO_INCREMENTAL=0`, `CI=true`, `CGO_ENABLED=0`,
+and VS 2022 Build Tools `vcvars64.bat`. No `sialki-desktop` process was
+running. Zero owning context calls (`context.record(`, `context.records(`,
+`context.data(`, `context.trusted_evidence(`, `context.resolve_revision(`,
+`context.content_record(`) remain across `graph.rs`, `identity.rs`,
+`approvals.rs`, `revocation.rs`, and `service/operations.rs`.
+
+- `cargo clippy --workspace --all-targets --locked -- -D warnings`: passed
+  with zero warnings (14.41s).
+- Focused graph tests (`cargo test --locked -p sialki-kernel --lib gates::graph::tests`
+  and `cargo test --locked -p sialki-kernel --test graph_gate`): 6 passed, 0
+  failed, 0 ignored, 90 filtered out (5.77s) and 36 passed, 0 failed, 0
+  ignored, 0 filtered out (9.53s).
+- `cargo test --workspace --locked` (unsandboxed because
+  `studio::redirected_export_directory_is_refused` requires `mklink /J`):
+  516 passed, 0 failed, 0 ignored, 0 filtered out across 44 suites (including
+  `sialki-kernel` 96 lib, 36 `graph_gate`, 36 `identity_gate`, and
+  `sialki-pdf` 15 lib, 1 `cache`, and 5 `pdf_output`).
+- `cargo test --locked -p sialki-crdt --no-default-features`: 14 passed, 0
+  failed, 0 ignored, 0 filtered out across 2 suites (0.87s).
+- `cargo build-kernel-release-windows`: passed in 1m41s (static CRT binary at
+  `target/x86_64-pc-windows-msvc/release/sialki-kerneld.exe`).
+- Go pure (`CGO_ENABLED=0`) release builds (`sialki.exe`, `sialki-mcp.exe`,
+  `sialki-cloud.exe` with `-trimpath`), `go vet ./...`, and `go build ./...`:
+  passed with `CGO_DEPS=[]`.
+- `go test -count=1 -v ./...` (`CGO_ENABLED=0`, unsandboxed because the
+  sandbox blocks loopback TCP and private fixture directories under
+  `C:\Users\Getko`): 7 packages passed (3 packages have no test files), 68
+  top level tests and 81 subtests passed, 0 failures, 0 skips, 0 cached
+  (`GO_PURE_EXIT=0`). `TestMCPProcesses` passed (13.06s).
+  `TestReleaseBinaryDependencies` passed (0.24s) for `sialki-kerneld`
+  (`advapi32.dll`, `api-ms-win-core-synch-l1-2-0.dll`, `bcryptprimitives.dll`,
+  `kernel32.dll`, `ntdll.dll`), `sialki-mcp` (`kernel32.dll`), `sialki`
+  (`kernel32.dll`), and `sialki-cloud` (`kernel32.dll`).
+- `go test -race -count=1 ./...` (`CGO_ENABLED=1`): failed locally because
+  `gcc` is not installed on this Windows host (`cgo: C compiler "gcc" not
+  found: exec: "gcc": executable file not found in %PATH%`, `GO_RACE_EXIT=1`).
+  Hosted three OS CI runs the race suite after push.
+- `git diff --exit-code d6b0d3f -- proto/ Cargo.toml Cargo.lock .cargo/audit.toml vendor/ testdata/ crates/sialki-kernel/src/gates/report.rs crates/sialki-kernel/src/gates/fdx.rs .github/workflows/ci.yml apps/desktop/ packages/ui/ go/cmd/sialki-mcp/packaging_test.go`:
+  exit 0 (`PROTECTED_EXIT=0`).
+- Not executed in this final clearance pass: `cargo audit --deny warnings`,
+  oracle inspection (`..\_SIALKI-CINEMA-ENGINE` excluded by strict boundary),
+  publication push, and hosted three OS CI for the final clearance commit.
+
+Next concrete step: push `main` to `origin/main`, verify hosted three OS CI
+(including `go test -race` and macOS iOS library builds), and complete final
+read only Codex signoff before admitting Task 8B.
+
+### Earlier Task 8A signoff clearance remediation (published as b62ab2c)
 
 Modified files in the clearance commit (10 total):
 
