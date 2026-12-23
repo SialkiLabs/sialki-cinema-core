@@ -997,3 +997,426 @@ fn superseded_blocked_export_does_not_fail_fresh_successor_graph() {
         "{old_findings:?}"
     );
 }
+
+#[test]
+fn standalone_locked_candidate_with_revoked_report_fails() {
+    let mut fixture = IndexedFixture::new();
+    let candidate = locked_parent(&mut fixture);
+    let mut report = fixture
+        .load(true)
+        .unwrap()
+        .resolve_revision(&candidate["validation_report_ref"])
+        .unwrap();
+    report["lifecycle_state"] = json!("REVOKED");
+    replace(&mut fixture, "ART-PREFLIGHT.json", report);
+    let context = fixture.load(true).unwrap();
+    let findings = check_graph_dependencies(&pointer(&candidate), &[], Some(&context));
+    assert_eq!(verdict(&findings), "FAIL", "{findings:?}");
+    assert!(
+        has_finding(
+            &findings,
+            "Validation report revision is currently stale, superseded or revoked"
+        ),
+        "{findings:?}"
+    );
+}
+
+#[test]
+fn standalone_approved_candidate_with_superseded_report_fails() {
+    let mut fixture = IndexedFixture::new();
+    let mut candidate = locked_parent(&mut fixture);
+    candidate["lifecycle_state"] = json!("APPROVED");
+    replace(&mut fixture, "ART-PARENT.json", candidate.clone());
+    let old_report = fixture
+        .load(true)
+        .unwrap()
+        .resolve_revision(&candidate["validation_report_ref"])
+        .unwrap();
+    let mut next_report = old_report.clone();
+    next_report["revision_id"] = json!("REV-PREFLIGHT-V2");
+    next_report["dependencies"] = json!([edge(&old_report, "SUPERSEDES")]);
+    next_report["dependency_manifest_sha256"] =
+        json!(sha256_canonical(&next_report["dependencies"]).unwrap());
+    fixture.add("ART-PREFLIGHT-V2.json", next_report, false);
+    let context = fixture.load(true).unwrap();
+    let findings = check_graph_dependencies(&pointer(&candidate), &[], Some(&context));
+    assert_eq!(verdict(&findings), "FAIL", "{findings:?}");
+    assert!(
+        has_finding(
+            &findings,
+            "Validation report revision is currently stale, superseded or revoked"
+        ),
+        "{findings:?}"
+    );
+}
+
+#[test]
+fn unrelated_active_locked_revision_with_revoked_report_fails() {
+    let mut fixture = IndexedFixture::new();
+    let _locked = locked_parent(&mut fixture);
+    let mut report = fixture
+        .load(true)
+        .unwrap()
+        .resolve_revision(&_locked["validation_report_ref"])
+        .unwrap();
+    report["lifecycle_state"] = json!("REVOKED");
+    replace(&mut fixture, "ART-PREFLIGHT.json", report);
+    let candidate = add(&mut fixture, "ART-OTHER", json!({}), "research", Vec::new());
+    let context = fixture.load(true).unwrap();
+    let findings = check_graph_dependencies(&pointer(&candidate), &[], Some(&context));
+    assert_eq!(verdict(&findings), "FAIL", "{findings:?}");
+    assert!(
+        has_finding(
+            &findings,
+            "Validation report revision is currently stale, superseded or revoked"
+        ),
+        "{findings:?}"
+    );
+}
+
+#[test]
+fn historical_superseded_revision_with_revoked_report_allows_fresh_successor() {
+    let mut fixture = IndexedFixture::new();
+    let mut old_rev = locked_parent(&mut fixture);
+    let mut old_report = fixture
+        .load(true)
+        .unwrap()
+        .resolve_revision(&old_rev["validation_report_ref"])
+        .unwrap();
+    old_report["lifecycle_state"] = json!("REVOKED");
+    replace(&mut fixture, "ART-PREFLIGHT.json", old_report);
+    old_rev["lifecycle_state"] = json!("SUPERSEDED");
+    replace(&mut fixture, "ART-PARENT.json", old_rev.clone());
+
+    let mut successor = add(
+        &mut fixture,
+        "ART-PARENT-V2",
+        json!({}),
+        "story_contract",
+        vec![],
+    );
+    successor["artifact_id"] = json!("ART-PARENT");
+    successor["revision_id"] = json!("REV-PARENT-V2");
+    successor["dependencies"] = json!([edge(&old_rev, "SUPERSEDES")]);
+    successor["dependency_manifest_sha256"] =
+        json!(sha256_canonical(&successor["dependencies"]).unwrap());
+    let fresh_report = pass_report(&mut fixture, &successor, "ART-PREFLIGHT-FRESH");
+    successor["approval_refs"] = json!(["APR-02"]);
+    successor["validation_report_ref"] = pointer(&fresh_report);
+    successor["lifecycle_state"] = json!("LOCKED");
+    replace(&mut fixture, "ART-PARENT-V2.json", successor.clone());
+    let subject = pointer(&successor);
+    fixture.add(
+        "authentication-v2.json",
+        evidence(
+            "EVD-AUTH-V2",
+            "human_authentication",
+            Some(subject.clone()),
+            json!({"human_id": "HUM-01", "authority": "founder",
+                   "authentication_method": "Independent operator fixture pin"}),
+        ),
+        true,
+    );
+    let mut approval = approval_record("APR-02", "story_contract_lock", &subject, &["lock"]);
+    approval["evidence_refs"] = json!(["EVD-AUTH-V2"]);
+    fixture.add("approval-v2.json", approval, false);
+
+    let context = fixture.load(true).unwrap();
+    let findings = check_graph_dependencies(
+        &pointer(&successor),
+        successor["dependencies"].as_array().unwrap(),
+        Some(&context),
+    );
+    assert_eq!(verdict(&findings), "PASS", "{findings:?}");
+}
+
+#[test]
+fn standalone_locked_candidate_with_suspended_approval_fails() {
+    let mut fixture = IndexedFixture::new();
+    let candidate = locked_parent(&mut fixture);
+    let other = add(&mut fixture, "ART-OTHER", json!({}), "research", Vec::new());
+    let mut inv = invalidation_entry("IMP-SUSP", &other, "APPROVAL_EXPIRY");
+    inv["suspended_approval_ids"] = json!(["APR-01"]);
+    journal_full(&mut fixture, Vec::new(), Vec::new(), vec![inv]);
+    let context = fixture.load(true).unwrap();
+    let findings = check_graph_dependencies(&pointer(&candidate), &[], Some(&context));
+    assert_eq!(verdict(&findings), "FAIL", "{findings:?}");
+    assert!(
+        has_finding(
+            &findings,
+            "Parent approval is suspended by an effective invalidation report"
+        ),
+        "{findings:?}"
+    );
+}
+
+#[test]
+fn active_work_item_with_suspended_cost_approval_fails_and_inactive_is_exempt() {
+    let reservation = |approval_id: &str| {
+        json!({
+            "reservation_id": "RSV-01",
+            "cost_approval_id": approval_id,
+            "currency": "USD",
+            "maximum_exposure": "10.00",
+            "provider": "local_open_weights",
+            "coverage_evidence_ids": ["EVD-COV"],
+            "expires_at": LATER,
+            "paid_fallback": false,
+        })
+    };
+
+    let mut active_fixture = IndexedFixture::new();
+    let root = add(&mut active_fixture, "ART-ONE", json!({}), "research", Vec::new());
+    let other = add(&mut active_fixture, "ART-OTHER", json!({}), "research", Vec::new());
+    let mut active_item = work(&root, "WRK-COST", Vec::new());
+    active_item["cost_reservation"] = reservation("APR-COST");
+    let mut inv = invalidation_entry("IMP-COST", &other, "APPROVAL_EXPIRY");
+    inv["suspended_approval_ids"] = json!(["APR-COST"]);
+    journal_full(&mut active_fixture, vec![active_item], Vec::new(), vec![inv]);
+    let active_ctx = active_fixture.load(true).unwrap();
+    let active_findings = check_graph_dependencies(&pointer(&root), &[], Some(&active_ctx));
+    assert_eq!(verdict(&active_findings), "FAIL", "{active_findings:?}");
+    assert!(
+        has_finding(
+            &active_findings,
+            "Work item cost approval is suspended by an effective invalidation report"
+        ),
+        "{active_findings:?}"
+    );
+
+    let mut exempt_fixture = IndexedFixture::new();
+    let root2 = add(&mut exempt_fixture, "ART-ONE", json!({}), "research", Vec::new());
+    let other2 = add(&mut exempt_fixture, "ART-OTHER", json!({}), "research", Vec::new());
+    let mut cancelled_item = work(&root2, "WRK-CANCELLED", Vec::new());
+    cancelled_item["state"] = json!("CANCELLED");
+    cancelled_item["block_reason"] = json!("Cancelled before spend");
+    cancelled_item["cost_reservation"] = reservation("APR-COST");
+    let mut inv2 = invalidation_entry("IMP-COST-2", &other2, "APPROVAL_EXPIRY");
+    inv2["suspended_approval_ids"] = json!(["APR-COST"]);
+    let mut old_journal = json!({
+        "schema_version": "1.1.0", "project_id": "PRJ-TEST", "journal_id": "JRN-01",
+        "sequence": 1, "previous_event_sha256": null, "event_sha256": "a".repeat(64),
+        "workflow_state": "INTAKE", "workflow_transitions": [],
+        "work_items": [work(&root2, "WRK-OLD", Vec::new())],
+        "transitions": [], "invalidation_reports": [],
+    });
+    old_journal["work_items"][0]["cost_reservation"] = reservation("APR-COST");
+    let mut old_body = old_journal.as_object().unwrap().clone();
+    old_body.remove("event_sha256");
+    let old_hash = sha256_canonical(&Value::Object(old_body)).unwrap();
+    old_journal["event_sha256"] = json!(old_hash);
+    exempt_fixture.add("journal-v1.json", old_journal, false);
+
+    let mut head_journal = json!({
+        "schema_version": "1.1.0", "project_id": "PRJ-TEST", "journal_id": "JRN-02",
+        "sequence": 2, "previous_event_sha256": old_hash, "event_sha256": "a".repeat(64),
+        "workflow_state": "INTAKE", "workflow_transitions": [],
+        "work_items": [cancelled_item],
+        "transitions": [], "invalidation_reports": [inv2],
+    });
+    let mut head_body = head_journal.as_object().unwrap().clone();
+    head_body.remove("event_sha256");
+    head_journal["event_sha256"] = json!(sha256_canonical(&Value::Object(head_body)).unwrap());
+    exempt_fixture.add("journal-v2.json", head_journal, false);
+    let exempt_ctx = exempt_fixture.load(true).unwrap();
+    let exempt_findings = check_graph_dependencies(&pointer(&root2), &[], Some(&exempt_ctx));
+    assert_eq!(verdict(&exempt_findings), "PASS", "{exempt_findings:?}");
+}
+
+#[test]
+fn historical_superseded_revision_with_suspended_approval_allows_fresh_successor() {
+    let mut fixture = IndexedFixture::new();
+    let mut old_rev = locked_parent(&mut fixture);
+    old_rev["lifecycle_state"] = json!("SUPERSEDED");
+    replace(&mut fixture, "ART-PARENT.json", old_rev.clone());
+
+    let mut successor = add(
+        &mut fixture,
+        "ART-PARENT-V2",
+        json!({}),
+        "story_contract",
+        vec![],
+    );
+    successor["artifact_id"] = json!("ART-PARENT");
+    successor["revision_id"] = json!("REV-PARENT-V2");
+    successor["dependencies"] = json!([edge(&old_rev, "SUPERSEDES")]);
+    successor["dependency_manifest_sha256"] =
+        json!(sha256_canonical(&successor["dependencies"]).unwrap());
+    let fresh_report = pass_report(&mut fixture, &successor, "ART-PREFLIGHT-FRESH");
+    successor["approval_refs"] = json!(["APR-02"]);
+    successor["validation_report_ref"] = pointer(&fresh_report);
+    successor["lifecycle_state"] = json!("LOCKED");
+    replace(&mut fixture, "ART-PARENT-V2.json", successor.clone());
+    let subject = pointer(&successor);
+    fixture.add(
+        "authentication-v2.json",
+        evidence(
+            "EVD-AUTH-V2",
+            "human_authentication",
+            Some(subject.clone()),
+            json!({"human_id": "HUM-01", "authority": "founder",
+                   "authentication_method": "Independent operator fixture pin"}),
+        ),
+        true,
+    );
+    let mut approval = approval_record("APR-02", "story_contract_lock", &subject, &["lock"]);
+    approval["evidence_refs"] = json!(["EVD-AUTH-V2"]);
+    fixture.add("approval-v2.json", approval, false);
+
+    let other = add(&mut fixture, "ART-OTHER", json!({}), "research", Vec::new());
+    let mut inv = invalidation_entry("IMP-OLD-APR", &other, "APPROVAL_EXPIRY");
+    inv["suspended_approval_ids"] = json!(["APR-01"]);
+    journal_full(&mut fixture, Vec::new(), Vec::new(), vec![inv]);
+
+    let context = fixture.load(true).unwrap();
+    let findings = check_graph_dependencies(
+        &pointer(&successor),
+        successor["dependencies"].as_array().unwrap(),
+        Some(&context),
+    );
+    assert_eq!(verdict(&findings), "PASS", "{findings:?}");
+}
+
+fn locked_input(fixture: &mut IndexedFixture, name: &str, approval_id: &str) -> Value {
+    let mut parent = add(fixture, name, json!({}), "story_contract", Vec::new());
+    parent["approval_refs"] = json!([approval_id]);
+    let report = pass_report(fixture, &parent, &format!("{name}-RPT"));
+    parent["validation_report_ref"] = pointer(&report);
+    parent["lifecycle_state"] = json!("LOCKED");
+    replace(fixture, &format!("{name}.json"), parent.clone());
+    let subject = pointer(&parent);
+    let evd_id = format!("EVD-{approval_id}");
+    fixture.add(
+        &format!("{evd_id}.json"),
+        evidence(
+            &evd_id,
+            "human_authentication",
+            Some(subject.clone()),
+            json!({"human_id": "HUM-01", "authority": "founder",
+                   "authentication_method": "Independent operator fixture pin"}),
+        ),
+        true,
+    );
+    let mut approval = approval_record(approval_id, "story_contract_lock", &subject, &["lock"]);
+    approval["evidence_refs"] = json!([evd_id]);
+    fixture.add(&format!("{approval_id}.json"), approval, false);
+    parent
+}
+
+#[test]
+fn shared_predecessor_with_repeated_inputs_and_targets_passes_bounded() {
+    let mut fixture = IndexedFixture::new();
+    let inputs: Vec<Value> = (0..40)
+        .map(|i| locked_input(&mut fixture, &format!("ART-IN-{i}"), &format!("APR-IN-{i}")))
+        .collect();
+    let input_refs: Vec<Value> = inputs.iter().map(pointer).collect();
+    let mut deps: Vec<Value> = inputs.iter().map(|r| edge(r, "DERIVES_FROM")).collect();
+    deps.sort_by_cached_key(|entry| canonicalize(entry).unwrap());
+    let manifest = add(&mut fixture, "ART-MAN-SHARED", json!({}), "handoff_manifest", deps);
+    let report = pass_report(&mut fixture, &manifest, "ART-RPT-SHARED");
+
+    let mut predecessor = work(&inputs[0], "WRK-PREV", Vec::new());
+    predecessor["input_revisions"] = json!(input_refs);
+    predecessor["input_manifest_sha256"] = json!(sha256_canonical(&predecessor["input_revisions"]).unwrap());
+    predecessor["state"] = json!("SUCCEEDED");
+    predecessor["attempt"] = json!(1);
+    predecessor["completion"] = json!({
+        "final_manifest": pointer(&manifest),
+        "validator_report": pointer(&report),
+        "handoff": "manifest:WRK-PREV",
+        "handoff_token_count": 4,
+        "tokenizer_id": "host.v1",
+    });
+    let event = json!({
+        "transition_id": "TRN-PREV",
+        "work_item_id": "WRK-PREV",
+        "from": "RUNNING",
+        "to": "SUCCEEDED",
+        "fencing_token": 1,
+        "at": WHEN,
+        "reason": "Completed fixture work",
+        "evidence_ref": pointer(&report),
+    });
+
+    let mut items = vec![predecessor];
+    for idx in 0..40 {
+        items.push(work(
+            &inputs[0],
+            &format!("WRK-C-{idx}"),
+            vec!["WRK-PREV".to_string()],
+        ));
+    }
+    journal_full(&mut fixture, items, vec![event], Vec::new());
+    let context = fixture.load(true).unwrap();
+    let findings = check_graph_dependencies(&pointer(&inputs[0]), &[], Some(&context));
+    assert_eq!(verdict(&findings), "PASS", "{findings:?}");
+}
+
+#[test]
+fn excess_nested_graph_work_blocks_with_exit_code_3() {
+    let mut fixture = IndexedFixture::new();
+    let input = locked_parent(&mut fixture);
+    let manifest = add(
+        &mut fixture,
+        "ART-MAN-SHARED",
+        json!({}),
+        "handoff_manifest",
+        vec![edge(&input, "DERIVES_FROM")],
+    );
+    let report = pass_report(&mut fixture, &manifest, "ART-RPT-SHARED");
+
+    let mut items = Vec::with_capacity(460);
+    let mut transitions = Vec::with_capacity(240);
+    let mut pred_ids = Vec::with_capacity(240);
+    for idx in 0..240 {
+        let id = format!("WRK-P-{idx}");
+        let mut pred = work(&input, &id, Vec::new());
+        pred["state"] = json!("SUCCEEDED");
+        pred["attempt"] = json!(1);
+        pred["completion"] = json!({
+            "final_manifest": pointer(&manifest),
+            "validator_report": pointer(&report),
+            "handoff": format!("manifest:{id}"),
+            "handoff_token_count": 4,
+            "tokenizer_id": "host.v1",
+        });
+        items.push(pred);
+        transitions.push(json!({
+            "transition_id": format!("TRN-P-{idx}"),
+            "work_item_id": id,
+            "from": "RUNNING",
+            "to": "SUCCEEDED",
+            "fencing_token": 1,
+            "at": WHEN,
+            "reason": "Completed fixture work",
+            "evidence_ref": pointer(&report),
+        }));
+        pred_ids.push(id);
+    }
+    for idx in 0..220 {
+        items.push(work(&input, &format!("WRK-C-{idx}"), pred_ids.clone()));
+    }
+    journal_full(&mut fixture, items, transitions, Vec::new());
+    let context = fixture.load(true).unwrap();
+    let findings = check_graph_dependencies(&pointer(&input), &[], Some(&context));
+    assert_eq!(verdict(&findings), "BLOCKED", "{findings:?}");
+    assert!(
+        findings.iter().any(|row| row.status == Status::Blocked
+            && row
+                .message
+                .contains("Graph verification exceeded its aggregate step budget")),
+        "{findings:?}"
+    );
+    let built = build_report(&ReportRequest {
+        project_id: "PRJ-TEST".to_string(),
+        subcommand: "envelope".to_string(),
+        started_at: WHEN.to_string(),
+        finished_at: WHEN.to_string(),
+        candidate: None,
+        checks: findings,
+        strict: false,
+    })
+    .unwrap();
+    assert_eq!(built["result"], json!("BLOCKED"));
+    assert_eq!(built["exit_code"], json!(3));
+}

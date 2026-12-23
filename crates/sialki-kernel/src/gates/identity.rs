@@ -57,6 +57,14 @@ pub fn revision_key(pointer: &Value) -> Option<Vec<String>> {
         .collect()
 }
 
+fn escape_json_pointer(segment: &str) -> Cow<'_, str> {
+    if segment.contains('~') || segment.contains('/') {
+        Cow::Owned(segment.replace('~', "~0").replace('/', "~1"))
+    } else {
+        Cow::Borrowed(segment)
+    }
+}
+
 /// Bounded iterative traversal mirroring the oracle depth and node caps.
 /// serde_json values are trees, so object cycles cannot occur here.
 /// Depth and aggregate budget are enforced before each child push.
@@ -79,7 +87,13 @@ pub fn walk_nodes(value: &Value) -> Result<Vec<(&Value, String, String)>, String
                             "Identity traversal exceeds its depth/node bound".to_string()
                         );
                     }
-                    stack.push((child, format!("{path}/{key}"), key.clone(), depth + 1));
+                    let escaped = escape_json_pointer(key);
+                    stack.push((
+                        child,
+                        format!("{path}/{escaped}"),
+                        key.clone(),
+                        depth + 1,
+                    ));
                 }
             }
             Value::Array(items) => {
@@ -103,6 +117,24 @@ pub fn walk_nodes(value: &Value) -> Result<Vec<(&Value, String, String)>, String
     Ok(out)
 }
 
+struct VisitFrame<'a> {
+    node: &'a Value,
+    path: String,
+    slot: String,
+    depth: usize,
+    in_pointer_array: bool,
+    in_scoped_narrative: bool,
+}
+
+struct NodeVisit<'a> {
+    path: &'a str,
+    slot: &'a str,
+    in_pointer_array: bool,
+    in_scoped_narrative: bool,
+    count: usize,
+    stack_len: usize,
+}
+
 /// Streaming bounded visitor that retains no output vector and clones
 /// no Value bodies. One shared aggregate node budget is enforced across
 /// all traversed bodies via the caller supplied counter.
@@ -110,20 +142,44 @@ fn visit_nodes_bounded<F>(
     value: &Value,
     depth_offset: usize,
     count: &mut usize,
+    pointer_slots: &BTreeMap<String, PointerSlotSpec>,
+    scoped_narrative: bool,
     mut visitor: F,
 ) -> Result<Vec<Finding>, String>
 where
-    F: FnMut(&Value, &str, &str) -> Vec<Finding>,
+    F: FnMut(&Value, &NodeVisit<'_>) -> Result<Vec<Finding>, String>,
 {
-    let mut stack: Vec<(&Value, String, String, usize)> =
-        vec![(value, String::new(), String::new(), depth_offset)];
+    let mut stack: Vec<VisitFrame<'_>> = vec![VisitFrame {
+        node: value,
+        path: String::new(),
+        slot: String::new(),
+        depth: depth_offset,
+        in_pointer_array: false,
+        in_scoped_narrative: false,
+    }];
     let mut findings = Vec::new();
-    while let Some((node, path, slot, depth)) = stack.pop() {
+    while let Some(VisitFrame {
+        node,
+        path,
+        slot,
+        depth,
+        in_pointer_array,
+        in_scoped_narrative,
+    }) = stack.pop()
+    {
         *count += 1;
         if depth > 64 || *count > 250_000 {
             return Err("Identity traversal exceeds its depth/node bound".to_string());
         }
-        findings.extend(visitor(node, &path, &slot));
+        let visit = NodeVisit {
+            path: &path,
+            slot: &slot,
+            in_pointer_array,
+            in_scoped_narrative,
+            count: *count,
+            stack_len: stack.len(),
+        };
+        findings.extend(visitor(node, &visit)?);
         match node {
             Value::Object(map) => {
                 for (key, child) in map {
@@ -132,22 +188,35 @@ where
                             "Identity traversal exceeds its depth/node bound".to_string()
                         );
                     }
-                    stack.push((child, format!("{path}/{key}"), key.clone(), depth + 1));
+                    let escaped = escape_json_pointer(key);
+                    stack.push(VisitFrame {
+                        node: child,
+                        path: format!("{path}/{escaped}"),
+                        slot: key.clone(),
+                        depth: depth + 1,
+                        in_pointer_array: false,
+                        in_scoped_narrative: in_scoped_narrative
+                            || (scoped_narrative && depth == 0 && key == "narrative"),
+                    });
                 }
             }
             Value::Array(items) => {
+                let child_in_pointer_array =
+                    in_pointer_array || pointer_slots.contains_key(&slot);
                 for (index, child) in items.iter().enumerate() {
                     if depth + 1 > 64 || *count + stack.len() >= 250_000 {
                         return Err(
                             "Identity traversal exceeds its depth/node bound".to_string()
                         );
                     }
-                    stack.push((
-                        child,
-                        format!("{path}/{index}"),
-                        slot.clone(),
-                        depth + 1,
-                    ));
+                    stack.push(VisitFrame {
+                        node: child,
+                        path: format!("{path}/{index}"),
+                        slot: slot.clone(),
+                        depth: depth + 1,
+                        in_pointer_array: child_in_pointer_array,
+                        in_scoped_narrative,
+                    });
                 }
             }
             _ => {}
@@ -209,14 +278,14 @@ pub fn check_revision_reference(
             "Independent indexed context is unavailable",
         )];
     };
-    if reference["project_id"].as_str() != context.data()["project_id"].as_str() {
+    if reference["project_id"].as_str() != context.data_ref()["project_id"].as_str() {
         return vec![finding(
             Status::Fail,
             vec![artifact_id],
             "Cross-project reference is forbidden",
         )];
     }
-    let Some(actual) = context.resolve_revision(reference) else {
+    let Some(actual) = context.revision(reference) else {
         let status = if context.graph_complete() {
             Status::Fail
         } else {
@@ -327,37 +396,93 @@ fn is_kernel_schema(name: &str) -> bool {
     )
 }
 
-fn is_revision_like_def(definition: &Value) -> bool {
-    let Some(object) = definition.as_object() else {
-        return false;
-    };
-    if object.get("type").and_then(Value::as_str) != Some("object") {
-        return false;
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct PointerSlotSpec {
+    allows_object: bool,
+    allows_array: bool,
+    allows_null: bool,
+}
+
+impl PointerSlotSpec {
+    fn is_pointer_slot(self) -> bool {
+        self.allows_object || self.allows_array
     }
-    let Some(required) = object.get("required").and_then(Value::as_array) else {
+
+    fn merge(&mut self, other: Self) {
+        self.allows_object |= other.allows_object;
+        self.allows_array |= other.allows_array;
+        self.allows_null |= other.allows_null;
+    }
+}
+
+fn shape_allows_null(shape: &Value) -> bool {
+    let Some(object) = shape.as_object() else {
         return false;
     };
-    let required_names: BTreeSet<&str> = required
-        .iter()
-        .filter_map(Value::as_str)
-        .collect();
+    if object.get("type").is_some_and(|kind| {
+        kind.as_str() == Some("null")
+            || kind
+                .as_array()
+                .is_some_and(|types| types.iter().any(|item| item.as_str() == Some("null")))
+    }) {
+        return true;
+    }
+    if object.get("const").is_some_and(Value::is_null)
+        || object
+            .get("enum")
+            .and_then(Value::as_array)
+            .is_some_and(|items| items.iter().any(Value::is_null))
+    {
+        return true;
+    }
+    ["oneOf", "anyOf"].iter().any(|key| {
+        object
+            .get(*key)
+            .and_then(Value::as_array)
+            .is_some_and(|items| items.iter().any(shape_allows_null))
+    }) || object
+        .get("allOf")
+        .and_then(Value::as_array)
+        .is_some_and(|items| !items.is_empty() && items.iter().all(shape_allows_null))
+}
+
+fn is_revision_like_def(definition: &Value) -> Option<PointerSlotSpec> {
+    let object = definition.as_object()?;
+    let (allows_object, allows_null) = match object.get("type")? {
+        Value::String(kind) if kind == "object" => (true, false),
+        Value::Array(types) => (
+            types.iter().any(|item| item.as_str() == Some("object")),
+            types.iter().any(|item| item.as_str() == Some("null")),
+        ),
+        _ => return None,
+    };
+    if !allows_object {
+        return None;
+    }
+    let required = object.get("required")?.as_array()?;
+    let required_names: BTreeSet<&str> = required.iter().filter_map(Value::as_str).collect();
     if required_names.len() != REVISION_FIELDS.len()
         || !REVISION_FIELDS.iter().all(|field| required_names.contains(field))
     {
-        return false;
+        return None;
     }
-    object
+    let matches_props = object
         .get("properties")
         .and_then(Value::as_object)
         .is_some_and(|properties| {
             properties.len() == REVISION_FIELDS.len()
                 && REVISION_FIELDS.iter().all(|field| properties.contains_key(*field))
-        })
+        });
+    matches_props.then_some(PointerSlotSpec {
+        allows_object: true,
+        allows_array: false,
+        allows_null,
+    })
 }
 
 struct PointerSlotIndex {
-    by_schema: BTreeMap<&'static str, BTreeSet<String>>,
-    all: BTreeSet<String>,
+    by_schema: BTreeMap<&'static str, BTreeMap<String, PointerSlotSpec>>,
+    all: BTreeMap<String, PointerSlotSpec>,
 }
 
 fn pointer_slot_index() -> &'static PointerSlotIndex {
@@ -377,14 +502,15 @@ fn pointer_slot_index() -> &'static PointerSlotIndex {
             ref_targets.insert(format!("{name}.schema.json"), name);
         }
 
-        let mut revision_like: BTreeSet<(&'static str, String)> = BTreeSet::new();
+        let mut revision_like: BTreeMap<(&'static str, String), PointerSlotSpec> =
+            BTreeMap::new();
         let mut all_defs: Vec<(&'static str, String, &Value)> = Vec::new();
         for name in SCHEMA_NAMES {
             let schema = schemas.schema(name).expect("registered schema");
             if let Some(defs) = schema.get("$defs").and_then(Value::as_object) {
                 for (def_name, definition) in defs {
-                    if is_revision_like_def(definition) {
-                        revision_like.insert((name, def_name.clone()));
+                    if let Some(spec) = is_revision_like_def(definition) {
+                        revision_like.insert((name, def_name.clone()), spec);
                     }
                     all_defs.push((name, def_name.clone(), definition));
                 }
@@ -395,19 +521,25 @@ fn pointer_slot_index() -> &'static PointerSlotIndex {
         while changed {
             changed = false;
             for &(schema_name, ref def_name, definition) in &all_defs {
-                if revision_like.contains(&(schema_name, def_name.clone())) {
+                let next =
+                    shape_pointer_spec(schema_name, definition, &revision_like, &ref_targets);
+                if !next.is_pointer_slot() {
                     continue;
                 }
-                if shape_refs_revision_like(schema_name, definition, &revision_like, &ref_targets)
-                {
-                    revision_like.insert((schema_name, def_name.clone()));
+                let entry = revision_like
+                    .entry((schema_name, def_name.clone()))
+                    .or_default();
+                let before = *entry;
+                entry.merge(next);
+                if *entry != before {
                     changed = true;
                 }
             }
         }
 
-        let mut by_schema: BTreeMap<&'static str, BTreeSet<String>> = BTreeMap::new();
-        let mut all = BTreeSet::new();
+        let mut by_schema: BTreeMap<&'static str, BTreeMap<String, PointerSlotSpec>> =
+            BTreeMap::new();
+        let mut all: BTreeMap<String, PointerSlotSpec> = BTreeMap::new();
         for name in SCHEMA_NAMES {
             let schema = schemas.schema(name).expect("registered schema");
             let entry = by_schema.entry(name).or_default();
@@ -416,9 +548,11 @@ fn pointer_slot_index() -> &'static PointerSlotIndex {
                     continue;
                 };
                 for (property_name, shape) in properties {
-                    if shape_refs_revision_like(name, shape, &revision_like, &ref_targets) {
-                        entry.insert(property_name.clone());
-                        all.insert(property_name.clone());
+                    let spec =
+                        shape_pointer_spec(name, shape, &revision_like, &ref_targets);
+                    if spec.is_pointer_slot() {
+                        entry.entry(property_name.clone()).or_default().merge(spec);
+                        all.entry(property_name.clone()).or_default().merge(spec);
                     }
                 }
             }
@@ -427,12 +561,12 @@ fn pointer_slot_index() -> &'static PointerSlotIndex {
     })
 }
 
-fn revision_pointer_slots(schema_name: &str) -> &'static BTreeSet<String> {
+fn revision_pointer_slots(schema_name: &str) -> &'static BTreeMap<String, PointerSlotSpec> {
     let index = pointer_slot_index();
     index.by_schema.get(schema_name).unwrap_or(&index.all)
 }
 
-fn all_revision_pointer_slots() -> &'static BTreeSet<String> {
+fn all_revision_pointer_slots() -> &'static BTreeMap<String, PointerSlotSpec> {
     &pointer_slot_index().all
 }
 
@@ -453,35 +587,68 @@ fn resolve_def_ref(
     Some((target_schema, def_name.to_string()))
 }
 
-fn shape_refs_revision_like(
+fn shape_pointer_spec(
     current_schema: &'static str,
     shape: &Value,
-    revision_like: &BTreeSet<(&'static str, String)>,
+    revision_like: &BTreeMap<(&'static str, String), PointerSlotSpec>,
     ref_targets: &BTreeMap<String, &'static str>,
-) -> bool {
-    if is_revision_like_def(shape) {
-        return true;
+) -> PointerSlotSpec {
+    if let Some(spec) = is_revision_like_def(shape) {
+        return spec;
     }
+    let mut spec = PointerSlotSpec::default();
     if let Some(reference) = shape.get("$ref").and_then(Value::as_str) {
         if let Some(target) = resolve_def_ref(current_schema, reference, ref_targets) {
-            if revision_like.contains(&target) {
-                return true;
+            if let Some(target_spec) = revision_like.get(&target) {
+                spec.merge(*target_spec);
             }
         }
     }
-    for key in ["oneOf", "anyOf", "allOf"] {
+    for key in ["oneOf", "anyOf"] {
         if let Some(items) = shape.get(key).and_then(Value::as_array) {
-            if items.iter().any(|item| {
-                shape_refs_revision_like(current_schema, item, revision_like, ref_targets)
-            }) {
-                return true;
+            let mut branch_spec = PointerSlotSpec::default();
+            for item in items {
+                branch_spec.merge(shape_pointer_spec(
+                    current_schema,
+                    item,
+                    revision_like,
+                    ref_targets,
+                ));
             }
+            if branch_spec.is_pointer_slot() {
+                if items.iter().any(shape_allows_null) {
+                    branch_spec.allows_null = true;
+                }
+                spec.merge(branch_spec);
+            }
+        }
+    }
+    if let Some(items) = shape.get("allOf").and_then(Value::as_array) {
+        let mut branch_spec = PointerSlotSpec::default();
+        for item in items {
+            branch_spec.merge(shape_pointer_spec(
+                current_schema,
+                item,
+                revision_like,
+                ref_targets,
+            ));
+        }
+        if branch_spec.is_pointer_slot() {
+            branch_spec.allows_null =
+                !items.is_empty() && items.iter().all(shape_allows_null);
+            spec.merge(branch_spec);
         }
     }
     if let Some(inner) = shape.get("items") {
-        return shape_refs_revision_like(current_schema, inner, revision_like, ref_targets);
+        let inner_spec = shape_pointer_spec(current_schema, inner, revision_like, ref_targets);
+        if inner_spec.is_pointer_slot() {
+            spec.allows_array = true;
+            if shape_allows_null(shape) {
+                spec.allows_null = true;
+            }
+        }
     }
-    false
+    spec
 }
 
 fn logical_fields() -> &'static BTreeSet<String> {
@@ -741,7 +908,7 @@ pub fn check_identity(artifact: &Value, context: Option<&DecisionContext>) -> Ve
             "Independent complete project index is required",
         )];
     };
-    if artifact["project_id"] != context.data()["project_id"] {
+    if artifact["project_id"] != context.data_ref()["project_id"] {
         return vec![finding(
             Status::Fail,
             Vec::new(),
@@ -758,166 +925,81 @@ pub fn check_identity(artifact: &Value, context: Option<&DecisionContext>) -> Ve
     }
 }
 
-fn check_identity_admitted(
-    artifact: &Value,
-    context: &DecisionContext,
-) -> Result<Vec<Finding>, String> {
-    let mut findings = Vec::new();
-    if !context.graph_complete() {
-        findings.push(finding(
-            Status::Blocked,
-            Vec::new(),
-            "Missing independently pinned complete project index",
-        ));
-    }
-    let records = context.records();
-    if artifact.get("artifact_id").is_some() {
-        let reference = revision_pointer(artifact).ok_or("Missing revision pointer")?;
-        if context.resolve_revision(&reference).as_ref() != Some(artifact) {
-            return Ok(vec![finding(
-                if context.graph_complete() {
-                    Status::Fail
-                } else {
-                    Status::Blocked
-                },
-                Vec::new(),
-                "Candidate is not the exact unique indexed envelope",
-            )]);
-        }
-    } else if !records.iter().any(|(_, record)| record == artifact) {
-        return Ok(vec![finding(
-            Status::Blocked,
-            Vec::new(),
-            "Candidate record is not independently indexed",
-        )]);
-    }
+struct IdentityScanState<'a> {
+    context: &'a DecisionContext,
+    records: &'a [(String, Value)],
+    project_id: &'a Value,
+    trusted_evidence: &'a [(String, crate::gates::context::TrustedEvidence)],
+    declarations: BTreeSet<(String, String, String)>,
+    logical: BTreeMap<String, BTreeSet<String>>,
+    references: Vec<(String, String)>,
+    findings: Vec<Finding>,
+    total_count: usize,
+}
 
-    let mut revisions: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    let mut owners: BTreeMap<String, (String, String)> = BTreeMap::new();
-    let mut logical: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    struct IdentityBody<'a> {
-        record: Cow<'a, Value>,
-        owner: String,
-        scope: String,
-        schema_name: Option<&'static str>,
-        scoped_narrative: bool,
-    }
-    let mut bodies: Vec<IdentityBody<'_>> = Vec::new();
-    for (path, record) in &records {
-        let owner = record
-            .get("artifact_id")
-            .or_else(|| record.get("bible_id"))
-            .and_then(Value::as_str)
-            .unwrap_or(path)
-            .to_string();
-        let scope = record
-            .get("revision_id")
-            .and_then(Value::as_str)
-            .unwrap_or(path)
-            .to_string();
-        if record.get("artifact_id").is_some() {
-            let key = revision_key(record).ok_or("Invalid revision key")?;
-            let revision_id = record["revision_id"]
-                .as_str()
-                .ok_or("Missing revision ID")?
-                .to_string();
-            if revisions
-                .get(&revision_id)
-                .is_some_and(|prior| *prior != key)
-            {
-                findings.push(finding(
-                    Status::Fail,
-                    vec![revision_id.clone()],
-                    "Revision identity is declared for conflicting exact records",
-                ));
-            }
-            revisions.insert(revision_id, key);
-            let binding = (
-                record["kind"].as_str().unwrap_or("").to_string(),
-                record["format"].as_str().unwrap_or("").to_string(),
-            );
-            if owners.get(&owner).is_some_and(|prior| *prior != binding) {
-                findings.push(finding(
-                    Status::Fail,
-                    vec![owner.clone()],
-                    "Artifact history changes its declared kind or format",
-                ));
-            }
-            owners.insert(owner.clone(), binding);
-            logical
-                .entry(owner.clone())
-                .or_default()
-                .insert(owner.clone());
-            if record["media_type"] == "application/json" {
-                if let Some(body) =
-                    context.content_record(&revision_pointer(record).ok_or("Missing revision")?)
-                {
-                    let body_schema = schema_for(&body).map(|(name, _)| name);
-                    let scoped_narrative = record["kind"] == json!("story_contract")
-                        && body.get("narrative").is_some_and(|narrative| {
-                            KernelSchemas::shared()
-                                .validate(narrative, "narrative-ledger", Some("LockedNarrative"))
-                                .is_empty()
-                        });
-                    bodies.push(IdentityBody {
-                        record: Cow::Owned(body),
-                        owner: owner.clone(),
-                        scope: scope.clone(),
-                        schema_name: body_schema,
-                        scoped_narrative,
-                    });
-                }
-            }
-        }
-        for (field, value) in record
-            .as_object()
-            .into_iter()
-            .flat_map(|object| object.iter())
-        {
-            if root_declaration(field) {
-                if let Some(identity) = value.as_str() {
-                    logical
-                        .entry(identity.to_string())
-                        .or_default()
-                        .insert(path.clone());
-                }
-            }
-        }
-        let record_schema = schema_for(record).map(|(name, _)| name);
-        bodies.push(IdentityBody {
-            record: Cow::Borrowed(record),
-            owner,
-            scope,
-            schema_name: record_schema,
-            scoped_narrative: false,
-        });
-    }
+struct BodyScanTarget<'a> {
+    record_ref: &'a Value,
+    owner: &'a str,
+    scope: &'a str,
+    schema_name: Option<&'static str>,
+    kernel_enforced: bool,
+    scoped_narrative: bool,
+    is_envelope_root: bool,
+    valid_body_root: bool,
+}
 
-    let mut declarations = BTreeSet::new();
-    let mut references = Vec::new();
-    let mut total_count = 0usize;
-    for IdentityBody {
-        record,
+fn scan_identity_body(
+    state: &mut IdentityScanState<'_>,
+    target: BodyScanTarget<'_>,
+) -> Result<(), String> {
+    let BodyScanTarget {
+        record_ref,
         owner,
         scope,
         schema_name,
+        kernel_enforced,
         scoped_narrative,
-    } in bodies
-    {
-        let pointer_slots = match schema_name {
-            Some(name) => revision_pointer_slots(name),
-            None => all_revision_pointer_slots(),
-        };
-        let kernel_enforced = schema_name.is_none_or(is_kernel_schema);
-        let record_ref = record.as_ref();
-        let node_findings = visit_nodes_bounded(record_ref, 0, &mut total_count, |node, path, slot| {
+        is_envelope_root,
+        valid_body_root,
+    } = target;
+    let pointer_slots = match schema_name {
+        Some(name) => revision_pointer_slots(name),
+        None => all_revision_pointer_slots(),
+    };
+    let context = state.context;
+    let records = state.records;
+    let project_id = state.project_id;
+    let trusted_evidence = state.trusted_evidence;
+    let node_findings = visit_nodes_bounded(
+        record_ref,
+        0,
+        &mut state.total_count,
+        pointer_slots,
+        scoped_narrative,
+        |node, visit| {
             let mut node_findings = Vec::new();
-            let Some(object) = node.as_object() else {
-                return node_findings;
-            };
-            if object.len() == REVISION_FIELDS.len()
-                && REVISION_FIELDS.iter().all(|key| object.contains_key(*key))
-            {
+            let path = visit.path;
+            let slot = visit.slot;
+            let report_candidate = path == "/candidate"
+                && slot == "candidate"
+                && record_ref["report_type"] == "validation_report"
+                && verify_report_integrity(record_ref).is_ok();
+            let slot_spec = pointer_slots.get(slot).copied();
+            let exact_pointer = node.as_object().is_some_and(|object| {
+                object.len() == REVISION_FIELDS.len()
+                    && REVISION_FIELDS.iter().all(|key| object.contains_key(*key))
+            });
+            if exact_pointer {
+                let allowed_shape = visit.in_pointer_array
+                    || slot_spec.is_none_or(|spec| spec.allows_object);
+                if !allowed_shape {
+                    node_findings.push(finding(
+                        Status::Fail,
+                        vec![path.to_string()],
+                        "Incomplete or extended revision pointer",
+                    ));
+                    return Ok(node_findings);
+                }
                 node_findings.extend(check_revision_reference(
                     node,
                     Some(context),
@@ -925,15 +1007,64 @@ fn check_identity_admitted(
                     expected_kinds(slot),
                     None,
                 ));
-                return node_findings;
+                return Ok(node_findings);
             }
-            let report_candidate = slot == "candidate"
-                && record_ref["report_type"] == "validation_report"
-                && verify_report_integrity(record_ref).is_ok();
+            if visit.in_pointer_array {
+                node_findings.push(finding(
+                    Status::Fail,
+                    vec![path.to_string()],
+                    "Incomplete or extended revision pointer",
+                ));
+                if node
+                    .as_object()
+                    .and_then(|object| object.get("project_id"))
+                    .is_some_and(|project| project != project_id)
+                {
+                    node_findings.push(finding(
+                        Status::Fail,
+                        vec![path.to_string()],
+                        "Nested record declares an identity belonging to another project",
+                    ));
+                }
+                return Ok(node_findings);
+            }
+            if let Some(spec) = slot_spec {
+                if !report_candidate {
+                    let valid_non_pointer = match node {
+                        Value::Null => spec.allows_null,
+                        Value::Array(_) => spec.allows_array,
+                        _ => false,
+                    };
+                    if valid_non_pointer {
+                        return Ok(node_findings);
+                    }
+                    node_findings.push(finding(
+                        Status::Fail,
+                        vec![path.to_string()],
+                        "Incomplete or extended revision pointer",
+                    ));
+                    if node
+                        .as_object()
+                        .and_then(|object| object.get("project_id"))
+                        .is_some_and(|project| project != project_id)
+                    {
+                        node_findings.push(finding(
+                            Status::Fail,
+                            vec![path.to_string()],
+                            "Nested record declares an identity belonging to another project",
+                        ));
+                    }
+                    return Ok(node_findings);
+                }
+            }
+            let Some(object) = node.as_object() else {
+                return Ok(node_findings);
+            };
             let has_foreign_project = object
                 .get("project_id")
-                .is_some_and(|project| *project != context.data()["project_id"]);
-            let looks_like_malformed_pointer = !path.is_empty()
+                .is_some_and(|project| project != project_id);
+            let exempt_root = path.is_empty() && (is_envelope_root || valid_body_root);
+            let looks_like_malformed_pointer = !exempt_root
                 && !report_candidate
                 && (object.contains_key("artifact_id") || object.contains_key("revision_id"))
                 && REVISION_FIELDS
@@ -941,8 +1072,7 @@ fn check_identity_admitted(
                     .filter(|key| object.contains_key(**key))
                     .count()
                     >= 2;
-            if (pointer_slots.contains(slot) && !report_candidate) || looks_like_malformed_pointer
-            {
+            if looks_like_malformed_pointer {
                 node_findings.push(finding(
                     Status::Fail,
                     vec![path.to_string()],
@@ -955,7 +1085,7 @@ fn check_identity_admitted(
                         "Nested record declares an identity belonging to another project",
                     ));
                 }
-                return node_findings;
+                return Ok(node_findings);
             }
             if has_foreign_project {
                 node_findings.push(finding(
@@ -979,24 +1109,35 @@ fn check_identity_admitted(
             let declaration = collection_declaration(slot);
             if let Some(field) = declaration.filter(|field| object.contains_key(*field)) {
                 let identity = node[field].as_str().unwrap_or("").to_string();
-                if !declarations.insert((owner.clone(), scope.clone(), identity.clone())) {
+                if !state.declarations.insert((
+                    owner.to_string(),
+                    scope.to_string(),
+                    identity.clone(),
+                )) {
                     node_findings.push(finding(
                         Status::Fail,
                         vec![path.to_string(), identity.clone()],
                         "Duplicate logical declaration in the same revision scope",
                     ));
                 }
-                logical.entry(identity).or_default().insert(owner.clone());
+                state
+                    .logical
+                    .entry(identity)
+                    .or_default()
+                    .insert(owner.to_string());
                 if field == "work_item_id" {
                     if let Some(identity) = node["dag_node_id"].as_str() {
-                        logical
+                        state
+                            .logical
                             .entry(identity.to_string())
                             .or_default()
-                            .insert(owner.clone());
+                            .insert(owner.to_string());
                     }
                 }
             }
+            let mut pending_logical = 0usize;
             for (field, value) in object {
+                let escaped_field = escape_json_pointer(field);
                 if authority_slot(field) {
                     let human_id = value
                         .as_object()
@@ -1009,7 +1150,7 @@ fn check_identity_admitted(
                         if !valid {
                             node_findings.push(finding(
                                 Status::Fail,
-                                vec![format!("{path}/{field}")],
+                                vec![format!("{path}/{escaped_field}")],
                                 "Authority slot requires a HUM identity",
                             ));
                         } else {
@@ -1022,8 +1163,10 @@ fn check_identity_admitted(
                                 let bound: Vec<_> = records
                                     .iter()
                                     .filter(|(_, record)| {
-                                        record["artifact_id"] == json!(owner)
-                                            && record["revision_id"] == json!(scope)
+                                        record.get("artifact_id").and_then(Value::as_str)
+                                            == Some(owner)
+                                            && record.get("revision_id").and_then(Value::as_str)
+                                                == Some(scope)
                                     })
                                     .collect();
                                 if bound.len() == 1 {
@@ -1047,32 +1190,34 @@ fn check_identity_admitted(
                                         .collect()
                                 })
                                 .unwrap_or_else(|| {
-                                    context
-                                        .trusted_evidence()
-                                        .into_iter()
-                                        .map(|(identity, _)| identity)
+                                    trusted_evidence
+                                        .iter()
+                                        .map(|(identity, _)| identity.clone())
                                         .collect()
                                 });
                             let human = if value.is_object() {
                                 Some(value.clone())
                             } else {
-                                context
-                                    .trusted_evidence()
-                                    .into_iter()
-                                    .find_map(|(_, proof)| {
-                                        (proof["kind"] == "human_authentication"
-                                            && proof["subject"] == subject
-                                            && proof["details"]["human_id"] == json!(human_id))
-                                        .then(|| {
-                                            json!({
-                                                "approver_type": "human", "human_id": human_id,
-                                                "authority": proof["details"]["authority"],
-                                            })
+                                trusted_evidence.iter().find_map(|(_, proof)| {
+                                    let proof_record = proof.record_ref();
+                                    (proof_record["kind"] == "human_authentication"
+                                        && proof_record["subject"] == subject
+                                        && proof_record["details"]["human_id"]
+                                            == json!(human_id))
+                                    .then(|| {
+                                        json!({
+                                            "approver_type": "human", "human_id": human_id,
+                                            "authority": proof_record["details"]["authority"],
                                         })
                                     })
+                                })
                             };
                             let Some(human) = human else {
-                                node_findings.push(finding(Status::Blocked, vec![human_id], "Authority identity has no independently authenticated subject proof"));
+                                node_findings.push(finding(
+                                    Status::Blocked,
+                                    vec![human_id],
+                                    "Authority identity has no independently authenticated subject proof",
+                                ));
                                 continue;
                             };
                             node_findings.extend(
@@ -1094,27 +1239,42 @@ fn check_identity_admitted(
                 if !logical_fields().contains(field) && !participant {
                     continue;
                 }
-                let in_scoped_narrative = scoped_narrative
-                    && (path == "/narrative" || path.starts_with("/narrative/"));
-                if (!kernel_enforced || in_scoped_narrative) && !participant {
+                if (!kernel_enforced || visit.in_scoped_narrative) && !participant {
                     continue;
                 }
-                let values: Vec<&Value> = value
+                let is_array = value.is_array();
+                let items = value
                     .as_array()
-                    .map(|items| items.iter().collect())
-                    .unwrap_or_else(|| vec![value]);
+                    .map_or(std::slice::from_ref(value), Vec::as_slice);
                 let prefix = semantic_prefix(field, participant);
-                for identity in values.into_iter().filter(|value| !value.is_null()) {
+                for identity in items {
+                    if is_array {
+                        pending_logical += 1;
+                        if visit
+                            .count
+                            .saturating_add(visit.stack_len)
+                            .saturating_add(pending_logical)
+                            > 250_000
+                        {
+                            return Err(
+                                "Identity traversal exceeds its depth/node bound".to_string(),
+                            );
+                        }
+                    }
+                    if identity.is_null() {
+                        continue;
+                    }
                     let valid = identity.as_str().is_some_and(|identity| {
                         id_pattern().is_match(identity)
-                            && prefix
-                                .is_none_or(|prefix| identity.starts_with(&format!("{prefix}-")))
+                            && prefix.is_none_or(|prefix| {
+                                identity.starts_with(&format!("{prefix}-"))
+                            })
                     });
                     if !valid {
                         node_findings.push(finding(
                             Status::Fail,
                             vec![
-                                format!("{path}/{field}"),
+                                format!("{path}/{escaped_field}"),
                                 identity.as_str().unwrap_or("").to_string(),
                             ],
                             "Logical identity has invalid syntax or the wrong semantic family",
@@ -1123,19 +1283,204 @@ fn check_identity_admitted(
                     }
                     let identity = identity.as_str().unwrap();
                     if declaration != Some(field.as_str())
-                        && !["artifact_id", "revision_id", "project_id"].contains(&field.as_str())
+                        && !["artifact_id", "revision_id", "project_id"]
+                            .contains(&field.as_str())
                         && identity
                             .split_once('-')
                             .is_some_and(|(prefix, _)| referenced_prefix(prefix))
                     {
-                        references.push((identity.to_string(), path.to_string()));
+                        state.references.push((identity.to_string(), path.to_string()));
                     }
                 }
             }
-            node_findings
-        })?;
-        findings.extend(node_findings);
+            Ok(node_findings)
+        },
+    )?;
+    state.findings.extend(node_findings);
+    Ok(())
+}
+
+fn check_identity_admitted(
+    artifact: &Value,
+    context: &DecisionContext,
+) -> Result<Vec<Finding>, String> {
+    let mut initial_findings = Vec::new();
+    if !context.graph_complete() {
+        initial_findings.push(finding(
+            Status::Blocked,
+            Vec::new(),
+            "Missing independently pinned complete project index",
+        ));
     }
+    let records = context.indexed_records_slice();
+    if artifact.get("artifact_id").is_some() {
+        let reference = revision_pointer(artifact).ok_or("Missing revision pointer")?;
+        if context.revision(&reference) != Some(artifact) {
+            return Ok(vec![finding(
+                if context.graph_complete() {
+                    Status::Fail
+                } else {
+                    Status::Blocked
+                },
+                Vec::new(),
+                "Candidate is not the exact unique indexed envelope",
+            )]);
+        }
+    } else if !records.iter().any(|(_, record)| record == artifact) {
+        return Ok(vec![finding(
+            Status::Blocked,
+            Vec::new(),
+            "Candidate record is not independently indexed",
+        )]);
+    }
+
+    let mut revisions: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut owners: BTreeMap<String, (String, String)> = BTreeMap::new();
+    let mut state = IdentityScanState {
+        context,
+        records,
+        project_id: &context.data_ref()["project_id"],
+        trusted_evidence: context.trusted_evidence_slice(),
+        declarations: BTreeSet::new(),
+        logical: BTreeMap::new(),
+        references: Vec::new(),
+        findings: initial_findings,
+        total_count: 0,
+    };
+
+    for (path, record) in records {
+        let owner = record
+            .get("artifact_id")
+            .or_else(|| record.get("bible_id"))
+            .and_then(Value::as_str)
+            .unwrap_or(path);
+        let scope = record
+            .get("revision_id")
+            .and_then(Value::as_str)
+            .unwrap_or(path);
+        let mut contained_body = None;
+        if record.get("artifact_id").is_some() {
+            let key = revision_key(record).ok_or("Invalid revision key")?;
+            let revision_id = record["revision_id"]
+                .as_str()
+                .ok_or("Missing revision ID")?
+                .to_string();
+            if revisions
+                .get(&revision_id)
+                .is_some_and(|prior| *prior != key)
+            {
+                state.findings.push(finding(
+                    Status::Fail,
+                    vec![revision_id.clone()],
+                    "Revision identity is declared for conflicting exact records",
+                ));
+            }
+            revisions.insert(revision_id, key);
+            let binding = (
+                record["kind"].as_str().unwrap_or("").to_string(),
+                record["format"].as_str().unwrap_or("").to_string(),
+            );
+            if owners.get(owner).is_some_and(|prior| *prior != binding) {
+                state.findings.push(finding(
+                    Status::Fail,
+                    vec![owner.to_string()],
+                    "Artifact history changes its declared kind or format",
+                ));
+            }
+            owners.insert(owner.to_string(), binding);
+            state
+                .logical
+                .entry(owner.to_string())
+                .or_default()
+                .insert(owner.to_string());
+            if record["media_type"] == "application/json" {
+                contained_body = context.content_record_shared(record);
+            }
+        }
+        for (field, value) in record
+            .as_object()
+            .into_iter()
+            .flat_map(|object| object.iter())
+        {
+            if root_declaration(field) {
+                if let Some(identity) = value.as_str() {
+                    state
+                        .logical
+                        .entry(identity.to_string())
+                        .or_default()
+                        .insert(path.clone());
+                }
+            }
+        }
+        if let Some(body) = contained_body {
+            let body_ref = body.as_ref();
+            let (body_schema, body_kernel_enforced, body_root_exempt) =
+                match schema_for(body_ref).map(|(name, _)| name) {
+                    Some("narrative-ledger") => {
+                        let valid = KernelSchemas::shared()
+                            .validate(body_ref, "narrative-ledger", None)
+                            .is_empty();
+                        if valid {
+                            (Some("narrative-ledger"), false, false)
+                        } else {
+                            (None, true, false)
+                        }
+                    }
+                    Some("production-bible") => {
+                        let valid = KernelSchemas::shared()
+                            .validate(body_ref, "production-bible", None)
+                            .is_empty();
+                        if valid {
+                            (Some("production-bible"), true, true)
+                        } else {
+                            (None, true, false)
+                        }
+                    }
+                    other => (other, other.is_none_or(is_kernel_schema), false),
+                };
+            let scoped_narrative = record["kind"] == json!("story_contract")
+                && body_ref.get("narrative").is_some_and(|narrative| {
+                    KernelSchemas::shared()
+                        .validate(narrative, "narrative-ledger", Some("LockedNarrative"))
+                        .is_empty()
+                });
+            scan_identity_body(
+                &mut state,
+                BodyScanTarget {
+                    record_ref: body_ref,
+                    owner,
+                    scope,
+                    schema_name: body_schema,
+                    kernel_enforced: body_kernel_enforced,
+                    scoped_narrative,
+                    is_envelope_root: false,
+                    valid_body_root: body_root_exempt,
+                },
+            )?;
+        }
+        let record_schema = schema_for(record).map(|(name, _)| name);
+        let record_kernel_enforced = record_schema.is_none_or(is_kernel_schema);
+        scan_identity_body(
+            &mut state,
+            BodyScanTarget {
+                record_ref: record,
+                owner,
+                scope,
+                schema_name: record_schema,
+                kernel_enforced: record_kernel_enforced,
+                scoped_narrative: false,
+                is_envelope_root: true,
+                valid_body_root: false,
+            },
+        )?;
+    }
+
+    let IdentityScanState {
+        logical,
+        references,
+        mut findings,
+        ..
+    } = state;
     for (identity, owners) in &logical {
         if owners.len() != 1 {
             findings.push(finding(

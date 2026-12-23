@@ -7,10 +7,131 @@ Cold resume entry point. Read [AGENTS.md](../AGENTS.md) (six laws) and
 
 Base on local `main` was `d6b0d3f52712099b1144b15454a02b7572b659a4`.
 Initial Task 8A commit is `e5a6ff85e6dc31dc1c2fda26ec799aa62c514bfd`.
-Audit remediation Waves 1 through 4 cleared locally on Windows above
-`e5a6ff8`. Resolve the remediation commit with
-`git log -1 --format=%H -- crates/sialki-kernel/src/gates/identity.rs`.
-Publication and hosted CI follow owner push.
+Published Task 8A remediation commit
+`3261c5ce98d57920d93d3d980ed418c614b5d67a` passed hosted CI run
+[51195892184](https://github.com/SialkiLabs/sialki-cinema-core/actions/runs/51195892184)
+(`attempt 1`) across all three runners: `ubuntu-latest` job `158126405440`
+in 7m29s, `windows-latest` job `158126405683` in 10m32s, and `macos-latest`
+job `158126404953` in 14m11s.
+
+Task 8A signoff clearance remediation (Waves 1 through 4) cleared locally on
+Windows above `3261c5ce98d57920d93d3d980ed418c614b5d67a`, closing all 9
+residual Codex findings (`H-02`, `H-03`, `H-04`, `M-01`, `M-02`, `M-03`,
+`M-06`, `L-03`, and `I-01`). Resolve the clearance commit with
+`git log -1 --format=%H -- crates/sialki-kernel/src/gates/narrative.rs`.
+Publication, hosted three OS CI (including `go test -race`), and final read
+only Codex signoff follow owner push before Task 8B admission.
+
+### Task 8A signoff clearance remediation (above 3261c5c)
+
+Modified files in the clearance commit (10 total):
+
+- Waves 1 through 3 (untouched in Wave 4):
+  `crates/sialki-kernel/src/gates/context.rs`,
+  `crates/sialki-kernel/src/gates/graph.rs`,
+  `crates/sialki-kernel/src/gates/identity.rs`,
+  `crates/sialki-kernel/src/gates/narrative.rs`,
+  `crates/sialki-kernel/tests/graph_gate.rs`,
+  `crates/sialki-kernel/tests/identity_gate.rs`, and
+  `crates/sialki-kernel/tests/narrative_ledger.rs`.
+- Wave 4: `crates/sialki-kernel/src/service/tests.rs`,
+  `docs/ARCHITECTURE.md`, and `docs/HANDOFF.md`.
+
+Closed findings:
+
+- `H-02`: schema derived `PointerSlotSpec` (`allows_object`, `allows_array`,
+  `allows_null`) validated before the nonobject early return in I-01,
+  structural malformed pointer checks active on contained JSON body roots
+  (exempting only admitted envelope roots and schema validated
+  `production-bible` roots), and the authenticated `validation_report`
+  `/candidate` exception preserved.
+- `H-03`: freshness and validity enforced on active nonstale `APPROVED` and
+  `LOCKED` candidates and admitted revisions (plus required parents,
+  predecessor reports, and predecessor final manifests) via cached
+  `check_mandatory_revision_evidence`, keeping complete graph deterministic
+  edge failures at exit code 2.
+- `H-04` and `M-04`: one idempotent NFKC, full Unicode casefold, then NFKC
+  pipeline per Unicode starter cluster shared across alias preparation
+  (`CanonicalAlias`), dialogue and profile masking, and post mask
+  confidentiality verification, with a cumulative 250,000 match step budget
+  across each `sample_voice` call.
+- `M-01`: full schema validation required before disabling global kernel
+  prefix checks on standalone `narrative-ledger` bodies; `story_contract`
+  `/narrative` scoping tracked structurally on `VisitFrame` (depth 0 exact key
+  `"narrative"`) with RFC 6901 escaping (`~0`, `~1`).
+- `M-02` and `M-03`: borrowed and `Arc` `DecisionContext` accessors,
+  incremental streaming under the shared 250,000 node identity budget with
+  bounded logical ID slice iteration, lazy `captured_digests` initialization,
+  cached predecessor completion and causal target sets, and an aggregate
+  50,000 step graph budget failing closed with `BLOCKED` (exit code 3).
+- `M-06`: all six invalidation effect categories collected and enforced,
+  including `suspended_approval_ids` against active candidates, active
+  revisions, required parents, and active work item
+  `cost_reservation.cost_approval_id` (`READY`, `RUNNING`, and `SUCCEEDED`).
+- `L-03`: tightened negative and positive assertions in
+  `crates/sialki-kernel/src/service/tests.rs` (lines 2250 onward) without
+  modifying `service/operations.rs`. `wrong_draft_id`, `wrong_format`, and
+  `altered_bytes` now verify `service.admitted_context(PROJECT)` admits a
+  complete authenticated context with only the intended binding predicate
+  failing (`(false, true, true, true)`, `(true, false, true, true)`, and
+  `(true, true, false, false)`), forbid `CONTEXT_INVALID`, and assert exit
+  code 3, `GateExitCode::Blocked`, `blocked_count == 1`, `failure_count == 0`,
+  single rule matching the requested gate, `CheckStatus::Blocked`, and the
+  exact shared message emitted by `operations.rs`. Missing, malformed,
+  unauthenticated, and incomplete contexts assert exact admission state,
+  `exit_code`, rule ID, `CheckStatus::Blocked`, and exact failure reason
+  strings; remaining Task 8A service tests assert exact check counts, rule
+  IDs, statuses, and messages.
+- `I-01`: reconciled Task 8A defensive refinements and recorded hosted CI run
+  `51195892184` in [ARCHITECTURE.md](ARCHITECTURE.md).
+
+#### Wave 4 local verification on Windows
+
+All Cargo commands ran with `CARGO_INCREMENTAL=0`, `CI=true`, and VS 2022
+Build Tools `vcvars64.bat`. No `sialki-desktop` process was running. Note
+that `sialki-pdf` is a library crate embedded in `sialki-kerneld.exe` rather
+than a standalone executable.
+
+- Focused `service::tests::` (`cargo test --locked -p sialki-kernel --lib service::tests:: -- --nocapture`, unsandboxed): 32 passed, 0 failed, 0 ignored, 55 filtered out (19.56s).
+  An initial sandboxed attempt on `service::tests::live_gate` failed with
+  Windows `PermissionDenied` (OS error 5) in `state/tests.rs:30` before
+  rerunning unsandboxed.
+- `cargo clippy --workspace --all-targets --locked -- -D warnings`: passed
+  with zero warnings (4.09s).
+- `cargo test --workspace --locked`: 503 passed, 0 failed, 0 ignored, 0
+  filtered out across 44 suites (including `sialki-pdf` 15 lib, 1 `cache`,
+  and 5 `pdf_output`).
+- `cargo test --locked -p sialki-crdt --no-default-features`: 14 passed, 0
+  failed, 0 ignored, 0 filtered out across 2 suites.
+- `cargo build-kernel-release-windows`: passed in 2m04s (static CRT binary at
+  `target/x86_64-pc-windows-msvc/release/sialki-kerneld.exe`).
+- Go pure (`CGO_ENABLED=0`) release builds (`sialki.exe`, `sialki-mcp.exe`,
+  `sialki-cloud.exe` with `-trimpath`), `go vet ./...`, and `go build ./...`:
+  passed with `CGO_DEPS=[]`.
+- `go test -count=1 -v ./...` (`CGO_ENABLED=0`, unsandboxed): 7 packages
+  passed (3 packages have no test files), 68 top level tests and 81 subtests
+  passed, 0 failures, 0 skips, 0 cached (`GO_PURE_EXIT=0`).
+  `TestMCPProcesses` passed (13.63s). `TestReleaseBinaryDependencies` passed
+  (0.25s) for `sialki-kerneld` (`advapi32.dll`,
+  `api-ms-win-core-synch-l1-2-0.dll`, `bcryptprimitives.dll`, `kernel32.dll`,
+  `ntdll.dll`), `sialki-mcp` (`kernel32.dll`), `sialki` (`kernel32.dll`), and
+  `sialki-cloud` (`kernel32.dll`).
+- `go build -race` and `go test -race -count=1 -v ./...` (`CGO_ENABLED=1`):
+  failed locally because `gcc` is not installed on this Windows host (`cgo: C
+  compiler "gcc" not found: exec: "gcc": executable file not found in %PATH%`,
+  `GO_RACE_BUILD_EXIT=1`, `GO_RACE_TEST_EXIT=1`). Hosted three OS CI must run
+  the race suite after push.
+- `git diff --exit-code d6b0d3f -- proto/ Cargo.toml Cargo.lock .cargo/audit.toml vendor/ testdata/ crates/sialki-kernel/src/gates/report.rs crates/sialki-kernel/src/gates/fdx.rs .github/workflows/ci.yml apps/desktop/ packages/ui/ go/cmd/sialki-mcp/packaging_test.go`:
+  exit 0 (`PROTECTED_EXIT=0`).
+- Not executed in Wave 4: `cargo audit --deny warnings`, oracle inspection
+  (`..\_SIALKI-CINEMA-ENGINE` excluded by Wave 4 boundary), publication push,
+  and hosted three OS CI for the clearance commit.
+
+Next concrete step: push `main` to `origin/main`, verify hosted three OS CI
+(including `go test -race` and macOS iOS library builds), and complete final
+read only Codex signoff before admitting Task 8B.
+
+### Earlier Task 8A baseline summary (published as 3261c5c)
 
 `cinema_gate_validate` admits `i-01`, `i-03`, and `voice-01` during an
 active project session. Controller proof and the existing chair,

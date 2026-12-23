@@ -918,6 +918,111 @@ fn voice_mask_rejects_excessive_alias_budgets_without_panicking() {
 }
 
 #[test]
+fn voice_mask_reconciles_dotted_i_cedilla_across_profiles_and_packets() {
+    let alias = "\u{0130}\u{0327}la";
+    let forms = ["\u{0130}\u{0327}la", "i\u{0327}\u{0307}la", "i\u{0307}\u{0327}la"];
+    for form in forms {
+        assert_eq!(
+            mask_profile_with_aliases(&format!("Meet {form} here."), &[alias]).as_deref(),
+            Some("Meet […] here."),
+            "alias {alias:?} failed on profile {form:?}"
+        );
+        assert_eq!(
+            mask_profile_with_aliases(&format!("Meet {alias} here."), &[form]).as_deref(),
+            Some("Meet […] here."),
+            "alias {form:?} failed on profile {alias:?}"
+        );
+    }
+
+    let lines: Vec<Value> = (1..=20)
+        .map(|index| {
+            let speaker = if index % 2 == 1 { alias } else { "Beta" };
+            let recipient = if index % 2 == 1 { "Beta" } else { alias };
+            json!({
+                "id": format!("D{index:02}"),
+                "speaker": speaker,
+                "recipient": recipient,
+                "span": {"script": {"artifact_id": "ART-SCRIPT"}, "first_line": index, "last_line": index, "element_id": format!("L{index}")},
+            })
+        })
+        .collect();
+    let dialogue: BTreeMap<String, String> = (1..=20)
+        .map(|index| {
+            let form = forms[(index - 1) % forms.len()];
+            (format!("D{index:02}"), format!("Tell {form} clue {index:02}."))
+        })
+        .collect();
+    let spec = json!({
+        "seed": 42,
+        "principals": [
+            {"speaker": alias, "profile": "Profile mentions \u{0130}\u{0327}la, i\u{0327}\u{0307}la, and i\u{0307}\u{0327}la."},
+            {"speaker": "Beta", "profile": "Beta replies about i\u{0307}\u{0327}la."},
+        ],
+    });
+    let sample = sample_voice(&lines, &dialogue, &spec, &BTreeSet::from([alias.to_string()]))
+        .expect("all canonically equivalent forms mask cleanly");
+    let packet_text = sample.packet.to_string();
+    for forbidden in [
+        "\u{0130}\u{0327}la",
+        "i\u{0327}\u{0307}la",
+        "i\u{0307}\u{0327}la",
+        "beta",
+        "Beta",
+    ] {
+        assert!(
+            !packet_text.contains(forbidden),
+            "leaked {forbidden:?} in {packet_text}"
+        );
+    }
+    let profile_values: Vec<&str> = sample.packet["profiles"]
+        .as_object()
+        .unwrap()
+        .values()
+        .filter_map(Value::as_str)
+        .collect();
+    assert!(profile_values.contains(&"Profile mentions […], […], and […]."));
+    assert!(profile_values.contains(&"[…] replies about […]."));
+    for row in sample.packet["lines"].as_array().unwrap() {
+        let text = row["dialogue"].as_str().unwrap();
+        assert!(text.starts_with("Tell […] clue "), "unmasked line: {text}");
+    }
+}
+
+#[test]
+fn sample_voice_enforces_cumulative_mask_step_budget() {
+    let make_case = |line_count: usize| {
+        let lines: Vec<Value> = (1..=line_count)
+            .map(|index| {
+                let speaker = if index % 2 == 1 { "Alpha" } else { "Beta" };
+                let recipient = if index % 2 == 1 { "Beta" } else { "Alpha" };
+                json!({
+                    "id": format!("D{index:03}"),
+                    "speaker": speaker,
+                    "recipient": recipient,
+                    "span": {"script": {"artifact_id": "ART-SCRIPT"}, "first_line": index, "last_line": index, "element_id": format!("L{index}")},
+                })
+            })
+            .collect();
+        let dialogue: BTreeMap<String, String> = (1..=line_count)
+            .map(|index| (format!("D{index:03}"), format!("Neutral line {index:03}.")))
+            .collect();
+        let spec = json!({
+            "seed": 42,
+            "principals": [
+                {"speaker": "Alpha", "profile": "Calm voice."},
+                {"speaker": "Beta", "profile": "Crisp voice."},
+            ],
+        });
+        let names: BTreeSet<String> = (0..498).map(|index| format!("x{index:03}")).collect();
+        sample_voice(&lines, &dialogue, &spec, &names)
+    };
+    // 2 profiles plus 248 dialogue lines with 500 aliases consumes exactly 250_000 steps.
+    assert!(make_case(248).is_some());
+    // One additional line pushes the whole sample total to 251_000 steps and fails closed.
+    assert!(make_case(249).is_none());
+}
+
+#[test]
 fn caps_are_checked_before_evidence() {
     let findings = check_narrative(&json!({"scenes": vec![Value::Null; 2001]}), None);
     assert_eq!(findings[0].rule, "NAR-01");

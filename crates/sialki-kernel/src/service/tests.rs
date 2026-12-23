@@ -2250,7 +2250,8 @@ fn assert_no_voice_report_leakage(report: &GateReport) {
 #[test]
 fn live_gate_binding_rejects_wrong_id_wrong_format_and_wrong_bytes() {
     let source = service_voice_script();
-    for (label, opts) in [
+    let expected_message = "A unique admitted script envelope bound to the stored draft, format, digest and bytes is required";
+    for (label, opts, expected_matches) in [
         (
             "wrong_draft_id",
             VoiceContextOptions {
@@ -2258,6 +2259,7 @@ fn live_gate_binding_rejects_wrong_id_wrong_format_and_wrong_bytes() {
                 review_wrongs: Some((0, 0)),
                 ..Default::default()
             },
+            (false, true, true, true),
         ),
         (
             "wrong_format",
@@ -2266,6 +2268,7 @@ fn live_gate_binding_rejects_wrong_id_wrong_format_and_wrong_bytes() {
                 review_wrongs: Some((0, 0)),
                 ..Default::default()
             },
+            (true, false, true, true),
         ),
         (
             "altered_bytes",
@@ -2274,22 +2277,71 @@ fn live_gate_binding_rejects_wrong_id_wrong_format_and_wrong_bytes() {
                 review_wrongs: Some((0, 0)),
                 ..Default::default()
             },
+            (true, true, false, false),
         ),
     ] {
         let (fixture, mut service, _session) = setup();
         let (draft, _) = submit_for_export(&mut service, DraftFormat::Fountain, source.clone());
         write_voice_context(&fixture, &draft, "fountain", &source, opts);
+        let admitted = service
+            .admitted_context(PROJECT)
+            .expect("mutated context must remain admitted")
+            .expect("mutated context must exist");
+        assert!(
+            admitted.graph_complete(),
+            "{label}: mutated context must stay complete and authenticated"
+        );
+        let scripts: Vec<_> = admitted
+            .records()
+            .into_iter()
+            .map(|(_, record)| record)
+            .filter(|record| record["kind"] == json!("script"))
+            .collect();
+        assert_eq!(scripts.len(), 1, "{label}: expected one script envelope");
+        let script = &scripts[0];
+        let reference = live_pointer(script);
+        let id_matches = script["artifact_id"] == json!(draft);
+        let format_matches = Path::new(script["content_path"].as_str().unwrap_or(""))
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("fountain"));
+        let digest_matches = script["content_sha256"] == json!(sha256_bytes(&source));
+        let bytes_match = admitted.content_bytes(&reference) == Some(source.as_slice());
+        assert_eq!(
+            (id_matches, format_matches, digest_matches, bytes_match),
+            expected_matches,
+            "{label}: only the intended draft binding condition should differ"
+        );
         for gate in ["i-01", "i-03", "voice-01"] {
             let report = validate_gate(&mut service, &draft, gate, None).unwrap();
             assert_eq!(report.process_exit_code, 3, "{label} {gate}: {report:?}");
+            assert_eq!(
+                report.exit_code,
+                GateExitCode::Blocked as i32,
+                "{label} {gate}: {report:?}"
+            );
+            assert_eq!(report.blocked_count, 1, "{label} {gate}: {report:?}");
+            assert_eq!(report.failure_count, 0, "{label} {gate}: {report:?}");
             assert!(
                 report
                     .checks
                     .iter()
-                    .any(|check| check.rule_id == gate.to_uppercase()
-                        || check.rule_id == "CONTEXT_INVALID"),
+                    .all(|check| check.rule_id != "CONTEXT_INVALID"),
+                "{label} {gate} unexpectedly reported CONTEXT_INVALID: {report:?}"
+            );
+            assert_eq!(report.checks.len(), 1, "{label} {gate}: {report:?}");
+            let check = &report.checks[0];
+            assert_eq!(
+                check.rule_id,
+                gate.to_uppercase(),
                 "{label} {gate}: {report:?}"
             );
+            assert_eq!(
+                check.status,
+                CheckStatus::Blocked as i32,
+                "{label} {gate}: {report:?}"
+            );
+            assert_eq!(check.message, expected_message, "{label} {gate}: {report:?}");
         }
     }
 }
@@ -2301,9 +2353,17 @@ fn live_gate_distinguishes_missing_malformed_unauthenticated_and_incomplete_cont
     // Missing context (Ok(None)): no CONTEXT_INVALID check.
     let (_fixture, mut service, _session) = setup();
     let (draft, _) = submit_for_export(&mut service, DraftFormat::Fountain, source.clone());
+    assert!(service.admitted_context(PROJECT).unwrap().is_none());
     for gate in ["i-01", "i-03", "voice-01"] {
         let report = validate_gate(&mut service, &draft, gate, None).unwrap();
         assert_eq!(report.process_exit_code, 3, "missing {gate}: {report:?}");
+        assert_eq!(
+            report.exit_code,
+            GateExitCode::Blocked as i32,
+            "missing {gate}: {report:?}"
+        );
+        assert_eq!(report.blocked_count, 1, "missing {gate}: {report:?}");
+        assert_eq!(report.failure_count, 0, "missing {gate}: {report:?}");
         assert!(
             report
                 .checks
@@ -2311,11 +2371,17 @@ fn live_gate_distinguishes_missing_malformed_unauthenticated_and_incomplete_cont
                 .all(|check| check.rule_id != "CONTEXT_INVALID"),
             "missing {gate} unexpectedly reported CONTEXT_INVALID: {report:?}"
         );
-        assert!(
-            report
-                .checks
-                .iter()
-                .any(|check| check.rule_id == gate.to_uppercase()),
+        assert_eq!(report.checks.len(), 1, "missing {gate}: {report:?}");
+        let check = &report.checks[0];
+        assert_eq!(check.rule_id, gate.to_uppercase(), "missing {gate}: {report:?}");
+        assert_eq!(
+            check.status,
+            CheckStatus::Blocked as i32,
+            "missing {gate}: {report:?}"
+        );
+        assert_eq!(
+            check.message,
+            "A complete admitted decision context is required for this live gate",
             "missing {gate}: {report:?}"
         );
     }
@@ -2330,64 +2396,123 @@ fn live_gate_distinguishes_missing_malformed_unauthenticated_and_incomplete_cont
         .join(".cinema-council");
     fs::create_dir_all(&ctx_dir).unwrap();
     fs::write(ctx_dir.join("context.json"), b"{\"malformed\":true}").unwrap();
+    assert_eq!(
+        service.admitted_context(PROJECT).unwrap_err().code,
+        "CONTEXT_INVALID"
+    );
     for gate in ["i-01", "i-03", "voice-01"] {
         let report = validate_gate(&mut service, &draft, gate, None).unwrap();
         assert_eq!(report.process_exit_code, 3, "malformed {gate}: {report:?}");
-        assert!(
-            report
-                .checks
-                .iter()
-                .any(|check| check.rule_id == "CONTEXT_INVALID"),
-            "malformed {gate} did not report CONTEXT_INVALID: {report:?}"
-        );
-    }
-
-    // Unauthenticated context: BLOCKED (exit 3).
-    let (fixture, mut service, _session) = setup();
-    let (draft, _) = submit_for_export(&mut service, DraftFormat::Fountain, source.clone());
-    write_voice_context(
-        &fixture,
-        &draft,
-        "fountain",
-        &source,
-        VoiceContextOptions {
-            authenticated: Some(false),
-            review_wrongs: Some((0, 0)),
-            ..Default::default()
-        },
-    );
-    for gate in ["i-01", "i-03", "voice-01"] {
-        let report = validate_gate(&mut service, &draft, gate, None).unwrap();
         assert_eq!(
-            report.process_exit_code, 3,
-            "unauthenticated {gate}: {report:?}"
+            report.exit_code,
+            GateExitCode::Blocked as i32,
+            "malformed {gate}: {report:?}"
+        );
+        assert_eq!(report.blocked_count, 2, "malformed {gate}: {report:?}");
+        assert_eq!(report.failure_count, 0, "malformed {gate}: {report:?}");
+        assert_eq!(report.checks.len(), 2, "malformed {gate}: {report:?}");
+        assert_eq!(report.checks[0].rule_id, "CONTEXT_INVALID");
+        assert_eq!(report.checks[0].status, CheckStatus::Blocked as i32);
+        assert_eq!(
+            report.checks[0].message,
+            "Runtime context or evidence admission failed"
+        );
+        assert_eq!(report.checks[1].rule_id, gate.to_uppercase());
+        assert_eq!(report.checks[1].status, CheckStatus::Blocked as i32);
+        assert_eq!(
+            report.checks[1].message,
+            "The live gate cannot run without an admitted decision context"
         );
     }
 
-    // Incomplete context (graph_complete: false): BLOCKED (exit 3).
-    let (fixture, mut service, _session) = setup();
-    let (draft, _) = submit_for_export(&mut service, DraftFormat::Fountain, source.clone());
-    write_voice_context(
-        &fixture,
-        &draft,
-        "fountain",
-        &source,
-        VoiceContextOptions {
-            graph_complete: Some(false),
-            review_wrongs: Some((0, 0)),
-            ..Default::default()
-        },
-    );
-    for gate in ["i-01", "i-03", "voice-01"] {
-        let report = validate_gate(&mut service, &draft, gate, None).unwrap();
-        assert_eq!(report.process_exit_code, 3, "incomplete {gate}: {report:?}");
+    // Unauthenticated and incomplete contexts are admitted with graph_complete() false.
+    for (label, opts, flag_value) in [
+        (
+            "unauthenticated",
+            VoiceContextOptions {
+                authenticated: Some(false),
+                review_wrongs: Some((0, 0)),
+                ..Default::default()
+            },
+            true,
+        ),
+        (
+            "incomplete",
+            VoiceContextOptions {
+                graph_complete: Some(false),
+                review_wrongs: Some((0, 0)),
+                ..Default::default()
+            },
+            false,
+        ),
+    ] {
+        let (fixture, mut service, _session) = setup();
+        let (draft, _) = submit_for_export(&mut service, DraftFormat::Fountain, source.clone());
+        write_voice_context(&fixture, &draft, "fountain", &source, opts);
+        let admitted = service
+            .admitted_context(PROJECT)
+            .expect("context must be admitted")
+            .expect("context must exist");
+        assert!(
+            !admitted.graph_complete(),
+            "{label}: graph_complete() must be false"
+        );
+        assert_eq!(
+            admitted.data_ref()["graph_complete"],
+            json!(flag_value),
+            "{label}: unexpected graph_complete field"
+        );
+        for (gate, expected_rule, expected_reason) in [
+            (
+                "i-01",
+                "I-01",
+                "Missing independently pinned complete project index",
+            ),
+            (
+                "i-03",
+                "I-03",
+                "Whole graph is not independently pinned complete",
+            ),
+            (
+                "voice-01",
+                "VOICE-01",
+                "A verified PASS or FAIL independent reader review is required",
+            ),
+        ] {
+            let report = validate_gate(&mut service, &draft, gate, None).unwrap();
+            assert_eq!(report.process_exit_code, 3, "{label} {gate}: {report:?}");
+            assert_eq!(
+                report.exit_code,
+                GateExitCode::Blocked as i32,
+                "{label} {gate}: {report:?}"
+            );
+            assert!(
+                report.blocked_count >= 1,
+                "{label} {gate}: expected BLOCKED check: {report:?}"
+            );
+            assert!(
+                report
+                    .checks
+                    .iter()
+                    .all(|check| check.rule_id == expected_rule),
+                "{label} {gate}: unexpected rule IDs: {report:?}"
+            );
+            assert!(
+                report.checks.iter().any(|check| {
+                    check.rule_id == expected_rule
+                        && check.status == CheckStatus::Blocked as i32
+                        && check.message == expected_reason
+                }),
+                "{label} {gate}: missing expected {expected_rule} BLOCKED reason: {report:?}"
+            );
+        }
     }
 }
 
 #[test]
 fn voice_gate_rejects_wrong_ledger_duplicate_ledgers_and_missing_review() {
     let source = service_voice_script();
-    for (label, opts) in [
+    for (label, opts, expected_message) in [
         (
             "wrong_ledger_revision",
             VoiceContextOptions {
@@ -2395,6 +2520,7 @@ fn voice_gate_rejects_wrong_ledger_duplicate_ledgers_and_missing_review() {
                 review_wrongs: Some((0, 0)),
                 ..Default::default()
             },
+            "A unique schema valid narrative ledger for the exact script revision is required",
         ),
         (
             "duplicate_ledger",
@@ -2403,6 +2529,7 @@ fn voice_gate_rejects_wrong_ledger_duplicate_ledgers_and_missing_review() {
                 review_wrongs: Some((0, 0)),
                 ..Default::default()
             },
+            "A unique schema valid narrative ledger for the exact script revision is required",
         ),
         (
             "missing_review",
@@ -2410,6 +2537,7 @@ fn voice_gate_rejects_wrong_ledger_duplicate_ledgers_and_missing_review() {
                 review_wrongs: None,
                 ..Default::default()
             },
+            "A verified PASS or FAIL independent reader review is required",
         ),
     ] {
         let (fixture, mut service, _session) = setup();
@@ -2417,13 +2545,22 @@ fn voice_gate_rejects_wrong_ledger_duplicate_ledgers_and_missing_review() {
         write_voice_context(&fixture, &draft, "fountain", &source, opts);
         let report = validate_gate(&mut service, &draft, "voice-01", None).unwrap();
         assert_eq!(report.process_exit_code, 3, "{label}: {report:?}");
-        assert!(
-            report
-                .checks
-                .iter()
-                .any(|check| check.rule_id == "VOICE-01"),
+        assert_eq!(
+            report.exit_code,
+            GateExitCode::Blocked as i32,
             "{label}: {report:?}"
         );
+        assert_eq!(report.blocked_count, 1, "{label}: {report:?}");
+        assert_eq!(report.failure_count, 0, "{label}: {report:?}");
+        assert_eq!(report.checks.len(), 1, "{label}: {report:?}");
+        let check = &report.checks[0];
+        assert_eq!(check.rule_id, "VOICE-01", "{label}: {report:?}");
+        assert_eq!(
+            check.status,
+            CheckStatus::Blocked as i32,
+            "{label}: {report:?}"
+        );
+        assert_eq!(check.message, expected_message, "{label}: {report:?}");
         assert_no_voice_report_leakage(&report);
     }
 }
@@ -2431,9 +2568,33 @@ fn voice_gate_rejects_wrong_ledger_duplicate_ledgers_and_missing_review() {
 #[test]
 fn voice_gate_scores_passing_and_failing_reviews_without_leakage() {
     let source = service_voice_script();
-    for (label, wrongs, expected_exit) in [
-        ("passing_review", (0, 0), 0),
-        ("failing_review", (0, 5), 2),
+    for (
+        label,
+        wrongs,
+        expected_exit,
+        expected_code,
+        expected_status,
+        expected_failures,
+        expected_message,
+    ) in [
+        (
+            "passing_review",
+            (0, 0),
+            0,
+            GateExitCode::Pass as i32,
+            CheckStatus::Pass as i32,
+            0,
+            "Verified independent reader review satisfies VOICE-01 thresholds",
+        ),
+        (
+            "failing_review",
+            (0, 5),
+            2,
+            GateExitCode::ValidationFail as i32,
+            CheckStatus::Fail as i32,
+            1,
+            "Verified independent reader review does not satisfy VOICE-01 thresholds",
+        ),
     ] {
         let (fixture, mut service, _session) = setup();
         let (draft, _) = submit_for_export(&mut service, DraftFormat::Fountain, source.clone());
@@ -2449,13 +2610,14 @@ fn voice_gate_scores_passing_and_failing_reviews_without_leakage() {
         );
         let report = validate_gate(&mut service, &draft, "voice-01", None).unwrap();
         assert_eq!(report.process_exit_code, expected_exit, "{label}: {report:?}");
-        assert!(
-            report
-                .checks
-                .iter()
-                .any(|check| check.rule_id == "VOICE-01"),
-            "{label}: {report:?}"
-        );
+        assert_eq!(report.exit_code, expected_code, "{label}: {report:?}");
+        assert_eq!(report.blocked_count, 0, "{label}: {report:?}");
+        assert_eq!(report.failure_count, expected_failures, "{label}: {report:?}");
+        assert_eq!(report.checks.len(), 1, "{label}: {report:?}");
+        let check = &report.checks[0];
+        assert_eq!(check.rule_id, "VOICE-01", "{label}: {report:?}");
+        assert_eq!(check.status, expected_status, "{label}: {report:?}");
+        assert_eq!(check.message, expected_message, "{label}: {report:?}");
         assert_no_voice_report_leakage(&report);
     }
 }
@@ -2478,13 +2640,24 @@ fn combined_m01_and_m05_context_passes_all_three_live_gates() {
     for gate in ["i-01", "i-03", "voice-01"] {
         let report = validate_gate(&mut service, &draft, gate, None).unwrap();
         assert_eq!(report.process_exit_code, 0, "{gate}: {report:?}");
-        assert!(
-            report
-                .checks
-                .iter()
-                .any(|check| check.rule_id == gate.to_uppercase()),
+        assert_eq!(
+            report.exit_code,
+            GateExitCode::Pass as i32,
             "{gate}: {report:?}"
         );
+        assert_eq!(report.blocked_count, 0, "{gate}: {report:?}");
+        assert_eq!(report.failure_count, 0, "{gate}: {report:?}");
+        assert_eq!(report.checks.len(), 1, "{gate}: {report:?}");
+        let check = &report.checks[0];
+        assert_eq!(check.rule_id, gate.to_uppercase(), "{gate}: {report:?}");
+        assert_eq!(check.status, CheckStatus::Pass as i32, "{gate}: {report:?}");
+        if gate == "voice-01" {
+            assert_eq!(
+                check.message,
+                "Verified independent reader review satisfies VOICE-01 thresholds",
+                "{gate}: {report:?}"
+            );
+        }
         assert_no_voice_report_leakage(&report);
     }
 }
@@ -2550,9 +2723,46 @@ fn fdx_script_binding_works_across_live_gates() {
     for gate in ["i-01", "i-03"] {
         let report = validate_gate(&mut service, &draft, gate, None).unwrap();
         assert_eq!(report.process_exit_code, 0, "fdx {gate}: {report:?}");
+        assert_eq!(
+            report.exit_code,
+            GateExitCode::Pass as i32,
+            "fdx {gate}: {report:?}"
+        );
+        assert_eq!(report.blocked_count, 0, "fdx {gate}: {report:?}");
+        assert_eq!(report.failure_count, 0, "fdx {gate}: {report:?}");
+        assert_eq!(report.checks.len(), 1, "fdx {gate}: {report:?}");
+        assert_eq!(
+            report.checks[0].rule_id,
+            gate.to_uppercase(),
+            "fdx {gate}: {report:?}"
+        );
+        assert_eq!(
+            report.checks[0].status,
+            CheckStatus::Pass as i32,
+            "fdx {gate}: {report:?}"
+        );
     }
     let voice = validate_gate(&mut service, &draft, "voice-01", None).unwrap();
     assert_eq!(voice.process_exit_code, 3, "fdx voice-01: {voice:?}");
+    assert_eq!(
+        voice.exit_code,
+        GateExitCode::Blocked as i32,
+        "fdx voice-01: {voice:?}"
+    );
+    assert_eq!(voice.blocked_count, 1, "fdx voice-01: {voice:?}");
+    assert_eq!(voice.failure_count, 0, "fdx voice-01: {voice:?}");
+    assert_eq!(voice.checks.len(), 1, "fdx voice-01: {voice:?}");
+    assert_eq!(voice.checks[0].rule_id, "VOICE-01", "fdx voice-01: {voice:?}");
+    assert_eq!(
+        voice.checks[0].status,
+        CheckStatus::Blocked as i32,
+        "fdx voice-01: {voice:?}"
+    );
+    assert_eq!(
+        voice.checks[0].message,
+        "A unique schema valid narrative ledger for the exact script revision is required",
+        "fdx voice-01: {voice:?}"
+    );
 }
 
 #[test]
@@ -2587,6 +2797,24 @@ fn all_four_delegated_seats_authorized_across_all_three_live_gates() {
         for gate in ["i-01", "i-03", "voice-01"] {
             let report = validate_gate(&mut service, &draft, gate, Some(claims.clone())).unwrap();
             assert_eq!(report.process_exit_code, 0, "{role:?} {gate}: {report:?}");
+            assert_eq!(
+                report.exit_code,
+                GateExitCode::Pass as i32,
+                "{role:?} {gate}: {report:?}"
+            );
+            assert_eq!(report.blocked_count, 0, "{role:?} {gate}: {report:?}");
+            assert_eq!(report.failure_count, 0, "{role:?} {gate}: {report:?}");
+            assert_eq!(report.checks.len(), 1, "{role:?} {gate}: {report:?}");
+            assert_eq!(
+                report.checks[0].rule_id,
+                gate.to_uppercase(),
+                "{role:?} {gate}: {report:?}"
+            );
+            assert_eq!(
+                report.checks[0].status,
+                CheckStatus::Pass as i32,
+                "{role:?} {gate}: {report:?}"
+            );
         }
         seats.push((role, claims));
     }
@@ -2620,11 +2848,23 @@ fn deferred_task_8b_gates_remain_blocked() {
     ] {
         let report = validate_gate(&mut service, &draft, deferred, None).unwrap();
         assert_eq!(report.process_exit_code, 3, "{deferred}: {report:?}");
-        assert!(
-            report
-                .checks
-                .iter()
-                .any(|check| check.rule_id == deferred),
+        assert_eq!(
+            report.exit_code,
+            GateExitCode::Blocked as i32,
+            "{deferred}: {report:?}"
+        );
+        assert_eq!(report.blocked_count, 1, "{deferred}: {report:?}");
+        assert_eq!(report.failure_count, 0, "{deferred}: {report:?}");
+        assert_eq!(report.checks.len(), 1, "{deferred}: {report:?}");
+        assert_eq!(report.checks[0].rule_id, deferred, "{deferred}: {report:?}");
+        assert_eq!(
+            report.checks[0].status,
+            CheckStatus::Blocked as i32,
+            "{deferred}: {report:?}"
+        );
+        assert_eq!(
+            report.checks[0].message,
+            "The requested gate has no admitted evaluator",
             "{deferred}: {report:?}"
         );
     }

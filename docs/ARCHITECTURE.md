@@ -707,6 +707,12 @@ a fixed envelope length.
 
 ### Task 8A | Live identity, whole graph, and voice gates
 
+Commit `3261c5ce98d57920d93d3d980ed418c614b5d67a` passed hosted CI run
+[51195892184](https://github.com/SialkiLabs/sialki-cinema-core/actions/runs/51195892184)
+on attempt 1 across all three runners: `ubuntu-latest` job `158126405440` in
+7m29s, `windows-latest` job `158126405683` in 10m32s, and `macos-latest` job
+`158126404953` in 14m11s.
+
 `cinema_gate_validate` now admits `i-01`, `i-03`, and `voice-01` only during
 an active project session. Controller proof and the existing chair, architect,
 writer, and preproduction seats use the same evaluators. A critic receives
@@ -751,25 +757,51 @@ production plan, and closure gates remain fail closed with BLOCKED.
 
 #### Deliberate defensive refinements
 
-Four tightenings go beyond the frozen oracle behavior while preserving fixture
-parity:
+Six refinement areas go beyond the frozen oracle behavior while preserving
+fixture parity:
 
-- `H-02`: schema derived and structural nested pointer checks in I-01 preserve
-  the authenticated validation report candidate exception while rejecting
-  dangling or malformed nested revision pointers.
-- `H-03`: I-03 rejects stale, superseded, revoked, or tombstoned validation
-  reports and predecessor final manifests.
-- `M-01`: per schema logical field scoping isolates local narrative ledger IDs
-  such as `S1`, `Open`, and `Learn` from global kernel prefix checks. Schema
-  validated `/narrative` projections inside `story_contract` envelopes
-  (matching `narrative-ledger#/$defs/LockedNarrative`) use the same local
-  narrative domain scoping as standalone narrative ledgers, while keeping all
-  kernel checks active outside `/narrative`, on non conforming narrative
-  objects, and for exact revision pointers, authority slots, and participant
-  slots everywhere.
-- `M-06`: I-03 reconciles all effective invalidation report effects including
-  `stale_revisions`, `suspended_approval_ids`, `blocked_work_item_ids`,
-  `blocked_export_ids`, `rights_tombstone_id`, and `revalidation_required`.
+- `H-02` pointer enforcement: schema derived `PointerSlotSpec`
+  (`allows_object`, `allows_array`, `allows_null`) is validated before the
+  nonobject early return in I-01. Structural malformed pointer checks remain
+  active on contained JSON body roots, exempting only admitted envelope roots
+  and schema validated `production-bible` roots. The authenticated
+  `validation_report` `/candidate` exception is preserved.
+- `H-03` validation report freshness: I-03 enforces freshness and validity on
+  active nonstale `APPROVED` and `LOCKED` candidates and admitted revisions
+  (in addition to required parents, predecessor reports, and predecessor final
+  manifests) through cached `check_mandatory_revision_evidence`. Historical,
+  superseded, revoked, or tombstoned records and `AUDIT_ONLY` edges are
+  preserved. Nonparent `APPROVED` and `LOCKED` checks omit unresolved
+  revocation `BLOCKED` entries so deterministic edge failures on complete
+  graphs remain at exit code 2.
+- `M-01` narrative scoping: standalone `narrative-ledger` bodies require full
+  schema validation before disabling global kernel prefix checks.
+  `story_contract` `/narrative` scoping (matching
+  `narrative-ledger#/$defs/LockedNarrative`) is tracked structurally on
+  `VisitFrame` at depth 0 for the exact key `"narrative"`, with RFC 6901
+  pointer escaping (`~0`, `~1`). Authority, participant, foreign `project_id`,
+  and pointer checks stay active everywhere.
+- `M-02` and `M-03` resource bounds: `DecisionContext` exposes borrowed and
+  `Arc` accessors (`record_ref`, `data_ref`, `indexed_records_slice`,
+  `trusted_evidence_slice`, and `content_record_shared`) to avoid deep clones.
+  I-01 streams nodes incrementally under one shared 250,000 node identity
+  budget with bounded logical ID slice iteration. I-03 initializes
+  `captured_digests` lazily (skipping unconditional raw content hashing when
+  no validation reports are checked and avoiding rehash when an envelope
+  carries `content_sha256`), caches predecessor completion and causal target
+  sets, and fails closed with `BLOCKED` (exit code 3) if the aggregate
+  50,000 step graph budget is exceeded.
+- `H-04` and `M-04` voice masking: one idempotent NFKC, full Unicode casefold,
+  then NFKC pipeline per Unicode starter cluster is shared across alias
+  preparation (`CanonicalAlias`), dialogue and profile masking, and post mask
+  confidentiality verification. A cumulative 250,000 match step budget applies
+  across an entire `sample_voice` call.
+- `M-06` invalidation reconciliation: I-03 collects and enforces all six
+  invalidation effect categories (`stale_revisions`, `suspended_approval_ids`,
+  `blocked_work_item_ids`, `blocked_export_ids`, `rights_tombstone_id`, and
+  `revalidation_required`), including `suspended_approval_ids` against active
+  candidates, active revisions, required parents, and active work item
+  `cost_reservation.cost_approval_id` (`READY`, `RUNNING`, and `SUCCEEDED`).
 
 ## MCP Contract With 12 Tools
 

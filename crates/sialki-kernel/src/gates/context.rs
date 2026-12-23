@@ -187,6 +187,10 @@ impl TrustedEvidence {
     pub fn record(&self) -> Value {
         self.record.clone()
     }
+
+    pub fn record_ref(&self) -> &Value {
+        &self.record
+    }
 }
 
 #[derive(Debug)]
@@ -206,12 +210,20 @@ impl DecisionContext {
         self.data.clone()
     }
 
+    pub fn data_ref(&self) -> &Value {
+        &self.data
+    }
+
     pub fn raw_sha256(&self) -> &str {
         &self.raw_sha256
     }
 
     pub fn records(&self) -> Vec<(String, Value)> {
         self.indexed_records.clone()
+    }
+
+    pub fn indexed_records_slice(&self) -> &[(String, Value)] {
+        &self.indexed_records
     }
 
     pub fn graph_complete(&self) -> bool {
@@ -230,6 +242,10 @@ impl DecisionContext {
             .iter()
             .map(|(key, item)| (key.clone(), item.record()))
             .collect()
+    }
+
+    pub fn trusted_evidence_slice(&self) -> &[(String, TrustedEvidence)] {
+        &self.trusted_evidence
     }
 
     pub fn record(&self, record_id: &str) -> Option<Value> {
@@ -284,6 +300,14 @@ impl DecisionContext {
             .get(path)
             .map(|payload| payload.as_ref().clone())
             .or_else(|| json_object(self.contained_content.get(path)?).ok())
+    }
+
+    pub fn content_record_shared(&self, pointer: &Value) -> Option<Arc<Value>> {
+        let path = self.revision(pointer)?["content_path"].as_str()?;
+        self.contained_json
+            .get(path)
+            .map(Arc::clone)
+            .or_else(|| json_object(self.contained_content.get(path)?).ok().map(Arc::new))
     }
 }
 

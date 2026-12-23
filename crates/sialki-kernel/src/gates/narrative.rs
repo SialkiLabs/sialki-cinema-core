@@ -18,6 +18,7 @@ use crate::gates::sidecar::{
     finding, locked_bible, ordered, revision, span_key, EvidenceError, Finding, ScriptSpans, Status,
 };
 use icu_casemap::CaseMapper;
+use icu_normalizer::properties::CanonicalCombiningClassMap;
 use icu_normalizer::ComposingNormalizer;
 use serde_json::{json, Map, Value};
 use std::cmp::Reverse;
@@ -1345,11 +1346,32 @@ fn beats(
     findings
 }
 
-/// NFKC normalize, underscore to space, full Unicode casefold, trim.
+/// Apply idempotent NFKC, full Unicode casefold, then NFKC so combining marks
+/// settle into canonical order on the first pass.
+fn nfkc_casefold(value: &str) -> String {
+    let normalizer = ComposingNormalizer::new_nfkc();
+    let mapper = CaseMapper::new();
+    let first = normalizer.normalize(value);
+    let folded = mapper.fold_string(&first);
+    normalizer.normalize(&folded).into_owned()
+}
+
+/// Canonical NFKC casefold for identifiers and aliases, underscore to space, trim.
 fn name(value: &str) -> String {
-    let normalized = ComposingNormalizer::new_nfkc().normalize(value);
-    let spaced = normalized.replace('_', " ");
-    CaseMapper::new().fold_string(&spaced).trim().to_string()
+    nfkc_casefold(value).replace('_', " ").trim().to_string()
+}
+
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct CanonicalAlias(String);
+
+impl CanonicalAlias {
+    fn new(raw: &str) -> Self {
+        Self(name(raw))
+    }
+
+    fn as_str(&self) -> &str {
+        &self.0
+    }
 }
 
 /// A masked reader packet and its local scoring key. Callers must never export
@@ -1391,19 +1413,26 @@ struct FoldedText {
     origins: Vec<(usize, usize)>,
 }
 
-/// Full Unicode casefold of NFKC text with an exact byte span map back to the
-/// NFKC source so length changing folds such as sharp s and dotted I align.
-fn fold_with_spans(normalized: &str) -> FoldedText {
-    let mapper = CaseMapper::new();
-    let mut text = String::with_capacity(normalized.len());
-    let mut origins = Vec::with_capacity(normalized.len());
-    let mut buf = [0u8; 4];
-    for (norm_start, ch) in normalized.char_indices() {
-        let norm_end = norm_start + ch.len_utf8();
-        let slice = ch.encode_utf8(&mut buf);
-        let folded = mapper.fold_string(slice);
+/// Fold text by Unicode starter cluster through the shared NFKC casefold
+/// pipeline with an exact byte span map back to the source so combining mark
+/// reordering and length changing folds such as sharp s and dotted I align.
+fn fold_with_spans(source: &str) -> FoldedText {
+    let ccc_map = CanonicalCombiningClassMap::new();
+    let mut text = String::with_capacity(source.len());
+    let mut origins = Vec::with_capacity(source.len());
+    let mut iter = source.char_indices();
+    if let Some((mut cluster_start, _)) = iter.next() {
+        for (byte_index, ch) in iter {
+            if ccc_map.get_u8(ch) == 0 {
+                let folded = nfkc_casefold(&source[cluster_start..byte_index]);
+                text.push_str(&folded);
+                origins.resize(text.len(), (cluster_start, byte_index));
+                cluster_start = byte_index;
+            }
+        }
+        let folded = nfkc_casefold(&source[cluster_start..]);
         text.push_str(&folded);
-        origins.resize(text.len(), (norm_start, norm_end));
+        origins.resize(text.len(), (cluster_start, source.len()));
     }
     debug_assert_eq!(text.len(), origins.len());
     FoldedText { text, origins }
@@ -1437,14 +1466,27 @@ struct VoiceMask {
 }
 
 impl VoiceMask {
+    #[cfg(test)]
     fn new(aliases: &[String]) -> Result<Self, VoiceMaskError> {
+        if aliases.len() > MAX_VOICE_ALIASES {
+            return Err(VoiceMaskError::AliasBudgetExceeded);
+        }
+        let canonical: Vec<CanonicalAlias> = aliases
+            .iter()
+            .map(|alias| CanonicalAlias::new(alias))
+            .filter(|normalized| !normalized.as_str().is_empty())
+            .collect();
+        Self::from_canonical(&canonical)
+    }
+
+    fn from_canonical(aliases: &[CanonicalAlias]) -> Result<Self, VoiceMaskError> {
         if aliases.len() > MAX_VOICE_ALIASES {
             return Err(VoiceMaskError::AliasBudgetExceeded);
         }
         let mut total_chars = 0usize;
         let mut patterns = Vec::with_capacity(aliases.len());
         for alias in aliases {
-            let normalized = name(alias);
+            let normalized = alias.as_str();
             if normalized.is_empty() {
                 continue;
             }
@@ -1552,11 +1594,25 @@ impl VoiceMask {
         Ok(false)
     }
 
-    fn mask(&self, text: &str) -> Result<String, VoiceMaskError> {
+    fn verify_masked(&self, masked: &str, used_steps: &mut usize) -> Result<(), VoiceMaskError> {
+        let masked_normalized = ComposingNormalizer::new_nfkc()
+            .normalize(masked)
+            .into_owned();
+        let masked_folded = fold_with_spans(&masked_normalized);
+        if self.has_boundary_match(&masked_folded, used_steps)? {
+            return Err(VoiceMaskError::ConfidentialityUnproven);
+        }
+        Ok(())
+    }
+
+    fn mask_with_budget(
+        &self,
+        text: &str,
+        used_steps: &mut usize,
+    ) -> Result<String, VoiceMaskError> {
         let normalized = ComposingNormalizer::new_nfkc().normalize(text).into_owned();
         let folded = fold_with_spans(&normalized);
-        let mut steps = 0usize;
-        let mut candidates = self.collect_candidates(&folded, &mut steps)?;
+        let mut candidates = self.collect_candidates(&folded, used_steps)?;
         let masked = if candidates.is_empty() {
             normalized
         } else {
@@ -1575,14 +1631,14 @@ impl VoiceMask {
             output
         };
         // Independent post mask check on the emitted output after fresh normalization.
-        let masked_normalized = ComposingNormalizer::new_nfkc()
-            .normalize(&masked)
-            .into_owned();
-        let masked_folded = fold_with_spans(&masked_normalized);
-        if self.has_boundary_match(&masked_folded, &mut steps)? {
-            return Err(VoiceMaskError::ConfidentialityUnproven);
-        }
+        self.verify_masked(&masked, used_steps)?;
         Ok(masked)
+    }
+
+    #[cfg(test)]
+    fn mask(&self, text: &str) -> Result<String, VoiceMaskError> {
+        let mut used_steps = 0usize;
+        self.mask_with_budget(text, &mut used_steps)
     }
 }
 
@@ -1621,33 +1677,37 @@ pub fn sample_voice(
         .iter()
         .flat_map(|line| [str_of(&line["speaker"]), str_of(&line["recipient"])])
         .chain(script_names.iter().map(String::as_str));
-    let mut aliases: Vec<String> = identities
-        .map(name)
-        .filter(|identity| !identity.is_empty())
+    let mut aliases: Vec<CanonicalAlias> = identities
+        .map(CanonicalAlias::new)
+        .filter(|identity| !identity.as_str().is_empty())
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
     aliases.sort_by(|left, right| {
         right
+            .as_str()
             .chars()
             .count()
-            .cmp(&left.chars().count())
-            .then_with(|| left.cmp(right))
+            .cmp(&left.as_str().chars().count())
+            .then_with(|| left.as_str().cmp(right.as_str()))
     });
-    let mask = VoiceMask::new(&aliases).ok()?;
+    let mask = VoiceMask::from_canonical(&aliases).ok()?;
     let mut rng = VoiceRandom::new(spec["seed"].as_u64()?);
     rng.shuffle(&mut principals);
     let mut profiles = Map::new();
     let mut chosen = Vec::new();
+    let mut used_steps = 0usize;
     for (alias, principal) in ["A", "B"].into_iter().zip(principals) {
-        let profile = mask.mask(str_of(&principal["profile"])).ok()?;
+        let profile = mask
+            .mask_with_budget(str_of(&principal["profile"]), &mut used_steps)
+            .ok()?;
         let mut candidates: Vec<(Value, String)> = Vec::new();
         for line in lines.iter().filter(|line| line["speaker"] == principal["speaker"]) {
             let identity = str_of(&line["id"]);
             let Some(source) = dialogue.get(identity).filter(|source| !source.is_empty()) else {
                 continue;
             };
-            let masked = mask.mask(source).ok()?;
+            let masked = mask.mask_with_budget(source, &mut used_steps).ok()?;
             if usable_dialogue(&masked) {
                 candidates.push((line.clone(), masked));
             }
@@ -2217,6 +2277,59 @@ mod voice_mask_tests {
         assert_eq!(
             VoiceMask::new(&too_long).err(),
             Some(VoiceMaskError::AliasBudgetExceeded)
+        );
+    }
+
+    #[test]
+    fn nfkc_casefold_is_idempotent_for_dotted_i_cedilla() {
+        let expected = "i\u{0327}\u{0307}";
+        for form in ["\u{0130}\u{0327}", "i\u{0327}\u{0307}", "i\u{0307}\u{0327}"] {
+            let once = nfkc_casefold(form);
+            let twice = nfkc_casefold(&once);
+            assert_eq!(once, expected, "first pass for {form:?}");
+            assert_eq!(twice, expected, "second pass for {form:?}");
+            assert_eq!(name(form), expected, "name single pass for {form:?}");
+            assert_eq!(name(&name(form)), expected, "name repeated pass for {form:?}");
+            let folded = fold_with_spans(&format!("X{form}la"));
+            assert_eq!(folded.text, format!("x{expected}la"), "folded {form:?}");
+            let expected_end = 1 + form.len();
+            let cluster_origins = &folded.origins[1..1 + expected.len()];
+            assert!(
+                cluster_origins
+                    .iter()
+                    .all(|span| *span == (1, expected_end)),
+                "span mismatch for {form:?}: {cluster_origins:?}"
+            );
+        }
+        let mask = VoiceMask::new(&["\u{0130}\u{0327}la".to_string()]).expect("valid alias");
+        for form in ["\u{0130}\u{0327}la", "i\u{0327}\u{0307}la", "i\u{0307}\u{0327}la"] {
+            let sample = format!("Say {form} now.");
+            assert_eq!(mask.mask(&sample).as_deref(), Ok("Say […] now."));
+            let mut steps = 0usize;
+            assert_eq!(
+                mask.verify_masked(&sample, &mut steps),
+                Err(VoiceMaskError::ConfidentialityUnproven),
+                "post mask check missed {form:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn cumulative_mask_budget_fails_closed_across_calls() {
+        let aliases: Vec<String> = (0..500).map(|index| format!("k{index:03}")).collect();
+        let mask = VoiceMask::new(&aliases).expect("budget allows 500 aliases");
+        let mut used_steps = 0usize;
+        for _ in 0..250 {
+            assert_eq!(
+                mask.mask_with_budget("Neutral line.", &mut used_steps)
+                    .as_deref(),
+                Ok("Neutral line.")
+            );
+        }
+        assert_eq!(used_steps, MAX_VOICE_MASK_STEPS);
+        assert_eq!(
+            mask.mask_with_budget("Neutral line.", &mut used_steps),
+            Err(VoiceMaskError::MatchBudgetExceeded)
         );
     }
 }

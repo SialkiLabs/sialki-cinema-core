@@ -95,6 +95,20 @@ fn exact_semantic_reference_failures_are_rejected() {
         match mutation {
             "digest" | "project" | "dangling" => payload["subject"] = reference,
             "anchor" => {
+                let mut right = common::right_record("RGT-01", "original_authorship", &reference);
+                right["holder_id"] = json!("PRT-01");
+                fixture.add("RGT-01.json", right, false);
+                fixture.add(
+                    "EVD-AUTH.json",
+                    common::auth_evidence("EVD-AUTH", &reference),
+                    true,
+                );
+                add(
+                    &mut fixture,
+                    "ART-PARTICIPANTS",
+                    json!({"participants": [{"participant_id": "PRT-01"}]}),
+                    "research",
+                );
                 payload = json!({"anchors": [{
                     "anchor_id": "ART-OTHER", "role": "prop", "revision": reference,
                     "rights_record_id": "RGT-01",
@@ -109,11 +123,51 @@ fn exact_semantic_reference_failures_are_rejected() {
         }
         let candidate = add(&mut fixture, "ART-CHILD", payload, "research");
         let context = fixture.load(true).unwrap();
-        assert_eq!(
-            verdict(&check_identity(&candidate, Some(&context))),
-            "FAIL",
-            "{mutation}"
-        );
+        let findings = check_identity(&candidate, Some(&context));
+        assert_eq!(verdict(&findings), "FAIL", "{mutation}");
+        if mutation == "anchor" {
+            assert!(
+                has_finding(
+                    &findings,
+                    "Anchor identity differs from its exact revision artifact"
+                ),
+                "expected anchor mismatch finding, got: {findings:?}"
+            );
+            let mut control_fixture = IndexedFixture::new();
+            let control_source = add(&mut control_fixture, "ART-SOURCE", json!({}), "research");
+            let control_ref = pointer(&control_source);
+            let mut control_right =
+                common::right_record("RGT-01", "original_authorship", &control_ref);
+            control_right["holder_id"] = json!("PRT-01");
+            control_fixture.add("RGT-01.json", control_right, false);
+            control_fixture.add(
+                "EVD-AUTH.json",
+                common::auth_evidence("EVD-AUTH", &control_ref),
+                true,
+            );
+            add(
+                &mut control_fixture,
+                "ART-PARTICIPANTS",
+                json!({"participants": [{"participant_id": "PRT-01"}]}),
+                "research",
+            );
+            let control_candidate = add(
+                &mut control_fixture,
+                "ART-CHILD",
+                json!({"anchors": [{
+                    "anchor_id": "ART-SOURCE", "role": "prop", "revision": control_ref,
+                    "rights_record_id": "RGT-01",
+                }]}),
+                "research",
+            );
+            let control_context = control_fixture.load(true).unwrap();
+            let control_findings = check_identity(&control_candidate, Some(&control_context));
+            assert_eq!(
+                verdict(&control_findings),
+                "PASS",
+                "anchor control should pass, got: {control_findings:?}"
+            );
+        }
     }
 }
 
@@ -638,4 +692,161 @@ fn nested_cross_project_identity_specific_finding() {
         &findings,
         "identity belonging to another project"
     ));
+}
+
+#[test]
+fn contained_body_root_partial_pointer_fails() {
+    let mut fixture = IndexedFixture::new();
+    let candidate = add(
+        &mut fixture,
+        "ART-BODY",
+        json!({"artifact_id": "ART-SOURCE", "revision_id": "REV-SOURCE"}),
+        "research",
+    );
+    let context = fixture.load(true).unwrap();
+    let findings = check_identity(&candidate, Some(&context));
+    assert_eq!(verdict(&findings), "FAIL", "{findings:?}");
+    assert!(
+        has_finding(&findings, "Incomplete or extended revision pointer"),
+        "expected malformed root pointer finding, got: {findings:?}"
+    );
+}
+
+#[test]
+fn scalar_in_pointer_slot_fails() {
+    for (slot, bad_value) in [
+        ("subject", json!("ART-SOURCE")),
+        ("subject", json!(42)),
+        ("subject", json!(true)),
+        ("validation_report_ref", json!("ART-REPORT")),
+        ("validation_report_ref", json!(7)),
+        ("final_manifest", json!(null)),
+        ("input_revisions", json!("ART-SOURCE")),
+    ] {
+        let mut fixture = IndexedFixture::new();
+        let candidate = add(&mut fixture, "ART-BODY", json!({slot: bad_value}), "research");
+        let context = fixture.load(true).unwrap();
+        let findings = check_identity(&candidate, Some(&context));
+        assert_eq!(verdict(&findings), "FAIL", "{slot}: {findings:?}");
+        assert!(
+            has_finding(&findings, "Incomplete or extended revision pointer"),
+            "{slot}: expected pointer shape finding, got: {findings:?}"
+        );
+    }
+}
+
+#[test]
+fn pointer_array_with_malformed_or_scalar_element_fails() {
+    let mut fixture = IndexedFixture::new();
+    let source = add(&mut fixture, "ART-SOURCE", json!({}), "research");
+    let valid_ref = pointer(&source);
+    for bad_refs in [
+        json!([valid_ref.clone(), "ART-SOURCE"]),
+        json!([valid_ref.clone(), 9]),
+        json!([valid_ref.clone(), null]),
+        json!([valid_ref.clone(), {"project_id": "PRJ-TEST", "artifact_id": "ART-SOURCE"}]),
+        valid_ref,
+    ] {
+        let mut case_fixture = IndexedFixture::new();
+        let case_source = add(&mut case_fixture, "ART-SOURCE", json!({}), "research");
+        let candidate = add(
+            &mut case_fixture,
+            "ART-CHILD",
+            json!({"input_revisions": bad_refs, "subject": pointer(&case_source)}),
+            "research",
+        );
+        let context = case_fixture.load(true).unwrap();
+        let findings = check_identity(&candidate, Some(&context));
+        assert_eq!(verdict(&findings), "FAIL", "{findings:?}");
+        assert!(
+            has_finding(&findings, "Incomplete or extended revision pointer"),
+            "expected malformed array element finding, got: {findings:?}"
+        );
+    }
+}
+
+#[test]
+fn nullable_pointer_slot_set_to_null_passes() {
+    let mut fixture = IndexedFixture::new();
+    let candidate = add(
+        &mut fixture,
+        "ART-BODY",
+        json!({"validation_report_ref": null, "script_revision": null}),
+        "research",
+    );
+    let context = fixture.load(true).unwrap();
+    let findings = check_identity(&candidate, Some(&context));
+    assert_eq!(verdict(&findings), "PASS", "{findings:?}");
+}
+
+#[test]
+fn invalid_narrative_ledger_lookalike_keeps_kernel_checks_active() {
+    let mut fixture = IndexedFixture::new();
+    let candidate = add(
+        &mut fixture,
+        "ART-FAKE-LEDGER",
+        json!({
+            "v": 1,
+            "scenes": [{"scene_id": "CHR-01"}],
+            "events": [],
+            "edges": [],
+        }),
+        "research",
+    );
+    let context = fixture.load(true).unwrap();
+    let findings = check_identity(&candidate, Some(&context));
+    assert_eq!(verdict(&findings), "FAIL", "{findings:?}");
+    assert!(
+        has_finding(&findings, "wrong semantic family"),
+        "expected wrong semantic family finding, got: {findings:?}"
+    );
+}
+
+#[test]
+fn story_contract_sibling_narrative_slash_property_keeps_kernel_checks_active() {
+    let valid_narrative = json!({
+        "required_beats": [{"id": "Payoff", "prerequisites": [], "outcome_event": "Open", "scene_id": "S1"}],
+        "optional_beats": [{"id": "Seed", "prerequisites": [], "outcome_event": "Learn", "scene_id": "S3"}],
+        "initial_states": [],
+        "voice": null,
+        "motivated_goal_changes": [],
+    });
+    let mut fixture = IndexedFixture::new();
+    let candidate = add(
+        &mut fixture,
+        "ART-CONTRACT",
+        json!({
+            "narrative": valid_narrative,
+            "narrative/spoof": {"scene_id": "CHR-01"},
+        }),
+        "story_contract",
+    );
+    let context = fixture.load(true).unwrap();
+    let findings = check_identity(&candidate, Some(&context));
+    assert_eq!(verdict(&findings), "FAIL", "{findings:?}");
+    assert!(
+        findings.iter().any(|row| {
+            row.status == Status::Fail
+                && row.message.contains("wrong semantic family")
+                && row.evidence.iter().any(|item| item == "/narrative~1spoof/scene_id")
+        }),
+        "expected escaped sibling path finding, got: {findings:?}"
+    );
+}
+
+#[test]
+fn oversized_logical_id_array_exceeds_shared_traversal_budget() {
+    let mut fixture = IndexedFixture::new();
+    let payload = json!({"scene_ids": vec![json!("SCN-01"); 250_001]});
+    let candidate = add(&mut fixture, "ART-HUGE", payload, "research");
+    let context = fixture.load(true).unwrap();
+    let findings = check_identity(&candidate, Some(&context));
+    assert_eq!(verdict(&findings), "FAIL", "{findings:?}");
+    assert!(
+        has_finding(
+            &findings,
+            "Malformed, cyclic or excessive structured identity input"
+        ),
+        "expected traversal budget finding, got: {findings:?}"
+    );
 }
