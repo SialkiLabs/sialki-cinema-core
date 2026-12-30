@@ -1632,8 +1632,14 @@ fn live_approval(
     })
 }
 
-fn live_pass_report(target: &Value, report_artifact_id: &str, report_revision_id: &str) -> (Value, Vec<u8>) {
-    use crate::gates::report::{build_report, CandidatePin, Finding as GateFinding, ReportRequest, Status as GateStatus};
+fn live_pass_report(
+    target: &Value,
+    report_artifact_id: &str,
+    report_revision_id: &str,
+) -> (Value, Vec<u8>) {
+    use crate::gates::report::{
+        build_report, CandidatePin, Finding as GateFinding, ReportRequest, Status as GateStatus,
+    };
 
     let at = "2026-11-22T00:00:00Z";
     let checks = ["SCHEMA", "I-01", "I-02", "I-03", "I-06", "I-04"]
@@ -1713,15 +1719,16 @@ fn write_voice_context(
         records.push(json!({"path": name, "content_sha256": sha}));
         sha
     };
-    let add_trusted = |records: &mut Vec<Value>, trusted: &mut Vec<Value>, name: &str, value: &Value| {
-        let sha = add_json(records, name, value);
-        trusted.push(json!({
-            "project_id": PROJECT,
-            "evidence_id": value["evidence_id"],
-            "issuer_id": value["issuer_id"],
-            "content_sha256": sha,
-        }));
-    };
+    let add_trusted =
+        |records: &mut Vec<Value>, trusted: &mut Vec<Value>, name: &str, value: &Value| {
+            let sha = add_json(records, name, value);
+            trusted.push(json!({
+                "project_id": PROJECT,
+                "evidence_id": value["evidence_id"],
+                "issuer_id": value["issuer_id"],
+                "content_sha256": sha,
+            }));
+        };
 
     let script_ext = options.wrong_format_extension.unwrap_or(draft_format);
     let script_content_name = format!("voice-script.{script_ext}");
@@ -1757,7 +1764,13 @@ fn write_voice_context(
     add_json(
         &mut records,
         "APR-SCRIPT.json",
-        &live_approval("APR-SCRIPT", "script_lock", &script_ref, &["lock"], "EVD-APR-SCRIPT"),
+        &live_approval(
+            "APR-SCRIPT",
+            "script_lock",
+            &script_ref,
+            &["lock"],
+            "EVD-APR-SCRIPT",
+        ),
     );
     add_trusted(
         &mut records,
@@ -1882,7 +1895,13 @@ fn write_voice_context(
     add_json(
         &mut records,
         "APR-VISUAL.json",
-        &live_approval("APR-VISUAL", "visual_canon_lock", &visual_ref, &["lock"], "EVD-APR-VISUAL"),
+        &live_approval(
+            "APR-VISUAL",
+            "visual_canon_lock",
+            &visual_ref,
+            &["lock"],
+            "EVD-APR-VISUAL",
+        ),
     );
     add_trusted(
         &mut records,
@@ -2085,11 +2104,9 @@ fn write_voice_context(
                    "contract_ref": contract_ref, "required": true, "span": open["span"]}],
         "lines": lines, "exceptions": [],
     });
-    assert!(
-        crate::gates::schemas::KernelSchemas::shared()
-            .validate(&ledger, "narrative-ledger", None)
-            .is_empty()
-    );
+    assert!(crate::gates::schemas::KernelSchemas::shared()
+        .validate(&ledger, "narrative-ledger", None)
+        .is_empty());
     let ledger_raw = canonicalize(&ledger).unwrap().into_bytes();
     write_bytes("ART-LEDGER-content.json", &ledger_raw);
     let ledger_env = live_envelope(
@@ -2341,7 +2358,10 @@ fn live_gate_binding_rejects_wrong_id_wrong_format_and_wrong_bytes() {
                 CheckStatus::Blocked as i32,
                 "{label} {gate}: {report:?}"
             );
-            assert_eq!(check.message, expected_message, "{label} {gate}: {report:?}");
+            assert_eq!(
+                check.message, expected_message,
+                "{label} {gate}: {report:?}"
+            );
         }
     }
 }
@@ -2373,15 +2393,18 @@ fn live_gate_distinguishes_missing_malformed_unauthenticated_and_incomplete_cont
         );
         assert_eq!(report.checks.len(), 1, "missing {gate}: {report:?}");
         let check = &report.checks[0];
-        assert_eq!(check.rule_id, gate.to_uppercase(), "missing {gate}: {report:?}");
+        assert_eq!(
+            check.rule_id,
+            gate.to_uppercase(),
+            "missing {gate}: {report:?}"
+        );
         assert_eq!(
             check.status,
             CheckStatus::Blocked as i32,
             "missing {gate}: {report:?}"
         );
         assert_eq!(
-            check.message,
-            "A complete admitted decision context is required for this live gate",
+            check.message, "A complete admitted decision context is required for this live gate",
             "missing {gate}: {report:?}"
         );
     }
@@ -2609,10 +2632,16 @@ fn voice_gate_scores_passing_and_failing_reviews_without_leakage() {
             },
         );
         let report = validate_gate(&mut service, &draft, "voice-01", None).unwrap();
-        assert_eq!(report.process_exit_code, expected_exit, "{label}: {report:?}");
+        assert_eq!(
+            report.process_exit_code, expected_exit,
+            "{label}: {report:?}"
+        );
         assert_eq!(report.exit_code, expected_code, "{label}: {report:?}");
         assert_eq!(report.blocked_count, 0, "{label}: {report:?}");
-        assert_eq!(report.failure_count, expected_failures, "{label}: {report:?}");
+        assert_eq!(
+            report.failure_count, expected_failures,
+            "{label}: {report:?}"
+        );
         assert_eq!(report.checks.len(), 1, "{label}: {report:?}");
         let check = &report.checks[0];
         assert_eq!(check.rule_id, "VOICE-01", "{label}: {report:?}");
@@ -2653,8 +2682,7 @@ fn combined_m01_and_m05_context_passes_all_three_live_gates() {
         assert_eq!(check.status, CheckStatus::Pass as i32, "{gate}: {report:?}");
         if gate == "voice-01" {
             assert_eq!(
-                check.message,
-                "Verified independent reader review satisfies VOICE-01 thresholds",
+                check.message, "Verified independent reader review satisfies VOICE-01 thresholds",
                 "{gate}: {report:?}"
             );
         }
@@ -2752,7 +2780,10 @@ fn fdx_script_binding_works_across_live_gates() {
     assert_eq!(voice.blocked_count, 1, "fdx voice-01: {voice:?}");
     assert_eq!(voice.failure_count, 0, "fdx voice-01: {voice:?}");
     assert_eq!(voice.checks.len(), 1, "fdx voice-01: {voice:?}");
-    assert_eq!(voice.checks[0].rule_id, "VOICE-01", "fdx voice-01: {voice:?}");
+    assert_eq!(
+        voice.checks[0].rule_id, "VOICE-01",
+        "fdx voice-01: {voice:?}"
+    );
     assert_eq!(
         voice.checks[0].status,
         CheckStatus::Blocked as i32,
@@ -2837,15 +2868,7 @@ fn deferred_task_8b_gates_remain_blocked() {
     let (_fixture, mut service, _session) = setup();
     let source = b"INT. ROOM - DAY\n\nSam opens the door.\n".to_vec();
     let (draft, _) = submit_for_export(&mut service, DraftFormat::Fountain, source);
-    for deferred in [
-        "dispatch_gate",
-        "dispatch",
-        "production plan",
-        "production_plan",
-        "production_plan_gate",
-        "closure",
-        "closure_gate",
-    ] {
+    for deferred in ["dispatch_gate", "dispatch"] {
         let report = validate_gate(&mut service, &draft, deferred, None).unwrap();
         assert_eq!(report.process_exit_code, 3, "{deferred}: {report:?}");
         assert_eq!(
@@ -2863,9 +2886,184 @@ fn deferred_task_8b_gates_remain_blocked() {
             "{deferred}: {report:?}"
         );
         assert_eq!(
-            report.checks[0].message,
-            "The requested gate has no admitted evaluator",
+            report.checks[0].message, "The requested gate has no admitted evaluator",
             "{deferred}: {report:?}"
         );
+    }
+}
+
+mod task_8b {
+    use super::*;
+    use crate::canonical::sha256_bytes as hash_bytes;
+    use crate::gates::report as reports;
+    mod scenario {
+        include!("../../tests/common/scenario.rs");
+    }
+    const ALIASES: [&str; 5] = [
+        "production_plan",
+        "production plan",
+        "production_plan_gate",
+        "closure",
+        "closure_gate",
+    ];
+    fn install(fixture: &StateFixture, draft: &str, data: Value) {
+        scenario::write(
+            &fixture.workspace.join("projects").join(PROJECT),
+            &fixture.private.join(crate::state::TRUST_INDEX_FILE),
+            PROJECT,
+            draft,
+            data,
+        );
+    }
+    fn start() -> (StateFixture, Service, String, String, String) {
+        let (fixture, mut service, session) = setup();
+        let data = scenario::template();
+        let (draft, digest) = submit_for_export(
+            &mut service,
+            DraftFormat::Fountain,
+            data["source"].as_str().unwrap().as_bytes().to_vec(),
+        );
+        (fixture, service, session, draft, digest)
+    }
+
+    #[test]
+    fn canonical_gate_aliases_are_exact() {
+        for alias in ALIASES {
+            assert_eq!(
+                operations::normalize_gate(&format!(" {} ", alias.to_uppercase())),
+                if alias.starts_with("closure") {
+                    "closure"
+                } else {
+                    "production_plan"
+                }
+            );
+        }
+        assert_eq!(
+            operations::normalize_gate("production  plan"),
+            "production  plan"
+        );
+    }
+    #[test]
+    fn live_aliases_pass_for_controller_and_four_seats() {
+        let (f, mut service, session, draft, digest) = start();
+        install(&f, &draft, scenario::template());
+        let mut seats = vec![None];
+        for role in [
+            SeatRole::Chair,
+            SeatRole::StoryArchitect,
+            SeatRole::Writer,
+            SeatRole::Preprod,
+        ] {
+            let mut req = issue(&session, 300, role);
+            req.draft_sha256 = digest.clone();
+            let Reply::SeatIssue(result) =
+                call(&mut service, Operation::SeatIssue(req), None).unwrap()
+            else {
+                panic!()
+            };
+            seats.push(Some(result.claims.unwrap()));
+        }
+        for seat in seats {
+            for alias in ALIASES {
+                let report = validate_gate(&mut service, &draft, alias, seat.clone()).unwrap();
+                assert_eq!(report.process_exit_code, 0, "{alias} {report:?}");
+                let rules: Vec<_> = report.checks.iter().map(|r| r.rule_id.as_str()).collect();
+                let expected: &[&str] = if alias.starts_with("closure") {
+                    &["I-16"]
+                } else {
+                    &["PROD-01", "PROD-02", "PROD-03", "PROD-04", "COST-01"]
+                };
+                assert_eq!(rules, expected);
+                assert!(report
+                    .checks
+                    .iter()
+                    .all(|r| r.status == CheckStatus::Pass as i32 && r.message == "Verified"));
+            }
+        }
+    }
+    #[test]
+    fn live_aliases_reject_critic_expiry_revocation_and_close() {
+        let (f, mut service, session, draft, digest) = start();
+        install(&f, &draft, scenario::template());
+        let mut issued_seat = || {
+            let mut req = issue(&session, 300, SeatRole::Writer);
+            req.draft_sha256 = digest.clone();
+            let Reply::SeatIssue(reply) =
+                call(&mut service, Operation::SeatIssue(req), None).unwrap()
+            else {
+                panic!()
+            };
+            reply.claims.unwrap()
+        };
+        let mut critic = issued_seat();
+        let mut expired = issued_seat();
+        let revoked = issued_seat();
+        critic.seat_role = SeatRole::Critic as i32;
+        expired.issued_at_unix -= 400;
+        expired.expires_at_unix -= 400;
+        for token in [&mut critic, &mut expired] {
+            sign_claims(&service.key, token);
+            service.issued.insert(token.token_id.clone(), token.clone());
+        }
+        call(&mut service, revoke(&session, &revoked), None).unwrap();
+        for gate in ALIASES {
+            for (token, error) in [
+                (&critic, "BLIND_ENVELOPE_VIOLATION"),
+                (&expired, "CAPABILITY_DENIED"),
+                (&revoked, "CAPABILITY_DENIED"),
+            ] {
+                assert_eq!(
+                    validate_gate(&mut service, &draft, gate, Some(token.clone()))
+                        .unwrap_err()
+                        .code,
+                    error
+                );
+            }
+        }
+        call(&mut service, close_request(&session), None).unwrap();
+        for gate in ALIASES {
+            assert_eq!(
+                validate_gate(&mut service, &draft, gate, None)
+                    .unwrap_err()
+                    .code,
+                "CAPABILITY_DENIED"
+            );
+        }
+    }
+    #[test]
+    fn live_aliases_block_missing_invalid_and_mismatched_snapshots() {
+        let (f, mut service, _, draft, _) = start();
+        for gate in ALIASES {
+            let r = validate_gate(&mut service, &draft, gate, None).unwrap();
+            assert_eq!(r.process_exit_code, 3);
+            assert!(r.checks[0].message.contains("decision context"));
+        }
+        for mutation in ["id", "format", "bytes", "invalid", "incomplete"] {
+            let mut data = scenario::template();
+            let mut id = draft.as_str();
+            match mutation {
+                "id" => id = "ART-OTHER",
+                "format" => {
+                    data["envelope"]["content_path"] = json!("script.fdx");
+                    data["bible"]["scenes"][0]["script_span"]["path"] = json!("script.fdx");
+                }
+                "bytes" => data["source"] = json!("INT. ROOM - DAY\n\nSam closes the door.\n"),
+                "incomplete" => data["context"]["graph_complete"] = json!(false),
+                _ => data["context"]["operation"] = json!(false),
+            }
+            install(&f, id, data);
+            for gate in ALIASES {
+                let r = validate_gate(&mut service, &draft, gate, None).unwrap();
+                assert_eq!(r.process_exit_code, 3, "{mutation} {r:?}");
+                match mutation {
+                    "invalid" => assert_eq!(r.checks[0].rule_id, "CONTEXT_INVALID"),
+                    "incomplete" => assert_eq!(r.checks[0].status, CheckStatus::Blocked as i32),
+                    _ => assert!(
+                        r.checks[0].message.contains("unique admitted script"),
+                        "{mutation} {r:?}"
+                    ),
+                }
+            }
+        }
     }
 }

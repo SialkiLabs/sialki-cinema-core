@@ -168,7 +168,9 @@ impl EvidenceError {
 
     pub fn message(&self) -> &str {
         match self {
-            EvidenceError::Fail(m) | EvidenceError::Blocked(m) | EvidenceError::InvalidValue(m) => m,
+            EvidenceError::Fail(m) | EvidenceError::Blocked(m) | EvidenceError::InvalidValue(m) => {
+                m
+            }
         }
     }
 }
@@ -184,13 +186,13 @@ impl std::error::Error for EvidenceError {}
 /// Resolve an exact contained revision, enforcing ownership, completeness,
 /// kind, an optional lifecycle lock with effective human approval, or else the
 /// revocation gate.
-pub fn revision(
-    context: Option<&DecisionContext>,
+pub fn revision<'a>(
+    context: Option<&'a DecisionContext>,
     project: &str,
     reference: &Value,
     kind: &str,
     lock: Option<&str>,
-) -> Result<(Value, Vec<u8>), EvidenceError> {
+) -> Result<(&'a Value, &'a [u8]), EvidenceError> {
     if reference["project_id"].as_str() != Some(project) {
         return Err(EvidenceError::fail(
             "Evidence reference crosses project ownership",
@@ -199,7 +201,7 @@ pub fn revision(
     let context = match context {
         Some(context)
             if context.graph_complete()
-                && context.data()["project_id"].as_str() == Some(project) =>
+                && context.data_ref()["project_id"].as_str() == Some(project) =>
         {
             context
         }
@@ -209,11 +211,8 @@ pub fn revision(
             ))
         }
     };
-    let envelope = context.resolve_revision(reference);
-    let raw = envelope
-        .as_ref()
-        .and_then(|_| context.content_bytes(reference))
-        .map(|bytes| bytes.to_vec());
+    let envelope = context.revision(reference);
+    let raw = context.content_bytes(reference);
     let (envelope, raw) = match (envelope, raw) {
         (Some(envelope), Some(raw)) => (envelope, raw),
         _ => {
@@ -223,7 +222,9 @@ pub fn revision(
         }
     };
     if envelope["kind"].as_str() != Some(kind) {
-        return Err(EvidenceError::fail(format!("Expected evidence of kind {kind}")));
+        return Err(EvidenceError::fail(format!(
+            "Expected evidence of kind {kind}"
+        )));
     }
     if let Some(lock) = lock.filter(|lock| !lock.is_empty()) {
         let required: &[&str] = if lock == "cost_admission" {
@@ -239,14 +240,19 @@ pub fn revision(
         if let Some(refs) = envelope["approval_refs"].as_array() {
             for identity in refs {
                 let identity = identity.as_str().unwrap_or("");
-                let Some(approval) = context.record(identity) else {
+                let Some(approval) = context.record_ref(identity) else {
                     continue;
                 };
                 if approval["approval_type"].as_str() != Some(lock) {
                     continue;
                 }
-                let checks =
-                    check_human_approval(Some(&approval), Some(reference), None, Some(context), None);
+                let checks = check_human_approval(
+                    Some(approval),
+                    Some(reference),
+                    None,
+                    Some(context),
+                    None,
+                );
                 if !checks.is_empty() && checks.iter().all(|c| c.status == GateStatus::Pass) {
                     return Ok((envelope, raw));
                 }
@@ -276,7 +282,7 @@ pub fn locked_bible(
     script: &Value,
 ) -> Result<Value, EvidenceError> {
     let (_, raw) = revision(Some(context), project, reference, "production_bible", None)?;
-    let text = std::str::from_utf8(&raw)
+    let text = std::str::from_utf8(raw)
         .map_err(|_| EvidenceError::InvalidValue("Bible bytes are not UTF-8".to_string()))?;
     let bible = parse_ijson(text).map_err(EvidenceError::InvalidValue)?;
     if !bible.is_object() || !bible["characters"].is_array() {
@@ -319,15 +325,22 @@ impl ScriptSpans {
         project: &str,
         reference: &Value,
     ) -> Result<ScriptSpans, EvidenceError> {
-        let (envelope, raw) =
-            revision(context, project, reference, "script", Some("script_lock"))?;
+        let (envelope, raw) = revision(context, project, reference, "script", Some("script_lock"))?;
+        Self::parse(envelope, raw, reference)
+    }
+
+    pub(super) fn parse(
+        envelope: &Value,
+        raw: &[u8],
+        reference: &Value,
+    ) -> Result<Self, EvidenceError> {
         let suffix = Path::new(envelope["content_path"].as_str().unwrap_or(""))
             .extension()
             .map(|ext| ext.to_string_lossy().to_lowercase())
             .unwrap_or_default();
         let parsed = match suffix.as_str() {
-            "fountain" => parse_fountain(&raw),
-            "fdx" => ingest_fdx(&raw),
+            "fountain" => parse_fountain(raw),
+            "fdx" => ingest_fdx(raw),
             _ => {
                 return Err(EvidenceError::blocked(
                     "Script has no supported parser source-line map",
@@ -367,6 +380,13 @@ impl ScriptSpans {
         &self,
         span: &Value,
     ) -> Result<(SpannedElement, Option<String>, Option<String>), EvidenceError> {
+        self.resolve_ref(span).cloned()
+    }
+
+    pub(super) fn resolve_ref(
+        &self,
+        span: &Value,
+    ) -> Result<&(SpannedElement, Option<String>, Option<String>), EvidenceError> {
         if span["script"] != self.reference {
             return Err(EvidenceError::fail(
                 "Source span points to a different script revision",
@@ -391,6 +411,6 @@ impl ScriptSpans {
                 "Source span lines are outside the pinned element",
             ));
         }
-        Ok(item.clone())
+        Ok(item)
     }
 }

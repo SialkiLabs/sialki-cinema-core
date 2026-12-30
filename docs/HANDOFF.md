@@ -3,6 +3,124 @@
 Cold resume entry point. Read [AGENTS.md](../AGENTS.md) (six laws) and
 [ARCHITECTURE.md](ARCHITECTURE.md) first.
 
+## Task 8B.1 | Production planning and timing closure
+
+Base commit: `1479ac486efe60d9f3dcee7859d4710b4336ceb7`.
+ADR: [0006-task-8b1-production-plan-and-closure.md](decisions/0006-task-8b1-production-plan-and-closure.md).
+This work is for one local commit and has not been pushed or independently
+signed off.
+
+Task 8A final clearance at `1479ac486efe60d9f3dcee7859d4710b4336ceb7`
+passed hosted CI run
+[52818821117](https://github.com/SialkiLabs/sialki-cinema-core/actions/runs/52818821117)
+attempt 1: `macos-latest` job `163499029770` in 20m29s, `windows-latest`
+job `163499030488` in 25m07s and `ubuntu-latest` job `163499030619` in
+10m55s. Astra reported 17 of 17 CLOSED, 0 OPEN and 0 REGRESSION.
+Task 8A is GRANTED and Task 8B is GO.
+
+The interrupted session left Task 8B.1 gate implementations, physical fixtures
+and MCP process tests in the worktree. This session resumed after the focused
+Windows tests, fixed resource availability gaps, day grouping and chronology,
+rate validity at the decision instant, closure schema admission, and bounded
+production loops. The previous FDX fixture and shared fixture import issues
+were already resolved in the worktree. No file named `timing_indexes.tmp`
+exists in this worktree; `timing.rs` contains the current timing index changes.
+
+The live MCP gate spellings are `production_plan`, `production plan`,
+`production_plan_gate`, `closure`, and `closure_gate`. Production planning
+emits `PROD-01` through `PROD-04` and `COST-01`. Standalone closure evaluates
+I-16 against a unique current locked Bible, an effective script lock and
+applicable timing registers. Graph certification distinguishes a production
+plan from an independently approved rate card. Dispatch and dispatch_gate
+remain BLOCKED pending Task 8B.2. Journal semantic admission remains deferred
+to Task 8C. Public MCP findings do not expose source or planning evidence.
+
+The shared evaluation state uses borrowed context reads, a 50,000 step
+semantic budget, one lazy revocation closure and no caching of truncated
+results. Structural identity traversal retains its separate 250,000 node cap.
+Timing cadence validation uses supplied samples rather than frame expansion.
+Resource availability must cover every booking continuously, including across
+adjacent windows but never across a gap. Slots must be chronological and each
+day forms one contiguous group without lexical ordering of numeric day IDs.
+
+### Windows verification
+
+VS 2022 Build Tools `vcvars64.bat` initialized the environment with
+`CARGO_INCREMENTAL=0`, `CI=true` and `CGO_ENABLED=0`. Filesystem fixture tests
+were run outside the sandbox because the sandbox returned `SAFE_IO_FAILED`.
+Clippy passed with `-D warnings`. The CRDT no default features suite passed
+14 tests. Focused Windows tests passed 113 library tests, 3 closure tests,
+5 cost tests, 10 production plan tests and 2 bounded work tests.
+
+`go vet ./...`, `go build ./...`, the pure Go dependency query and
+`go test -count=1 -v ./...` passed outside the sandbox. The dependency query
+returned no packages. `TestMCPProcesses`, `TestTask8BProcesses` and
+`TestReleaseBinaryDependencies` all passed with no skips.
+`TestReleaseBinaryDependencies` passed for all four binaries: the kernel
+imports only Windows system libraries and each Go binary imports only
+`kernel32.dll`. The release kernel was built by the process test with static
+CRT under `.cargo/config.toml`.
+
+The final pure Go run passed 69 top level tests and 81 subtests across 7
+packages, with 0 skips and 0 cached results. `TestMCPProcesses` passed in
+12.83s, `TestReleaseBinaryDependencies` in 0.24s and `TestTask8BProcesses`
+in 2.86s. `cargo build-kernel-release-windows` passed in 2m 12s with
+static CRT for `x86_64-pc-windows-msvc`.
+
+The final `cargo clippy --workspace --all-targets --locked -- -D warnings`
+and `cargo test --workspace --locked` commands passed. The workspace run
+passed 555 tests across 48 suites with 0 failed, 0 ignored and 0 measured,
+including 113 kernel library tests and all Task 8B.1 integration tests.
+The 12 protected paths have no diff against the base commit. `git diff
+--check` passed. The oracle was clean at session start and end using a per
+command `safe.directory` setting.
+
+### Modified files and new tests
+
+Modified: `gates/approvals.rs`, `bible.rs`, `causality.rs`, `context.rs`,
+`continuity.rs`, `formats.rs`, `graph.rs`, `identity.rs`, `mod.rs`,
+`narrative.rs`, `ranges.rs`, `schemas.rs`, `sidecar.rs`, `timing.rs`,
+`service/operations.rs`, `service/tests.rs`, `docs/ARCHITECTURE.md`,
+`docs/HANDOFF.md`, `go/cmd/sialki-mcp/process_test.go` and
+`packages/skills/sialki-cinema-operator/SKILL.md`.
+
+Added: `gates/evaluation.rs`, `production_plan.rs`, `cost.rs`, `closure.rs`,
+`tests/closure_gate.rs`, `cost_gate.rs`, `production_plan_gate.rs`,
+`task_8b_bounds.rs`, `tests/common/physical.rs`, `scenario.rs`, `task_8b.json`,
+`go/cmd/sialki-mcp/task_8b_process_test.go` and ADR-0006.
+All paths beginning `gates/` are under `crates/sialki-kernel/src/`, and paths
+beginning `tests/` are under `crates/sialki-kernel/`.
+
+New Rust gate tests: `locked_storyboard_and_exact_profile_pass`,
+`sequence_and_delivery_rate_fail_separately`,
+`standalone_requires_unique_lock_register_and_profile`,
+`exact_and_ceil_use_admitted_minutes`, `price_cap_and_coverage_fail_independently`,
+`resource_mapping_requires_an_independent_match`,
+`only_current_approved_and_trusted_costs_certify`,
+`rate_must_be_effective_at_decision_time`, `fountain_and_all_plan_carriers_pass`,
+`validated_plan_and_card_have_local_identifiers`,
+`fdx_spans_resolve_on_the_exact_revision`, `each_production_failure_is_isolated`,
+`empty_and_ambiguous_plans_block`, `graph_distinguishes_card_and_plan_certification`,
+`duplicate_shot_fails_allocation_and_repeated_resource_pricing`,
+`days_group_without_lexicographic_order_or_slot_overlap`,
+`availability_gap_fails_only_resource_coverage`,
+`malformed_plan_does_not_relax_pointer_validation`,
+`fixed_cap_precedes_invalid_plan_and_card_schema` and
+`fixed_cap_precedes_invalid_bible_schema`.
+
+New Go process test: `TestTask8BProcesses`. Its in test fixture loops exercise
+PASS, FAIL and BLOCKED for all five aliases, the four delegated seat roles,
+critic denial, dispatch deferral and closed session denial. The verbose log
+has no named `TestTask8BProcesses/...` subtests. `TestMCPProcesses` retains
+the two dispatch aliases.
+
+### Not done and next step
+
+Hosted three OS CI, owner push, the Go race suite and fresh read only signoff
+remain pending. Task 8B.2 requires independent dispatch authority ADR-0007.
+Task 8C retains journal semantic admission work. Local verification is
+complete. The next step is owner review and publication approval.
+
 ## Task 8A | Live identity, whole graph, and voice gates
 
 Base on local `main` was `d6b0d3f52712099b1144b15454a02b7572b659a4`.
@@ -2786,15 +2904,10 @@ working tree (see the Task 8A section at the top of this file).
 
 ## Next Concrete Step
 
-Task 8A live identity, whole graph, and voice gates plus audit
-remediation Waves 1 through 4 passed locally on Windows with zero
-failures, zero skips, and `TestReleaseBinaryDependencies` passing for
-all four release binaries and live `cargo audit --deny warnings`
-clearance. Owner push of local `main` and hosted three OS CI
-verification are next. Task 8B deferred
-MCP gates (`dispatch_gate`, `production_plan`, `closure`) remain open.
-Tasks 9 and 10 remain open. Keep Task 7 M-05 (legacy Fountain and FDX
-response duplication) separate. External editor import, native saves on
-macOS and Linux, device runtime, and live blind host confinement remain
-unverified; finding submission requires a provisioned external attester
-under `host-attesters.json`.
+Task 8A is GRANTED at `1479ac486efe60d9f3dcee7859d4710b4336ceb7`.
+Task 8B.1 is locally verified and awaits owner push and hosted three OS CI.
+Task 8B.2 dispatch and dispatch_gate await ADR-0007. Task 8C journal.rs
+governance remains deferred. Tasks 9 and 10 remain open. Keep Task 7 M-05
+separate. External editor import, native saves on macOS and Linux, device
+runtime and live blind host confinement remain unverified. Finding submission
+requires a provisioned external attester under `host-attesters.json`.

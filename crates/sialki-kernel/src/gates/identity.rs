@@ -83,32 +83,18 @@ pub fn walk_nodes(value: &Value) -> Result<Vec<(&Value, String, String)>, String
             Value::Object(map) => {
                 for (key, child) in map {
                     if depth + 1 > 64 || count + stack.len() >= 250_000 {
-                        return Err(
-                            "Identity traversal exceeds its depth/node bound".to_string()
-                        );
+                        return Err("Identity traversal exceeds its depth/node bound".to_string());
                     }
                     let escaped = escape_json_pointer(key);
-                    stack.push((
-                        child,
-                        format!("{path}/{escaped}"),
-                        key.clone(),
-                        depth + 1,
-                    ));
+                    stack.push((child, format!("{path}/{escaped}"), key.clone(), depth + 1));
                 }
             }
             Value::Array(items) => {
                 for (index, child) in items.iter().enumerate() {
                     if depth + 1 > 64 || count + stack.len() >= 250_000 {
-                        return Err(
-                            "Identity traversal exceeds its depth/node bound".to_string()
-                        );
+                        return Err("Identity traversal exceeds its depth/node bound".to_string());
                     }
-                    stack.push((
-                        child,
-                        format!("{path}/{index}"),
-                        slot.clone(),
-                        depth + 1,
-                    ));
+                    stack.push((child, format!("{path}/{index}"), slot.clone(), depth + 1));
                 }
             }
             _ => {}
@@ -203,8 +189,7 @@ where
                 }
             }
             Value::Array(items) => {
-                let child_in_pointer_array =
-                    in_pointer_array || pointer_slots.contains_key(&slot);
+                let child_in_pointer_array = in_pointer_array || pointer_slots.contains_key(&slot);
                 for (index, child) in items.iter().enumerate() {
                     if depth + 1 > 64 || *count + stack.len() >= 250_000 {
                         return Err(IdentityScanError::Invalid);
@@ -244,7 +229,7 @@ pub fn check_revision_reference(
     });
     if !closed
         || !KernelSchemas::shared()
-            .validate(reference, "artifact-envelope", Some("revision_ref"))
+            .validate_bounded(reference, "artifact-envelope", Some("revision_ref"), 8)
             .is_empty()
     {
         return vec![finding(
@@ -334,6 +319,16 @@ fn schema_for(record: &Value) -> Option<(&'static str, Option<&'static str>)> {
     let object = record.as_object()?;
     if object.contains_key("kind") && object.contains_key("artifact_id") {
         return Some(("artifact-envelope", None));
+    }
+    if object.contains_key("requirements") && object.contains_key("epoch_utc") {
+        return Some((
+            "production-plan",
+            Some(if object.contains_key("rates") {
+                "RateCard"
+            } else {
+                "ProductionPlan"
+            }),
+        ));
     }
     if object.contains_key("bible_id") {
         return Some(("production-bible", None));
@@ -463,7 +458,9 @@ fn is_revision_like_def(definition: &Value) -> Option<PointerSlotSpec> {
     let required_names: BTreeSet<&str> =
         required.iter().map(Value::as_str).collect::<Option<_>>()?;
     if required_names.len() != REVISION_FIELDS.len()
-        || !REVISION_FIELDS.iter().all(|field| required_names.contains(field))
+        || !REVISION_FIELDS
+            .iter()
+            .all(|field| required_names.contains(field))
     {
         return None;
     }
@@ -472,7 +469,9 @@ fn is_revision_like_def(definition: &Value) -> Option<PointerSlotSpec> {
         .and_then(Value::as_object)
         .is_some_and(|properties| {
             properties.len() == REVISION_FIELDS.len()
-                && REVISION_FIELDS.iter().all(|field| properties.contains_key(*field))
+                && REVISION_FIELDS
+                    .iter()
+                    .all(|field| properties.contains_key(*field))
         });
     matches_props.then_some(PointerSlotSpec {
         allows_object: true,
@@ -503,8 +502,7 @@ fn pointer_slot_index() -> &'static PointerSlotIndex {
             ref_targets.insert(format!("{name}.schema.json"), name);
         }
 
-        let mut revision_like: BTreeMap<(&'static str, String), PointerSlotSpec> =
-            BTreeMap::new();
+        let mut revision_like: BTreeMap<(&'static str, String), PointerSlotSpec> = BTreeMap::new();
         let mut all_defs: Vec<(&'static str, String, &Value)> = Vec::new();
         for name in SCHEMA_NAMES {
             let schema = schemas.schema(name).expect("registered schema");
@@ -549,8 +547,7 @@ fn pointer_slot_index() -> &'static PointerSlotIndex {
                     continue;
                 };
                 for (property_name, shape) in properties {
-                    let spec =
-                        shape_pointer_spec(name, shape, &revision_like, &ref_targets);
+                    let spec = shape_pointer_spec(name, shape, &revision_like, &ref_targets);
                     if spec.is_pointer_slot() {
                         entry.entry(property_name.clone()).or_default().merge(spec);
                         all.entry(property_name.clone()).or_default().merge(spec);
@@ -635,8 +632,7 @@ fn shape_pointer_spec(
             ));
         }
         if branch_spec.is_pointer_slot() {
-            branch_spec.allows_null =
-                !items.is_empty() && items.iter().all(shape_allows_null);
+            branch_spec.allows_null = !items.is_empty() && items.iter().all(shape_allows_null);
             spec.merge(branch_spec);
         }
     }
@@ -894,11 +890,18 @@ pub fn check_identity(artifact: &Value, context: Option<&DecisionContext>) -> Ve
             "A complete supported candidate record is required",
         )];
     }
-    let errors = KernelSchemas::shared().validate(artifact, schema, definition);
+    if schema == "production-plan" && !super::evaluation::Evaluation::new().meter(artifact) {
+        return vec![finding(
+            Status::Blocked,
+            vec![],
+            "Production identity exceeds the work limit",
+        )];
+    }
+    let errors = KernelSchemas::shared().validate_bounded(artifact, schema, definition, 8);
     if !errors.is_empty() {
         return vec![finding(
             Status::Fail,
-            errors.into_iter().take(8).collect(),
+            errors,
             "Candidate violates its closed kernel identity contract",
         )];
     }
@@ -954,14 +957,11 @@ struct BodyScanTarget<'a> {
     valid_body_root: bool,
 }
 
-fn validated_schema(
-    value: &Value,
-    is_envelope_root: bool,
-) -> (Option<&'static str>, bool, bool) {
+fn validated_schema(value: &Value, is_envelope_root: bool) -> (Option<&'static str>, bool, bool) {
     match schema_for(value) {
         Some((name, def))
             if KernelSchemas::shared()
-                .validate(value, name, def)
+                .validate_bounded(value, name, def, 1)
                 .is_empty() =>
         {
             (
@@ -1016,8 +1016,8 @@ fn scan_identity_body(
                     && REVISION_FIELDS.iter().all(|key| object.contains_key(*key))
             });
             if exact_pointer {
-                let allowed_shape = visit.in_pointer_array
-                    || slot_spec.is_none_or(|spec| spec.allows_object);
+                let allowed_shape =
+                    visit.in_pointer_array || slot_spec.is_none_or(|spec| spec.allows_object);
                 if !allowed_shape {
                     node_findings.push(finding(
                         Status::Fail,
@@ -1205,9 +1205,8 @@ fn scan_identity_body(
                                     }
                                 }
                                 if !ambiguous {
-                                    subject = unique_bound
-                                        .and_then(revision_pointer)
-                                        .map(Cow::Owned);
+                                    subject =
+                                        unique_bound.and_then(revision_pointer).map(Cow::Owned);
                                 }
                             }
                             let Some(subject) = subject else {
@@ -1290,6 +1289,22 @@ fn scan_identity_body(
                         }
                     }
                 }
+                // Only a complete plan schema establishes these local names.
+                if schema_name == Some("production-plan")
+                    && matches!(
+                        field.as_str(),
+                        "id" | "requirement_ids"
+                            | "resource_ids"
+                            | "resource_id"
+                            | "slot_ids"
+                            | "shot_ids"
+                            | "rate_id"
+                            | "day_id"
+                            | "element_id"
+                    )
+                {
+                    continue;
+                }
                 let participant = participant_slot(field);
                 if !logical_fields().contains(field) && !participant {
                     continue;
@@ -1314,9 +1329,8 @@ fn scan_identity_body(
                     }
                     let valid = identity.as_str().is_some_and(|identity| {
                         id_pattern().is_match(identity)
-                            && prefix.is_none_or(|prefix| {
-                                identity.starts_with(&format!("{prefix}-"))
-                            })
+                            && prefix
+                                .is_none_or(|prefix| identity.starts_with(&format!("{prefix}-")))
                     });
                     if !valid {
                         node_findings.push(finding(
@@ -1331,13 +1345,14 @@ fn scan_identity_body(
                     }
                     let identity = identity.as_str().unwrap();
                     if declaration != Some(field.as_str())
-                        && !["artifact_id", "revision_id", "project_id"]
-                            .contains(&field.as_str())
+                        && !["artifact_id", "revision_id", "project_id"].contains(&field.as_str())
                         && identity
                             .split_once('-')
                             .is_some_and(|(prefix, _)| referenced_prefix(prefix))
                     {
-                        state.references.push((identity.to_string(), path.to_string()));
+                        state
+                            .references
+                            .push((identity.to_string(), path.to_string()));
                     }
                 }
             }
@@ -1396,6 +1411,7 @@ fn check_identity_admitted(
         total_count: 0,
     };
 
+    let mut plan_work = super::evaluation::Evaluation::new();
     for (path, record) in records {
         let owner = record
             .get("artifact_id")
@@ -1462,12 +1478,21 @@ fn check_identity_admitted(
         }
         if let Some(body) = contained_body {
             let body_ref = body.as_ref();
+            if matches!(schema_for(body_ref), Some(("production-plan", _)))
+                && !plan_work.meter(body_ref)
+            {
+                return Ok(vec![finding(
+                    Status::Blocked,
+                    vec![],
+                    "Production identity exceeds the work limit",
+                )]);
+            }
             let (body_schema, body_kernel_enforced, body_root_exempt) =
                 validated_schema(body_ref, false);
             let scoped_narrative = record["kind"] == json!("story_contract")
                 && body_ref.get("narrative").is_some_and(|narrative| {
                     KernelSchemas::shared()
-                        .validate(narrative, "narrative-ledger", Some("LockedNarrative"))
+                        .validate_bounded(narrative, "narrative-ledger", Some("LockedNarrative"), 1)
                         .is_empty()
                 });
             scan_identity_body(

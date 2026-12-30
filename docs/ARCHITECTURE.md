@@ -707,6 +707,14 @@ a fixed envelope length.
 
 ### Task 8A | Live identity, whole graph, and voice gates
 
+Final clearance commit `1479ac486efe60d9f3dcee7859d4710b4336ceb7`
+passed hosted CI run
+[52818821117](https://github.com/SialkiLabs/sialki-cinema-core/actions/runs/52818821117)
+on attempt 1: `macos-latest` job `163499029770` in 20m29s,
+`windows-latest` job `163499030488` in 25m07s and `ubuntu-latest` job
+`163499030619` in 10m55s. Astra signoff closed all 17 findings with zero
+open and zero regressions. Task 8A is GRANTED and Task 8B is GO.
+
 Commit `3261c5ce98d57920d93d3d980ed418c614b5d67a` passed hosted CI run
 [51195892184](https://github.com/SialkiLabs/sialki-cinema-core/actions/runs/51195892184)
 on attempt 1 across all three runners: `ubuntu-latest` job `158126405440` in
@@ -758,8 +766,10 @@ reader review. Twenty samples contain ten per principal. PASS requires at least
 16 correct overall and at least 6 correct per principal; a verified lower score
 returns process exit 2. Missing or ambiguous ledgers and reviews return exit 3.
 
-The default, `script`, and `preflight` forms are unchanged. Task 8B dispatch,
-production plan, and closure gates remain fail closed with BLOCKED.
+The default, `script`, and `preflight` forms are unchanged. Task 8A kept
+all seven deferred Task 8B spellings fail closed with BLOCKED. Task 8B.1
+subsequently activated production planning and closure, leaving `dispatch`
+and `dispatch_gate` fail closed.
 
 #### Deliberate defensive refinements
 
@@ -812,6 +822,20 @@ The following six refinements apply to Task 8A.
   cover active candidates, active revisions, required parents and the
   `cost_reservation.cost_approval_id` of work in `READY`, `RUNNING` or
   `SUCCEEDED`.
+
+### Task 8B.1 | Production planning and timing closure
+
+[ADR-0006](decisions/0006-task-8b1-production-plan-and-closure.md) locks
+standalone closure to I-16 and activates production planning with `PROD-01`
+through `PROD-04` and `COST-01`. Five gate spellings are live:
+`production_plan`, `production plan`, `production_plan_gate`, `closure` and
+`closure_gate`. `dispatch` and `dispatch_gate` remain BLOCKED until Task
+8B.2, and journal semantic admission remains deferred to Task 8C. A validated
+rate card uses `COST-01` plus governance rules, while a production plan uses
+all five production rules. Every evaluation uses bounded schema errors,
+pre metered raw arrays, borrowed context reads and one lazy revocation
+closure. Timing uses supplied cadence samples, unique generation and output
+resolution, checked rational arithmetic and explicit UTC failures.
 
 ## MCP Contract With 12 Tools
 
@@ -1224,9 +1248,13 @@ with an authenticated installation pin) alongside fail closed canaries.
 - Step 2b journal: semantic admission of governance events depends on the
   oracle lease, state, effects and dispatch gate subsystems, which are not
   in the Step 2b layer list. Governance events stay fail closed (BLOCKED)
-  and full semantic admission is deferred. The dispatch store gate
-  (`dispatch_gate.py`) and production plan gate remain unported; anything
-  that needs them fails closed.
+  and full semantic admission is deferred to Task 8C. The dispatch store
+  gate (`dispatch_gate.py`) remains unported until an independent dispatch
+  authority ADR is accepted for Task 8B.2. Anything that needs it fails
+  closed. ADR-0006 activates production planning and standalone timing
+  closure against exact script, locked Bible and independent rate card
+  evidence. Those evaluators share bounded work and one lazy revocation
+  closure, and their MCP responses contain no source or plan evidence.
 - Step 2b narrative Unicode: faithful NFKC normalization and full Unicode
   casefold for speaker name matching require `icu_normalizer` and
   `icu_casemap` (pure Rust, no C FFI), added as workspace dependencies.

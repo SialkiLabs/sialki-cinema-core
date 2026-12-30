@@ -1,0 +1,405 @@
+{
+  "source": "INT. ROOM - DAY\n\nSam opens the door.\n",
+  "context": {
+    "schema_version": "1.1.0",
+    "project_id": "PRJ-TEST",
+    "decision_at": "2026-11-22T00:00:00Z",
+    "check_stage": "ADMISSION",
+    "operation": "validate",
+    "holder_run_id": null,
+    "current_fencing_token": null,
+    "records": [],
+    "graph_complete": true,
+    "requested_purpose": "local_authoring",
+    "requested_medium": "text",
+    "requested_provider": "local_only",
+    "requested_territory": "WORLDWIDE",
+    "retention_until": null,
+    "model_id": null,
+    "region": null,
+    "meter": null
+  },
+  "envelope": {
+    "schema_version": "1.1.0",
+    "project_id": "PRJ-TEST",
+    "format": "feature",
+    "artifact_id": "ART-SCRIPT",
+    "revision_id": "REV-SCRIPT",
+    "kind": "script",
+    "content_path": "script.fountain",
+    "media_type": "application/json",
+    "content_sha256": null,
+    "dependency_manifest_sha256": null,
+    "lifecycle_state": "DRAFT",
+    "dependencies": [],
+    "created_at": "2026-11-22T00:00:00Z",
+    "creator": {
+      "seat": 0,
+      "model": "Kimi-K3.1-Pro",
+      "provider": "qoder_hosted",
+      "correlation_group": "moonshot-kimi",
+      "run_id": "RUN-01",
+      "host": "qoder_desktop",
+      "skills": []
+    },
+    "provenance": [],
+    "rights_refs": [],
+    "approval_refs": [],
+    "data_classification": "INTERNAL",
+    "permitted_providers": ["qoder_hosted"],
+    "retention": {"policy_id": "POL-01", "delete_after": null},
+    "validation_report_ref": null
+  },
+  "bible": {
+    "schema_version": "1.1.0",
+    "project_id": "PRJ-TEST",
+    "format": "feature",
+    "bible_id": "BIB-01",
+    "revision_id": "REV-BIBLE",
+    "status": "LOCKED",
+    "script_revision": "$script",
+    "track_policy": {"physical": "IN_SCOPE", "ai": "OUT_OF_SCOPE", "generation_authorized": false},
+    "world_rules": [],
+    "timelines": [
+      {
+        "timeline_id": "TL-01",
+        "label": "Main",
+        "time_basis": "relative_story",
+        "story_days": [{"day_id": "DAY-01", "label": "First", "ordinal": 1}],
+        "events": [
+          {
+            "event_id": "EVT-01",
+            "scene_id": "SCN-01",
+            "story_day_id": "DAY-01",
+            "chronological_order": 1,
+            "description": "Entry"
+          }
+        ]
+      }
+    ],
+    "causality_edges": [],
+    "scenes": [
+      {
+        "scene_id": "SCN-01",
+        "scene_number": "1",
+        "presentation_order": 1,
+        "timeline_id": "TL-01",
+        "story_day_id": "DAY-01",
+        "location_id": "LOC-01",
+        "character_ids": ["CHR-01"],
+        "shot_ids": ["SHT-01"],
+        "script_span": {
+          "path": "script.fountain",
+          "scene_id": "SCN-01",
+          "start_line": 1,
+          "end_line": 1,
+          "start_page": null,
+          "end_page": null
+        },
+        "facts": [],
+        "information_states": []
+      }
+    ],
+    "characters": [
+      {
+        "character_id": "CHR-01",
+        "canonical_name": "CHR-01",
+        "subject_type": "FICTIONAL",
+        "drama": {
+          "want": "Find truth",
+          "need": "Trust",
+          "stakes": "Friendship",
+          "opposition_ids": [],
+          "arc": "Growth",
+          "relationship_ids": []
+        },
+        "psychology": {"values": [], "belief": "Trust", "pressure_choices": [], "evidence_ids": [], "invented_diagnosis": false},
+        "voice": {
+          "register": "Quiet",
+          "cadence": "Even",
+          "lexicon": [],
+          "subtext_tactics": [],
+          "pronunciation": [],
+          "voice_rights_ids": []
+        },
+        "visual": {
+          "silhouette": "Upright",
+          "physical_details": [],
+          "palette": [],
+          "hair_makeup": "Natural",
+          "immutable_traits": [],
+          "permitted_variations": []
+        },
+        "casting": {
+          "age_range": {"minimum": 18, "maximum": 35},
+          "performance_requirements": [],
+          "language_dialect": [],
+          "physical_vocal_requirements": [],
+          "accessibility": [],
+          "intimacy_stunt_boundaries": [],
+          "availability_ids": []
+        },
+        "likeness_consent_status": "NOT_REQUIRED",
+        "rights_record_ids": [],
+        "ai_turnaround_anchors": []
+      }
+    ],
+    "wardrobe": [],
+    "props": [],
+    "locations": [
+      {
+        "location_id": "LOC-01",
+        "name": "Room",
+        "physical": {
+          "interior_exterior": "INT",
+          "dimensions_m": [3, 3, 3],
+          "power_spec": "Test only",
+          "acoustic_constraints": [],
+          "accessibility": [],
+          "permits_rights_ids": [],
+          "hazards": [],
+          "capacity": 2,
+          "timezone": "UTC"
+        },
+        "ai": {
+          "environment_anchors": [],
+          "lighting_anchors": [],
+          "geography": "Room",
+          "immutable_features": [],
+          "lighting_states": [],
+          "lock_prompt": "Keep room"
+        }
+      }
+    ],
+    "storyboards": [
+      {
+        "shot_id": "SHT-01",
+        "beat": "Enter",
+        "emotion": "Concern",
+        "frame": "medium",
+        "composition": "Centered",
+        "camera": {"movement": "static", "lens_mm": 50, "sensor_format": "Test"},
+        "movement_reason": "Observe",
+        "action": "Enter",
+        "eye_trace": "Center",
+        "duration": {"frames": 24, "frame_rate": {"numerator": 24, "denominator": 1}},
+        "cut_type": "cut",
+        "sound": "Room",
+        "light_color": "Warm",
+        "production_note": "Local test",
+        "sequence_index": 0
+      }
+    ],
+    "animatic_keyframes": [],
+    "rights_record_ids": [],
+    "approval_ids": ["APR-LOCK"],
+    "documentary": null,
+    "stage": null,
+    "commercial": null,
+    "drift_audits": [],
+    "audio_certifications": [],
+    "generation_requests": [],
+    "continuity_exports": []
+  },
+  "card": {
+    "v": 1,
+    "project_id": "PRJ-TEST",
+    "script": "$script",
+    "bible": "$bible",
+    "epoch_utc": "2026-11-22T00:00:00Z",
+    "currency": "USD",
+    "cap_minor": 15000,
+    "requirements": [
+      {
+        "id": "req.1",
+        "scene_id": "SCN-01",
+        "element_id": "LOC-01",
+        "department": "location",
+        "qty": 1,
+        "span": {"script": "$script", "first_line": 1, "last_line": 1, "element_id": "L1-L1@0:15"}
+      }
+    ],
+    "minor_per_major": 100,
+    "rates": [
+      {
+        "rate_id": "rate.1",
+        "resource_id": "LOC-01",
+        "unit": "hour",
+        "price_minor": 12345,
+        "currency": "USD",
+        "valid_from": "2026-11-21T00:00:00Z",
+        "valid_to": "2026-11-23T00:00:00Z",
+        "rounding": "exact",
+        "unit_minutes": 60
+      }
+    ]
+  },
+  "plan": {
+    "v": 1,
+    "project_id": "PRJ-TEST",
+    "script": "$script",
+    "bible": "$bible",
+    "epoch_utc": "2026-11-22T00:00:00Z",
+    "currency": "USD",
+    "cap_minor": 15000,
+    "requirements": [
+      {
+        "id": "req.1",
+        "scene_id": "SCN-01",
+        "element_id": "LOC-01",
+        "department": "location",
+        "qty": 1,
+        "span": {"script": "$script", "first_line": 1, "last_line": 1, "element_id": "L1-L1@0:15"}
+      }
+    ],
+    "rate_card": "$card",
+    "shots": [
+      {
+        "id": "SHT-01",
+        "scene_id": "SCN-01",
+        "requirement_ids": ["req.1"],
+        "setup_min": 10,
+        "shoot_min": 40,
+        "span": {"script": "$script", "first_line": 1, "last_line": 1, "element_id": "L1-L1@0:15"}
+      }
+    ],
+    "slots": [
+      {
+        "id": "slot.1",
+        "day_id": "DAY-01",
+        "scene_id": "SCN-01",
+        "shot_ids": ["SHT-01"],
+        "resource_ids": ["LOC-01"],
+        "start_min": -10,
+        "end_min": 50,
+        "move_min": 10
+      }
+    ],
+    "availability": [{"resource_id": "LOC-01", "start_min": -10, "end_min": 50}],
+    "costs": [
+      {
+        "id": "line.1",
+        "account": "private.cost",
+        "rate_id": "rate.1",
+        "requirement_ids": ["req.1"],
+        "slot_ids": ["slot.1"],
+        "quantity": 1,
+        "unit": "hour",
+        "unit_price_minor": 12345,
+        "total_minor": 12345
+      }
+    ]
+  },
+  "records": {
+    "lock": {
+      "record_type": "approval",
+      "schema_version": "1.1.0",
+      "project_id": "PRJ-TEST",
+      "approval_id": "APR-LOCK",
+      "approval_type": "script_lock",
+      "subject": "$script",
+      "approver": {"approver_type": "human", "human_id": "HUM-01", "authority": "founder"},
+      "status": "ACTIVE",
+      "issued_at": "2026-11-22T00:00:00Z",
+      "expires_at": "2026-11-23T00:00:00Z",
+      "scope": {"format": "feature", "operations": ["lock"], "artifact_ids": ["ART-SCRIPT"]},
+      "policy_version": "1.1.0",
+      "evidence_refs": ["EVD-LOCK"],
+      "decision_reason": "Private authority",
+      "revocation": null,
+      "cost_terms": null
+    },
+    "cost": {
+      "record_type": "approval",
+      "schema_version": "1.1.0",
+      "project_id": "PRJ-TEST",
+      "approval_id": "APR-COST",
+      "approval_type": "cost_admission",
+      "subject": "$card",
+      "approver": {"approver_type": "human", "human_id": "HUM-01", "authority": "founder"},
+      "status": "ACTIVE",
+      "issued_at": "2026-11-22T00:00:00Z",
+      "expires_at": "2026-11-23T00:00:00Z",
+      "scope": {"format": "feature", "operations": ["reserve_cost"], "artifact_ids": ["ART-CARD"]},
+      "policy_version": "1.1.0",
+      "evidence_refs": ["EVD-COST"],
+      "decision_reason": "Private authority",
+      "revocation": null,
+      "cost_terms": {
+        "provider": "qoder_hosted",
+        "workload": "Room",
+        "currency": "USD",
+        "maximum_paid_amount": "150.00",
+        "valid_until": "2026-11-23T00:00:00Z",
+        "paid_fallback": false,
+        "coverage_evidence_refs": ["EVD-COVER"]
+      }
+    },
+    "auth": {
+      "record_type": "runtime_evidence",
+      "schema_version": "1.1.0",
+      "project_id": "PRJ-TEST",
+      "evidence_id": "EVD-LOCK",
+      "kind": "human_authentication",
+      "subject": "$script",
+      "checked_at": "2026-11-22T00:00:00Z",
+      "expires_at": "2026-11-23T00:00:00Z",
+      "issuer_id": "ISS-01",
+      "verified": true,
+      "details": {"human_id": "HUM-01", "authority": "founder", "authentication_method": "in_person"}
+    },
+    "cash": {
+      "record_type": "runtime_evidence",
+      "schema_version": "1.1.0",
+      "project_id": "PRJ-TEST",
+      "evidence_id": "EVD-COST",
+      "kind": "human_authentication",
+      "subject": "$card",
+      "checked_at": "2026-11-22T00:00:00Z",
+      "expires_at": "2026-11-23T00:00:00Z",
+      "issuer_id": "ISS-01",
+      "verified": true,
+      "details": {"human_id": "HUM-01", "authority": "founder", "authentication_method": "in_person"}
+    },
+    "profile": {
+      "record_type": "runtime_evidence",
+      "schema_version": "1.1.0",
+      "project_id": "PRJ-TEST",
+      "evidence_id": "EVD-PROFILE",
+      "kind": "delivery_profile",
+      "subject": "$bible",
+      "checked_at": "2026-11-22T00:00:00Z",
+      "expires_at": "2026-11-23T00:00:00Z",
+      "issuer_id": "ISS-01",
+      "verified": true,
+      "details": {
+        "frame_rate": {"numerator": 24, "denominator": 1},
+        "integrated_lufs": -14,
+        "true_peak_dbtp": -1,
+        "stem_layout": "STEREO_2_0"
+      }
+    },
+    "coverage": {
+      "record_type": "runtime_evidence",
+      "schema_version": "1.1.0",
+      "project_id": "PRJ-TEST",
+      "evidence_id": "EVD-COVER",
+      "kind": "coverage",
+      "subject": "$card",
+      "checked_at": "2026-11-22T00:00:00Z",
+      "expires_at": "2026-11-23T00:00:00Z",
+      "issuer_id": "ISS-01",
+      "verified": true,
+      "details": {
+        "provider": "qoder_hosted",
+        "model_id": "private.rate",
+        "region": "local",
+        "meter": "hour",
+        "currency": "USD",
+        "remaining_amount": "150.00",
+        "maximum_exposure": "150.00",
+        "paid_fallback": false
+      }
+    }
+  }
+}

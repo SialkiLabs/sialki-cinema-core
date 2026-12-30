@@ -68,7 +68,7 @@ pub fn closed_bible(candidate: Option<&Value>, rule: &str) -> Vec<Finding> {
             Vec::new(),
         )];
     }
-    let errors = KernelSchemas::shared().validate(candidate, "production-bible", None);
+    let errors = KernelSchemas::shared().validate_bounded(candidate, "production-bible", None, 12);
     if errors.is_empty() {
         Vec::new()
     } else {
@@ -76,7 +76,7 @@ pub fn closed_bible(candidate: Option<&Value>, rule: &str) -> Vec<Finding> {
             rule,
             Status::Fail,
             "Production Bible violates the closed kernel shape",
-            errors.into_iter().take(12).collect(),
+            errors,
         )]
     }
 }
@@ -87,25 +87,23 @@ pub fn resolve_bible_subject(
     context: Option<&DecisionContext>,
 ) -> Option<Value> {
     let context = context?;
-    if !context.graph_complete()
-        || candidate["project_id"] != context.data()["project_id"]
-    {
+    if !context.graph_complete() || candidate["project_id"] != context.data_ref()["project_id"] {
         return None;
     }
     let mut matches = Vec::new();
-    for (_, record) in context.records() {
+    for (_, record) in context.indexed_records_slice() {
         if record.get("kind").and_then(Value::as_str) == Some("production_bible")
             && record.get("format") == candidate.get("format")
         {
-            if let Some(pointer) = revision_pointer(&record) {
-                if context.content_record(&pointer).as_ref() == Some(candidate) {
+            if let Some(pointer) = revision_pointer(record) {
+                if context.content_record_shared(&pointer).as_deref() == Some(candidate) {
                     matches.push(record);
                 }
             }
         }
     }
     if matches.len() == 1 {
-        matches.pop()
+        matches.pop().cloned()
     } else {
         None
     }
@@ -176,7 +174,12 @@ pub fn scene_positions(candidate: &Value) -> (BTreeMap<String, (String, i64)>, V
     for timeline in candidate["timelines"].as_array().unwrap_or(&empty) {
         let tid = str_of(&timeline["timeline_id"]);
         if !timeline_ids.insert(tid) {
-            findings.push(finding(rule, Status::Fail, "Duplicate timeline declaration", ev(&[tid])));
+            findings.push(finding(
+                rule,
+                Status::Fail,
+                "Duplicate timeline declaration",
+                ev(&[tid]),
+            ));
         }
         let story_days = timeline["story_days"].as_array().unwrap_or(&empty);
         let mut days: BTreeMap<&str, i64> = BTreeMap::new();
@@ -198,7 +201,11 @@ pub fn scene_positions(candidate: &Value) -> (BTreeMap<String, (String, i64)>, V
                 ev(&[tid]),
             ));
         }
-        let mut events: Vec<&Value> = timeline["events"].as_array().unwrap_or(&empty).iter().collect();
+        let mut events: Vec<&Value> = timeline["events"]
+            .as_array()
+            .unwrap_or(&empty)
+            .iter()
+            .collect();
         events.sort_by_key(|event| as_i64(&event["chronological_order"]));
         let mut ordinals: BTreeSet<i64> = BTreeSet::new();
         let mut last_day: Option<i64> = None;
@@ -292,14 +299,24 @@ pub fn check_span_source(
     let start_line = as_i64(&span["start_line"]);
     let end_line = as_i64(&span["end_line"]);
     if start_line > end_line {
-        findings.push(finding(rule, Status::Fail, "Reversed source line span", ev(&[path])));
+        findings.push(finding(
+            rule,
+            Status::Fail,
+            "Reversed source line span",
+            ev(&[path]),
+        ));
     }
     let start_page = span["start_page"].as_i64();
     let end_page = span["end_page"].as_i64();
     let unmatched = start_page.is_some() != end_page.is_some();
     let reversed = start_page.zip(end_page).is_some_and(|(s, e)| s > e);
     if unmatched || reversed {
-        findings.push(finding(rule, Status::Fail, "Page bounds must be matched and ordered", ev(&[path])));
+        findings.push(finding(
+            rule,
+            Status::Fail,
+            "Page bounds must be matched and ordered",
+            ev(&[path]),
+        ));
     }
     let scene_id = span["scene_id"].as_str();
     let empty = Vec::new();
@@ -311,7 +328,12 @@ pub fn check_span_source(
         .collect();
     if let Some(scene_id) = scene_id {
         if !declared_scenes.contains(scene_id) {
-            findings.push(finding(rule, Status::Fail, "Source span scene is undeclared", ev(&[scene_id])));
+            findings.push(finding(
+                rule,
+                Status::Fail,
+                "Source span scene is undeclared",
+                ev(&[scene_id]),
+            ));
         }
     }
     let Some(context) = context.filter(|c| c.graph_complete()) else {
@@ -323,19 +345,29 @@ pub fn check_span_source(
         ));
         return findings;
     };
-    let records: Vec<Value> = context
-        .records()
-        .into_iter()
+    let records: Vec<&Value> = context
+        .indexed_records_slice()
+        .iter()
         .map(|(_, record)| record)
         .filter(|record| record.get("content_path").and_then(Value::as_str) == Some(path))
         .collect();
     if records.len() != 1 {
-        findings.push(finding(rule, Status::Blocked, "Exact source path has no unique revision", ev(&[path])));
+        findings.push(finding(
+            rule,
+            Status::Blocked,
+            "Exact source path has no unique revision",
+            ev(&[path]),
+        ));
         return findings;
     }
-    let source = &records[0];
+    let source = records[0];
     if source["project_id"] != candidate["project_id"] {
-        findings.push(finding(rule, Status::Fail, "Source span crosses project", ev(&[path])));
+        findings.push(finding(
+            rule,
+            Status::Fail,
+            "Source span crosses project",
+            ev(&[path]),
+        ));
         return findings;
     }
     let script_pointer = if candidate["script_revision"].is_null() {
@@ -343,20 +375,35 @@ pub fn check_span_source(
     } else {
         candidate["script_revision"].clone()
     };
-    let script = context.resolve_revision(&script_pointer);
+    let script = context.revision(&script_pointer);
     if let Some(script) = &script {
         if str_of(&script["content_path"]) == path
             && revision_pointer(source).as_ref() != Some(&candidate["script_revision"])
         {
-            findings.push(finding(rule, Status::Fail, "Span does not bind exact script revision", ev(&[path])));
+            findings.push(finding(
+                rule,
+                Status::Fail,
+                "Span does not bind exact script revision",
+                ev(&[path]),
+            ));
         }
     }
     let Some(pointer) = revision_pointer(source) else {
-        findings.push(finding(rule, Status::Blocked, "Actual source bytes are missing", ev(&[path])));
+        findings.push(finding(
+            rule,
+            Status::Blocked,
+            "Actual source bytes are missing",
+            ev(&[path]),
+        ));
         return findings;
     };
     let Some(raw) = context.content_bytes(&pointer) else {
-        findings.push(finding(rule, Status::Blocked, "Actual source bytes are missing", ev(&[path])));
+        findings.push(finding(
+            rule,
+            Status::Blocked,
+            "Actual source bytes are missing",
+            ev(&[path]),
+        ));
         return findings;
     };
     if !str_of(&source["media_type"]).starts_with("text/") {
@@ -369,14 +416,27 @@ pub fn check_span_source(
         return findings;
     }
     let Ok(text) = std::str::from_utf8(raw) else {
-        findings.push(finding(rule, Status::Fail, "Source text is not valid UTF-8", ev(&[path])));
+        findings.push(finding(
+            rule,
+            Status::Fail,
+            "Source text is not valid UTF-8",
+            ev(&[path]),
+        ));
         return findings;
     };
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let line_count = text.split('\n').count().saturating_sub(if text.ends_with('\n') { 1 } else { 0 });
+    let line_count = text
+        .split('\n')
+        .count()
+        .saturating_sub(if text.ends_with('\n') { 1 } else { 0 });
     let line_count = if text.is_empty() { 0 } else { line_count };
     if end_line > line_count as i64 {
-        findings.push(finding(rule, Status::Fail, "Span exceeds actual source line count", ev(&[path])));
+        findings.push(finding(
+            rule,
+            Status::Fail,
+            "Span exceeds actual source line count",
+            ev(&[path]),
+        ));
     }
     if let Some(end) = end_page {
         if !text.contains('\u{c}') {
@@ -387,7 +447,12 @@ pub fn check_span_source(
                 ev(&[path]),
             ));
         } else if end > text.matches('\u{c}').count() as i64 + 1 {
-            findings.push(finding(rule, Status::Fail, "Span exceeds explicit source page breaks", ev(&[path])));
+            findings.push(finding(
+                rule,
+                Status::Fail,
+                "Span exceeds explicit source page breaks",
+                ev(&[path]),
+            ));
         }
     }
     findings
@@ -399,13 +464,18 @@ pub fn check_ranges(candidate: Option<&Value>, context: Option<&DecisionContext>
         if candidate.get("artifact_id").is_some() {
             let errors = KernelSchemas::shared().validate(candidate, "artifact-envelope", None);
             return if errors.is_empty() {
-                vec![finding(rule, Status::Pass, "Closed envelope has no optional ranges", Vec::new())]
+                vec![finding(
+                    rule,
+                    Status::Pass,
+                    "Closed envelope has no optional ranges",
+                    Vec::new(),
+                )]
             } else {
                 vec![finding(
                     rule,
                     Status::Fail,
                     "Envelope is not closed",
-                    errors.into_iter().take(12).collect(),
+                    errors,
                 )]
             };
         }
@@ -436,16 +506,31 @@ pub fn check_ranges(candidate: Option<&Value>, context: Option<&DecisionContext>
     }
     let script_revision = &candidate["script_revision"];
     if !scenes_arr.is_empty() && script_revision.is_null() {
-        findings.push(finding(rule, Status::Blocked, "Scene source requires exact script revision", Vec::new()));
+        findings.push(finding(
+            rule,
+            Status::Blocked,
+            "Scene source requires exact script revision",
+            Vec::new(),
+        ));
     } else if !script_revision.is_null() {
         let resolved = context
             .filter(|c| c.graph_complete())
-            .and_then(|c| c.resolve_revision(script_revision));
+            .and_then(|c| c.revision(script_revision));
         match resolved {
-            None => findings.push(finding(rule, Status::Blocked, "Exact referenced script is unresolved", Vec::new())),
+            None => findings.push(finding(
+                rule,
+                Status::Blocked,
+                "Exact referenced script is unresolved",
+                Vec::new(),
+            )),
             Some(script) => {
                 if str_of(&script["kind"]) != "script" || script["format"] != candidate["format"] {
-                    findings.push(finding(rule, Status::Fail, "Script reference has wrong kind or format", Vec::new()));
+                    findings.push(finding(
+                        rule,
+                        Status::Fail,
+                        "Script reference has wrong kind or format",
+                        Vec::new(),
+                    ));
                 }
             }
         }
@@ -455,14 +540,25 @@ pub fn check_ranges(candidate: Option<&Value>, context: Option<&DecisionContext>
         if map.contains_key("start_line") && map.contains_key("end_line") {
             findings.extend(check_span_source(node, candidate, context, rule));
         }
-        if ["story_day_ids", "scene_ids", "shot_ids", "start_page", "end_page"]
-            .iter()
-            .all(|key| map.contains_key(*key))
+        if [
+            "story_day_ids",
+            "scene_ids",
+            "shot_ids",
+            "start_page",
+            "end_page",
+        ]
+        .iter()
+        .all(|key| map.contains_key(*key))
         {
             let start = node["start_page"].as_i64();
             let end = node["end_page"].as_i64();
             if start.is_some() != end.is_some() || start.zip(end).is_some_and(|(s, e)| s > e) {
-                findings.push(finding(rule, Status::Fail, "Phase page bounds are unmatched or reversed", ev(&[&path])));
+                findings.push(finding(
+                    rule,
+                    Status::Fail,
+                    "Phase page bounds are unmatched or reversed",
+                    ev(&[&path]),
+                ));
             }
             let scene_ids: Vec<&str> = node["scene_ids"]
                 .as_array()
@@ -470,12 +566,21 @@ pub fn check_ranges(candidate: Option<&Value>, context: Option<&DecisionContext>
                 .iter()
                 .map(str_of)
                 .collect();
-            let actual: Vec<Option<&Value>> = scene_ids.iter().map(|id| scenes.get(id).copied()).collect();
+            let actual: Vec<Option<&Value>> =
+                scene_ids.iter().map(|id| scenes.get(id).copied()).collect();
             if actual.iter().any(|item| item.is_none()) {
-                findings.push(finding(rule, Status::Fail, "Phase range has an undeclared scene", ev(&[&path])));
+                findings.push(finding(
+                    rule,
+                    Status::Fail,
+                    "Phase range has an undeclared scene",
+                    ev(&[&path]),
+                ));
             } else {
                 let rows: Vec<&Value> = actual.into_iter().flatten().collect();
-                let row_days: BTreeSet<&str> = rows.iter().map(|row| str_of(&row["story_day_id"])).collect();
+                let row_days: BTreeSet<&str> = rows
+                    .iter()
+                    .map(|row| str_of(&row["story_day_id"]))
+                    .collect();
                 let declared_days: BTreeSet<&str> = node["story_day_ids"]
                     .as_array()
                     .unwrap_or(&empty)
@@ -483,7 +588,12 @@ pub fn check_ranges(candidate: Option<&Value>, context: Option<&DecisionContext>
                     .map(str_of)
                     .collect();
                 if declared_days != row_days {
-                    findings.push(finding(rule, Status::Fail, "Phase range story days do not exactly cover its scenes", ev(&[&path])));
+                    findings.push(finding(
+                        rule,
+                        Status::Fail,
+                        "Phase range story days do not exactly cover its scenes",
+                        ev(&[&path]),
+                    ));
                 }
                 let row_shots: BTreeSet<&str> = rows
                     .iter()
@@ -497,18 +607,36 @@ pub fn check_ranges(candidate: Option<&Value>, context: Option<&DecisionContext>
                     .map(str_of)
                     .collect();
                 if !phase_shots.is_subset(&row_shots) {
-                    findings.push(finding(rule, Status::Fail, "Phase range shots cross scene scope", ev(&[&path])));
+                    findings.push(finding(
+                        rule,
+                        Status::Fail,
+                        "Phase range shots cross scene scope",
+                        ev(&[&path]),
+                    ));
                 }
             }
         }
         if map.contains_key("age_range") {
             let age = &node["age_range"];
             if as_i64(&age["minimum"]) > as_i64(&age["maximum"]) {
-                findings.push(finding(rule, Status::Fail, "Casting age range is reversed", ev(&[&path])));
+                findings.push(finding(
+                    rule,
+                    Status::Fail,
+                    "Casting age range is reversed",
+                    ev(&[&path]),
+                ));
             }
         }
-        if map.contains_key("frames") && map.contains_key("frame_rate") && rational_duration(node).is_err() {
-            findings.push(finding(rule, Status::Fail, "Invalid exact frame duration", ev(&[&path])));
+        if map.contains_key("frames")
+            && map.contains_key("frame_rate")
+            && rational_duration(node).is_err()
+        {
+            findings.push(finding(
+                rule,
+                Status::Fail,
+                "Invalid exact frame duration",
+                ev(&[&path]),
+            ));
         }
         if node["drop_frame"].as_bool() == Some(true) {
             let rate = &node["duration"]["frame_rate"];
@@ -521,7 +649,12 @@ pub fn check_ranges(candidate: Option<&Value>, context: Option<&DecisionContext>
                     || value == Rational::new(60000, 1001).unwrap()
             });
             if !supported {
-                findings.push(finding(rule, Status::Fail, "Unsupported drop-frame rate", ev(&[&path])));
+                findings.push(finding(
+                    rule,
+                    Status::Fail,
+                    "Unsupported drop-frame rate",
+                    ev(&[&path]),
+                ));
             }
         }
     }
@@ -529,14 +662,19 @@ pub fn check_ranges(candidate: Option<&Value>, context: Option<&DecisionContext>
         if script_revision.is_null() {
             None
         } else {
-            c.resolve_revision(script_revision)
+            c.revision(script_revision)
         }
     });
     for scene in scenes_arr {
         let sid = str_of(&scene["scene_id"]);
         let span = &scene["script_span"];
         if str_of(&span["scene_id"]) != sid {
-            findings.push(finding(rule, Status::Fail, "Scene span must bind its exact scene", ev(&[sid])));
+            findings.push(finding(
+                rule,
+                Status::Fail,
+                "Scene span must bind its exact scene",
+                ev(&[sid]),
+            ));
         }
         if let Some(script) = &script {
             if str_of(&span["path"]) != str_of(&script["content_path"]) {

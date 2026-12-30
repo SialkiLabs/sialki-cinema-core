@@ -1035,7 +1035,7 @@ fn evaluate_exception(
         "change_request",
         None,
     )?;
-    let text = std::str::from_utf8(&raw)
+    let text = std::str::from_utf8(raw)
         .map_err(|_| EvidenceError::InvalidValue("Disposition bytes are not UTF-8".to_string()))?;
     let record = parse_ijson(text).map_err(EvidenceError::InvalidValue)?;
     let mismatch = ["rule", "scope_ref", "subject_id", "reason"]
@@ -1455,7 +1455,7 @@ fn next_char_boundary(text: &str, byte_index: usize) -> usize {
 type MaskCandidate = (usize, Reverse<usize>, usize, usize);
 type LoadedNarrative<'a> = (
     ScriptSpans,
-    Value,
+    &'a Value,
     Value,
     BTreeMap<String, String>,
     &'a DecisionContext,
@@ -1702,7 +1702,10 @@ pub fn sample_voice(
             .mask_with_budget(str_of(&principal["profile"]), &mut used_steps)
             .ok()?;
         let mut candidates: Vec<(Value, String)> = Vec::new();
-        for line in lines.iter().filter(|line| line["speaker"] == principal["speaker"]) {
+        for line in lines
+            .iter()
+            .filter(|line| line["speaker"] == principal["speaker"])
+        {
             let identity = str_of(&line["id"]);
             let Some(source) = dialogue.get(identity).filter(|source| !source.is_empty()) else {
                 continue;
@@ -1755,20 +1758,22 @@ fn voice_lock_signers(
     context: &DecisionContext,
 ) -> BTreeMap<String, BTreeSet<String>> {
     let mut signers: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    for identity in envelope["approval_refs"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-    {
+    let mut work = super::evaluation::Evaluation::new();
+    for identity in envelope["approval_refs"].as_array().into_iter().flatten() {
+        if work.charge().is_err() {
+            return BTreeMap::new();
+        }
+        let Some(identity) = identity.as_str() else {
+            continue;
+        };
         let approval = context
-            .record(identity)
+            .record_ref(identity)
             .filter(|approval| approval["approval_type"] == json!("story_contract_lock"));
         let Some(approval) = approval else {
             continue;
         };
         let checks =
-            check_human_approval(Some(&approval), Some(reference), None, Some(context), None);
+            check_human_approval(Some(approval), Some(reference), None, Some(context), None);
         if checks.is_empty() || checks.iter().any(|check| check.status != GateStatus::Pass) {
             continue;
         }
@@ -1776,12 +1781,13 @@ fn voice_lock_signers(
         let keys = signers
             .entry(str_of(&human["human_id"]).to_string())
             .or_default();
-        for evidence_id in approval["evidence_refs"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-        {
+        for evidence_id in approval["evidence_refs"].as_array().into_iter().flatten() {
+            if work.charge().is_err() {
+                return BTreeMap::new();
+            }
+            let Some(evidence_id) = evidence_id.as_str() else {
+                continue;
+            };
             let checks = check_authenticated_human(
                 Some(human),
                 &[evidence_id.to_string()],
@@ -1797,7 +1803,7 @@ fn voice_lock_signers(
             {
                 if let Some(key) = proof
                     .and_then(|proof| {
-                        proof.record()["details"]["signer_key_id"]
+                        proof.record_ref()["details"]["signer_key_id"]
                             .as_str()
                             .map(str::to_string)
                     })
@@ -1816,7 +1822,8 @@ fn voice_custody_proven(spec: &Value, contract: &Value, context: &DecisionContex
     if custodian.is_null() {
         return false;
     }
-    for (identity, proof) in context.trusted_evidence() {
+    for (identity, proof) in context.trusted_evidence_slice() {
+        let proof = proof.record_ref();
         if proof["kind"] != json!("human_authentication") || proof["subject"] != *contract {
             continue;
         }
@@ -1832,7 +1839,7 @@ fn voice_custody_proven(spec: &Value, contract: &Value, context: &DecisionContex
         });
         let checks = check_authenticated_human(
             Some(&human),
-            &[identity],
+            std::slice::from_ref(identity),
             contract,
             Some(context),
             "I-04",
@@ -1902,16 +1909,16 @@ fn voice(
     excluded_keys.insert(str_of(&custodian["signer_key_id"]).to_string());
 
     let mut reviews = Vec::new();
-    for (_, envelope) in context.records() {
+    for (_, envelope) in context.indexed_records_slice() {
         if envelope["kind"] != json!("review")
             || envelope["media_type"] != json!("application/json")
         {
             continue;
         }
-        let Some(reference) = revision_pointer(&envelope) else {
+        let Some(reference) = revision_pointer(envelope) else {
             continue;
         };
-        let Some(record) = context.content_record(&reference) else {
+        let Some(record) = context.content_record_shared(&reference) else {
             continue;
         };
         if record["sample_sha256"] != json!(digest)
@@ -1940,7 +1947,7 @@ fn voice(
             None,
         );
         if proof.is_some_and(|proof| {
-            proof.record()["details"]["signer_key_id"] == record["reader_key_id"]
+            proof.record_ref()["details"]["signer_key_id"] == record["reader_key_id"]
         }) && !authenticated.is_empty()
             && authenticated
                 .iter()
@@ -2035,9 +2042,8 @@ pub fn check_narrative(data: &Value, context: Option<&DecisionContext>) -> Vec<F
                 )
             })
             .collect();
-        let text = std::str::from_utf8(&raw).map_err(|_| {
-            EvidenceError::InvalidValue("Contract bytes are not UTF-8".to_string())
-        })?;
+        let text = std::str::from_utf8(raw)
+            .map_err(|_| EvidenceError::InvalidValue("Contract bytes are not UTF-8".to_string()))?;
         let contract = parse_ijson(text).map_err(EvidenceError::InvalidValue)?;
         let locked = contract.get("narrative").cloned();
         let locked = match locked {
@@ -2201,7 +2207,7 @@ pub fn check_narrative(data: &Value, context: Option<&DecisionContext>) -> Vec<F
     findings.push(voice(
         data,
         &locked,
-        &contract_envelope,
+        contract_envelope,
         &dialogue,
         &script_names,
         context,
@@ -2289,7 +2295,11 @@ mod voice_mask_tests {
             assert_eq!(once, expected, "first pass for {form:?}");
             assert_eq!(twice, expected, "second pass for {form:?}");
             assert_eq!(name(form), expected, "name single pass for {form:?}");
-            assert_eq!(name(&name(form)), expected, "name repeated pass for {form:?}");
+            assert_eq!(
+                name(&name(form)),
+                expected,
+                "name repeated pass for {form:?}"
+            );
             let folded = fold_with_spans(&format!("X{form}la"));
             assert_eq!(folded.text, format!("x{expected}la"), "folded {form:?}");
             let expected_end = 1 + form.len();
@@ -2302,7 +2312,11 @@ mod voice_mask_tests {
             );
         }
         let mask = VoiceMask::new(&["\u{0130}\u{0327}la".to_string()]).expect("valid alias");
-        for form in ["\u{0130}\u{0327}la", "i\u{0327}\u{0307}la", "i\u{0307}\u{0327}la"] {
+        for form in [
+            "\u{0130}\u{0327}la",
+            "i\u{0327}\u{0307}la",
+            "i\u{0307}\u{0327}la",
+        ] {
             let sample = format!("Say {form} now.");
             assert_eq!(mask.mask(&sample).as_deref(), Ok("Say […] now."));
             let mut steps = 0usize;

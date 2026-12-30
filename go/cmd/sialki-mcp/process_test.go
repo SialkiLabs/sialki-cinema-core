@@ -144,7 +144,7 @@ func TestMCPProcesses(t *testing.T) {
 	if err := os.Remove(contextFile); err != nil {
 		t.Fatal(err)
 	}
-	for _, deferred := range []string{"dispatch_gate", "production_plan_gate", "closure_gate"} {
+	for _, deferred := range []string{"dispatch_gate", "dispatch"} {
 		owner.call("cinema_gate_validate", &pb.GateValidateRequest{ProjectId: processProject, DraftId: draft.GetDraftId(),
 			Gate: deferred}, &gate)
 		assertGate(t, gate.GetGateReport(), 3, deferred, "")

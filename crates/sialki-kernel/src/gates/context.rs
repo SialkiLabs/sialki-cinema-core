@@ -49,6 +49,28 @@ pub struct DecisionTime {
 }
 
 impl DecisionTime {
+    pub(super) fn offset_minutes(self, minutes: i64) -> Option<Self> {
+        let date = time::Date::from_calendar_date(
+            self.year as i32,
+            time::Month::try_from(self.month as u8).ok()?,
+            self.day as u8,
+        )
+        .ok()?;
+        let utc = date
+            .with_hms_micro(
+                self.hour as u8,
+                self.minute as u8,
+                self.second as u8,
+                self.micro,
+            )
+            .ok()?
+            .assume_utc();
+        let result = utc.checked_add(time::Duration::seconds(minutes.checked_mul(60)?))?;
+        (1..=9999)
+            .contains(&result.year())
+            .then(|| Self::from_utc(result))
+    }
+
     pub(crate) fn from_utc(now: time::OffsetDateTime) -> Self {
         Self {
             year: u32::try_from(now.year()).unwrap_or(0),
@@ -71,9 +93,8 @@ fn decision_time_pattern() -> &'static regex::Regex {
 }
 
 pub fn decision_time(value: &str) -> Result<DecisionTime, String> {
-    let invalid = || {
-        "Decision timestamps require UTC-Z and at most six fractional digits".to_string()
-    };
+    let invalid =
+        || "Decision timestamps require UTC-Z and at most six fractional digits".to_string();
     if !decision_time_pattern().is_match(value) {
         return Err(invalid());
     }
@@ -97,13 +118,7 @@ pub fn decision_time(value: &str) -> Result<DecisionTime, String> {
         2 => 28,
         _ => 0,
     };
-    if year < 1
-        || day < 1
-        || day > month_days
-        || hour > 23
-        || minute > 59
-        || second > 59
-    {
+    if year < 1 || day < 1 || day > month_days || hour > 23 || minute > 59 || second > 59 {
         return Err(invalid());
     }
     let micro = format!("{fraction:0<6}")
@@ -128,8 +143,8 @@ thread_local! {
 }
 
 fn json_object(raw: &[u8]) -> Result<Value, String> {
-    let text = std::str::from_utf8(raw)
-        .map_err(|_| "Indexed records must be UTF-8 JSON".to_string())?;
+    let text =
+        std::str::from_utf8(raw).map_err(|_| "Indexed records must be UTF-8 JSON".to_string())?;
     #[cfg(test)]
     RECORD_DECODES.with_borrow_mut(|decodes| {
         if let Some(decodes) = decodes {
@@ -214,11 +229,7 @@ fn insert_record_location(
         .or_insert(location);
 }
 
-fn index_record(
-    index: &mut BTreeMap<String, RecordLocation>,
-    record_index: usize,
-    record: &Value,
-) {
+fn index_record(index: &mut BTreeMap<String, RecordLocation>, record_index: usize, record: &Value) {
     let mut seen = [""; ID_KEYS.len() + 1];
     let mut seen_len = 0usize;
     for key in std::iter::once("artifact_id").chain(ID_KEYS) {
@@ -352,11 +363,15 @@ impl DecisionContext {
 
     pub fn content_bytes(&self, pointer: &Value) -> Option<&[u8]> {
         let envelope = self.revision(pointer)?;
-        self.contained_content.get(envelope["content_path"].as_str()?).map(Vec::as_slice)
+        self.contained_content
+            .get(envelope["content_path"].as_str()?)
+            .map(Vec::as_slice)
     }
 
     pub(crate) fn matches_content_path(&self, pointer: &Value, path: &str) -> bool {
-        self.revision(pointer).and_then(|record| record["content_path"].as_str()) == Some(path)
+        self.revision(pointer)
+            .and_then(|record| record["content_path"].as_str())
+            == Some(path)
             && self.contained_content.contains_key(path)
     }
 
@@ -370,10 +385,11 @@ impl DecisionContext {
 
     pub fn content_record_shared(&self, pointer: &Value) -> Option<Arc<Value>> {
         let path = self.revision(pointer)?["content_path"].as_str()?;
-        self.contained_json
-            .get(path)
-            .map(Arc::clone)
-            .or_else(|| json_object(self.contained_content.get(path)?).ok().map(Arc::new))
+        self.contained_json.get(path).map(Arc::clone).or_else(|| {
+            json_object(self.contained_content.get(path)?)
+                .ok()
+                .map(Arc::new)
+        })
     }
 }
 
@@ -383,19 +399,13 @@ fn tag_schema(tag: &str) -> Option<(&'static str, Option<&'static str>)> {
         "right" => Some(("approval-and-rights", Some("right"))),
         "tombstone" => Some(("approval-and-rights", Some("tombstone"))),
         "runtime_evidence" => Some(("work-journal", Some("runtime_evidence"))),
-        "fact_check_disposition" => {
-            Some(("approval-and-rights", Some("fact_check_disposition")))
-        }
+        "fact_check_disposition" => Some(("approval-and-rights", Some("fact_check_disposition"))),
         "participant_safety_review" => {
             Some(("approval-and-rights", Some("participant_safety_review")))
         }
         "drift_audit" => Some(("production-bible", Some("drift_audit_manifest"))),
-        "audio_certification" => {
-            Some(("production-bible", Some("audio_certification_record")))
-        }
-        "generation_request" => {
-            Some(("production-bible", Some("three_layer_generation_request")))
-        }
+        "audio_certification" => Some(("production-bible", Some("audio_certification_record"))),
+        "generation_request" => Some(("production-bible", Some("three_layer_generation_request"))),
         "blind_packet" => Some(("blind-critic-packet", Some("packet"))),
         "blind_review" => Some(("blind-critic-packet", Some("review"))),
         _ => None,
@@ -451,7 +461,11 @@ pub fn load_decision_context(
         if !installation_root.real_path().join(path).exists() {
             return Ok(None);
         }
-        Ok(Some(read_contained_bytes(path, installation_root, MAX_CONTAINED_BYTES)?))
+        Ok(Some(read_contained_bytes(
+            path,
+            installation_root,
+            MAX_CONTAINED_BYTES,
+        )?))
     })
 }
 
@@ -460,7 +474,11 @@ pub(crate) fn load_private_context(
     private: &crate::state::PrivateState,
 ) -> Result<Option<DecisionContext>, ContainmentError> {
     load_context(root, None, || {
-        private.read_private(Path::new(crate::state::TRUST_INDEX_FILE), MAX_CONTAINED_BYTES)
+        private
+            .read_private(
+                Path::new(crate::state::TRUST_INDEX_FILE),
+                MAX_CONTAINED_BYTES,
+            )
             .map_err(|_| AdmitError::Invalid)
     })
 }
@@ -470,14 +488,19 @@ fn load_context(
     context_path: Option<&Path>,
     trust: impl FnOnce() -> Result<Option<Vec<u8>>, AdmitError>,
 ) -> Result<Option<DecisionContext>, ContainmentError> {
-    let default_path = root.root_path().join(".cinema-council").join("context.json");
+    let default_path = root
+        .root_path()
+        .join(".cinema-council")
+        .join("context.json");
     let path = context_path.unwrap_or(&default_path);
     match path.symlink_metadata() {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(_) => return Err(ContainmentError::new(
-            "Runtime context path could not be inspected",
-            "CONTEXT_INVALID",
-        )),
+        Err(_) => {
+            return Err(ContainmentError::new(
+                "Runtime context path could not be inspected",
+                "CONTEXT_INVALID",
+            ))
+        }
         Ok(_) => {}
     }
     match trust().and_then(|raw| admit(root, path, raw.as_deref())) {
@@ -495,7 +518,10 @@ fn admit(
     path: &Path,
     trust: Option<&[u8]>,
 ) -> Result<DecisionContext, AdmitError> {
-    let trust = trust.map(json_object).transpose().map_err(|_| AdmitError::Invalid)?
+    let trust = trust
+        .map(json_object)
+        .transpose()
+        .map_err(|_| AdmitError::Invalid)?
         .unwrap_or_else(|| json!({"schema_version": "1.1.0", "evidence": [], "contexts": []}));
     let schemas = KernelSchemas::load().map_err(|_| AdmitError::Invalid)?;
     if !schemas.validate_value(&trust, &trust_schema()).is_empty() {
@@ -504,7 +530,7 @@ fn admit(
     let raw_context = read_contained_bytes(path, root, MAX_CONTAINED_BYTES)?;
     let mut data = json_object(&raw_context).map_err(|_| AdmitError::Invalid)?;
     if !schemas
-        .validate(&data, "work-journal", Some("decision_context"))
+        .validate_bounded(&data, "work-journal", Some("decision_context"), 1)
         .is_empty()
         || data["project_id"].as_str() != Some(root.project_id())
     {
@@ -552,7 +578,10 @@ fn admit(
         } else {
             return Err(AdmitError::Invalid);
         };
-        if !schemas.validate(&record, schema_name, definition).is_empty() {
+        if !schemas
+            .validate_bounded(&record, schema_name, definition, 1)
+            .is_empty()
+        {
             return Err(AdmitError::Invalid);
         }
         total_bytes += raw.len();
@@ -583,7 +612,7 @@ fn admit(
                 {
                     if payload["project_id"].as_str() != Some(root.project_id())
                         || !schemas
-                            .validate(payload, payload_schema, payload_definition)
+                            .validate_bounded(payload, payload_schema, payload_definition, 1)
                             .is_empty()
                     {
                         return Err(AdmitError::Invalid);
@@ -631,9 +660,8 @@ fn admit(
             {
                 return Err(AdmitError::Invalid);
             }
-            let checked =
-                decision_time(record["checked_at"].as_str().ok_or(AdmitError::Invalid)?)
-                    .map_err(|_| AdmitError::Invalid)?;
+            let checked = decision_time(record["checked_at"].as_str().ok_or(AdmitError::Invalid)?)
+                .map_err(|_| AdmitError::Invalid)?;
             if checked > at {
                 return Err(AdmitError::Invalid);
             }
@@ -654,7 +682,10 @@ fn admit(
                 .contains(&pin)
             {
                 admitted.push((
-                    record["evidence_id"].as_str().ok_or(AdmitError::Invalid)?.to_string(),
+                    record["evidence_id"]
+                        .as_str()
+                        .ok_or(AdmitError::Invalid)?
+                        .to_string(),
                     TrustedEvidence {
                         canonical_bytes: canonical.into_bytes(),
                         raw_sha256,
@@ -819,7 +850,11 @@ mod tests {
             "CLM-COLLIDE",
         ] {
             let expected = scan_record_linear(&context, id);
-            assert_eq!(context.record_ref(id), expected.as_ref(), "record_ref mismatch for {id}");
+            assert_eq!(
+                context.record_ref(id),
+                expected.as_ref(),
+                "record_ref mismatch for {id}"
+            );
             assert_eq!(context.record(id), expected, "record mismatch for {id}");
         }
 
@@ -853,7 +888,10 @@ mod tests {
 
         let admitted = context.trusted_evidence_ref("EVD-01").unwrap();
         assert_eq!(admitted.record_ref(), &evd_unique);
-        assert!(std::ptr::eq(admitted, &context.trusted_evidence_slice()[0].1));
+        assert!(std::ptr::eq(
+            admitted,
+            &context.trusted_evidence_slice()[0].1
+        ));
         assert!(std::ptr::eq(context.evidence("EVD-01").unwrap(), admitted));
         assert!(context.trusted_evidence_ref("EVD-404").is_none());
         assert!(context.evidence("EVD-404").is_none());

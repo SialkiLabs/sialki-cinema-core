@@ -11,6 +11,31 @@ use std::collections::BTreeSet;
 pub(super) const MAX_DRAFT_BYTES: usize = 4 * 1024 * 1024;
 const MAX_TTL: u32 = 300;
 
+pub(super) fn normalize_gate(name: &str) -> String {
+    match name.trim().to_ascii_lowercase().as_str() {
+        "production plan" | "production_plan_gate" => "production_plan".into(),
+        "closure_gate" => "closure".into(),
+        other => other.into(),
+    }
+}
+
+fn project_report(checks: Vec<Finding>) -> Vec<Finding> {
+    checks
+        .into_iter()
+        .map(|row| Finding {
+            rule: row.rule,
+            status: row.status,
+            evidence: Vec::new(),
+            message: match row.status {
+                Status::Pass => "Verified",
+                Status::Fail => "Validation failed",
+                _ => "Independent evidence is missing, ambiguous or exceeds the work limit",
+            }
+            .into(),
+        })
+        .collect()
+}
+
 fn session_close_committed(replay: &ReplayState, session: &str) -> bool {
     replay.records.iter().rev().any(|record| {
         let payload = record.payload();
@@ -382,8 +407,11 @@ impl Service {
         req: GateValidateRequest,
         token: Option<&SeatTokenClaims>,
     ) -> Outcome<Reply> {
-        let gate = req.gate.trim().to_ascii_lowercase();
-        let live = matches!(gate.as_str(), "i-01" | "i-03" | "voice-01");
+        let gate = normalize_gate(&req.gate);
+        let live = matches!(
+            gate.as_str(),
+            "i-01" | "i-03" | "voice-01" | "production_plan" | "closure"
+        );
         if live && !self.sessions.contains_key(&req.project_id) {
             return Err(denied());
         }
@@ -394,16 +422,10 @@ impl Service {
                     .map_err(|_| storage())?
                     .checks
             }
-            "i-01" | "i-03" | "voice-01" => {
+            "i-01" | "i-03" | "voice-01" | "production_plan" | "closure" => {
                 self.evaluate_live_gate(&req, &gate, &kind, &sha, &bytes)
             }
-            "dispatch_gate"
-            | "dispatch"
-            | "production plan"
-            | "production_plan"
-            | "production_plan_gate"
-            | "closure"
-            | "closure_gate" => {
+            "dispatch_gate" | "dispatch" => {
                 vec![blocked(
                     &req.gate,
                     "The requested gate has no admitted evaluator",
@@ -432,6 +454,8 @@ impl Service {
         let rule = match gate {
             "i-01" => "I-01",
             "i-03" => "I-03",
+            "production_plan" => "PROD-01",
+            "closure" => "I-16",
             _ => "VOICE-01",
         };
         let context = match self.admitted_context(&req.project_id) {
@@ -472,6 +496,7 @@ impl Service {
                         context.content_bytes(&reference) == Some(draft_bytes)
                     })
             })
+            .take(2)
             .collect();
         if candidates.len() != 1 {
             return vec![blocked(
@@ -496,6 +521,13 @@ impl Service {
                     .unwrap_or(&[]),
                 Some(&context),
             ),
+            "production_plan" => project_report(
+                crate::gates::production_plan::check_production_plan(&script_reference, &context),
+            ),
+            "closure" => project_report(crate::gates::closure::check_closure(
+                &script_reference,
+                &context,
+            )),
             _ => self.evaluate_voice(&context, &script_reference),
         }
     }

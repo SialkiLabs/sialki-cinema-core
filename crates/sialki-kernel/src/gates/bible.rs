@@ -20,10 +20,24 @@ use crate::gates::timing::check_timing_and_closure;
 type GateCheck = fn(Option<&Value>, Option<&DecisionContext>) -> Vec<Finding>;
 
 const PHYSICAL_DEPARTMENTS: &[&str] = &[
-    "production", "script", "camera", "lighting", "sound", "art", "costume", "safety", "legal",
+    "production",
+    "script",
+    "camera",
+    "lighting",
+    "sound",
+    "art",
+    "costume",
+    "safety",
+    "legal",
 ];
 const AI_DEPARTMENTS: &[&str] = &[
-    "production", "script", "visual_canon", "generation", "sound", "rights", "delivery",
+    "production",
+    "script",
+    "visual_canon",
+    "generation",
+    "sound",
+    "rights",
+    "delivery",
 ];
 
 fn str_of(value: &Value, key: &str) -> String {
@@ -37,16 +51,19 @@ fn array<'a>(value: &'a Value, key: &str) -> &'a [Value] {
 fn scope_request(project_id: &str, context: Option<&DecisionContext>) -> RightsRequest {
     let mut request = RightsRequest::new(project_id);
     if let Some(context) = context {
-        let data = context.data();
-        request.requested_purpose = str_of(&data, "requested_purpose");
-        request.requested_medium = str_of(&data, "requested_medium");
-        request.requested_provider = str_of(&data, "requested_provider");
+        let data = context.data_ref();
+        request.requested_purpose = str_of(data, "requested_purpose");
+        request.requested_medium = str_of(data, "requested_medium");
+        request.requested_provider = str_of(data, "requested_provider");
         request.requested_territory = data["requested_territory"].as_str().map(String::from);
     }
     request
 }
 
-pub fn check_bible_readiness(bible: Option<&Value>, context: Option<&DecisionContext>) -> Vec<Finding> {
+pub fn check_bible_readiness(
+    bible: Option<&Value>,
+    context: Option<&DecisionContext>,
+) -> Vec<Finding> {
     let rule = "I-14";
     let errors = closed_bible(bible, rule);
     if !errors.is_empty() {
@@ -54,11 +71,21 @@ pub fn check_bible_readiness(bible: Option<&Value>, context: Option<&DecisionCon
     }
     let bible = bible.unwrap();
     if bible["status"].as_str() != Some("LOCKED") {
-        return vec![finding(rule, Status::Pass, "Closed developmental/review Bible is not a certificate of locked production readiness", vec![str_of(bible, "status")])];
+        return vec![finding(
+            rule,
+            Status::Pass,
+            "Closed developmental/review Bible is not a certificate of locked production readiness",
+            vec![str_of(bible, "status")],
+        )];
     }
     let mut findings: Vec<Finding> = Vec::new();
-    let checks: [GateCheck; 5] =
-        [check_ranges, check_causality, check_continuity, check_format_truth, check_timing_and_closure];
+    let checks: [GateCheck; 5] = [
+        check_ranges,
+        check_causality,
+        check_continuity,
+        check_format_truth,
+        check_timing_and_closure,
+    ];
     for check in checks {
         findings.extend(as_rule(rule, check(Some(bible), context)));
     }
@@ -72,42 +99,80 @@ pub fn check_bible_readiness(bible: Option<&Value>, context: Option<&DecisionCon
     };
     let subject = revision_pointer(&actual);
     if actual["project_id"] != bible["project_id"] {
-        findings.push(finding(rule, Status::Fail, "Bible envelope tenant mismatch", vec![]));
+        findings.push(finding(
+            rule,
+            Status::Fail,
+            "Bible envelope tenant mismatch",
+            vec![],
+        ));
     }
-    let mut approvals: Vec<Value> = Vec::new();
+    let mut approvals: Vec<&Value> = Vec::new();
     for identity in array(bible, "approval_ids") {
         let identity = identity.as_str().unwrap_or("");
-        match context.record(identity) {
-            None => findings.push(finding(rule, Status::Blocked, "Bible approval is not uniquely resolved", vec![identity.to_string()])),
+        match context.record_ref(identity) {
+            None => findings.push(finding(
+                rule,
+                Status::Blocked,
+                "Bible approval is not uniquely resolved",
+                vec![identity.to_string()],
+            )),
             Some(approval) => {
                 if approval["record_type"].as_str() != Some("approval") {
-                    findings.push(finding(rule, Status::Fail, "Bible approval ID resolves to a wrong record kind", vec![identity.to_string()]));
+                    findings.push(finding(
+                        rule,
+                        Status::Fail,
+                        "Bible approval ID resolves to a wrong record kind",
+                        vec![identity.to_string()],
+                    ));
                 } else {
-                    findings.extend(as_rule(rule, check_human_approval(Some(&approval), None, None, Some(context), None)));
+                    findings.extend(as_rule(
+                        rule,
+                        check_human_approval(Some(approval), None, None, Some(context), None),
+                    ));
                     approvals.push(approval);
                 }
             }
         }
     }
-    let script = context.resolve_revision(&bible["script_revision"]);
+    let script = context.revision(&bible["script_revision"]);
     match script {
-        None => findings.push(finding(rule, Status::Blocked, "Locked Bible script content is unresolved", vec![])),
+        None => findings.push(finding(
+            rule,
+            Status::Blocked,
+            "Locked Bible script content is unresolved",
+            vec![],
+        )),
         Some(script) => {
             if script["kind"].as_str() != Some("script") || script["format"] != bible["format"] {
-                findings.push(finding(rule, Status::Fail, "Locked script kind or format is wrong", vec![]));
+                findings.push(finding(
+                    rule,
+                    Status::Fail,
+                    "Locked script kind or format is wrong",
+                    vec![],
+                ));
             }
         }
     }
-    let mut required: Vec<(&str, Vec<Value>)> = vec![("script_lock", vec![bible["script_revision"].clone()])];
+    let mut required: Vec<(&str, Vec<Value>)> =
+        vec![("script_lock", vec![bible["script_revision"].clone()])];
     let mut visuals: Vec<Value> = array(&actual, "dependencies")
         .iter()
         .filter(|edge| {
-            matches!(edge["edge"].as_str(), Some("CONTAINS") | Some("DERIVES_FROM") | Some("REFERENCES"))
-                && context.resolve_revision(&edge["target"]).map(|r| r["kind"].as_str() == Some("canon_asset")).unwrap_or(false)
+            matches!(
+                edge["edge"].as_str(),
+                Some("CONTAINS") | Some("DERIVES_FROM") | Some("REFERENCES")
+            ) && context
+                .revision(&edge["target"])
+                .map(|r| r["kind"].as_str() == Some("canon_asset"))
+                .unwrap_or(false)
         })
         .map(|edge| edge["target"].clone())
         .collect();
-    for ledger in [array(bible, "characters"), array(bible, "props"), array(bible, "locations")] {
+    for ledger in [
+        array(bible, "characters"),
+        array(bible, "props"),
+        array(bible, "locations"),
+    ] {
         for row in ledger {
             let mut anchors: Vec<Value> = if row.get("ai_turnaround_anchors").is_some() {
                 array(row, "ai_turnaround_anchors").to_vec()
@@ -136,7 +201,10 @@ pub fn check_bible_readiness(bible: Option<&Value>, context: Option<&DecisionCon
             required.push(("physical_safety_legal_clearance", vec![subject.clone()]));
         }
     }
-    let mut rights_ids: BTreeSet<String> = array(bible, "rights_record_ids").iter().filter_map(|v| v.as_str().map(String::from)).collect();
+    let mut rights_ids: BTreeSet<String> = array(bible, "rights_record_ids")
+        .iter()
+        .filter_map(|v| v.as_str().map(String::from))
+        .collect();
     for character in array(bible, "characters") {
         for value in array(character, "rights_record_ids") {
             rights_ids.insert(value.as_str().unwrap_or("").to_string());
@@ -153,20 +221,43 @@ pub fn check_bible_readiness(bible: Option<&Value>, context: Option<&DecisionCon
     rights_ids.remove("");
     if !rights_ids.is_empty() {
         for identity in &rights_ids {
-            let record = context.record(identity);
-            findings.extend(as_rule(rule, check_rights_clearance(record.as_ref(), &scope_request(&str_of(bible, "project_id"), Some(context)), Some(context))));
+            let record = context.record_ref(identity);
+            findings.extend(as_rule(
+                rule,
+                check_rights_clearance(
+                    record,
+                    &scope_request(&str_of(bible, "project_id"), Some(context)),
+                    Some(context),
+                ),
+            ));
         }
     }
     for (kind, subjects) in &required {
         for exact in subjects {
-            let matches: Vec<&Value> = approvals.iter().filter(|record| record["approval_type"].as_str() == Some(kind) && &record["subject"] == exact).collect();
+            let matches: Vec<&Value> = approvals
+                .iter()
+                .copied()
+                .filter(|record| {
+                    record["approval_type"].as_str() == Some(kind) && &record["subject"] == exact
+                })
+                .collect();
             if matches.is_empty() {
-                let wrong = approvals.iter().any(|record| record["approval_type"].as_str() == Some(kind));
+                let wrong = approvals
+                    .iter()
+                    .any(|record| record["approval_type"].as_str() == Some(kind));
                 let status = if wrong { Status::Fail } else { Status::Blocked };
-                findings.push(finding(rule, status, "Required lock is absent or covers a different exact revision", vec![kind.to_string(), str_of(exact, "artifact_id")]));
+                findings.push(finding(
+                    rule,
+                    status,
+                    "Required lock is absent or covers a different exact revision",
+                    vec![kind.to_string(), str_of(exact, "artifact_id")],
+                ));
             } else {
                 for record in matches {
-                    findings.extend(as_rule(rule, check_human_approval(Some(record), Some(exact), None, Some(context), None)));
+                    findings.extend(as_rule(
+                        rule,
+                        check_human_approval(Some(record), Some(exact), None, Some(context), None),
+                    ));
                 }
             }
         }
@@ -186,7 +277,8 @@ pub fn check_bible_readiness(bible: Option<&Value>, context: Option<&DecisionCon
         departments.insert("stage_management".to_string());
     }
     let mut admitted: BTreeSet<String> = BTreeSet::new();
-    for (_, record) in context.trusted_evidence() {
+    for (_, record) in context.trusted_evidence_slice() {
+        let record = record.record_ref();
         if record["kind"].as_str() == Some("department_review")
             && subject.as_ref() == Some(&record["subject"])
             && record["details"]["status"].as_str() == Some("APPROVED")
@@ -195,14 +287,27 @@ pub fn check_bible_readiness(bible: Option<&Value>, context: Option<&DecisionCon
         }
     }
     for missing in departments.difference(&admitted) {
-        findings.push(finding(rule, Status::Blocked, "Applicable department lacks independent exact-revision review", vec![missing.clone()]));
+        findings.push(finding(
+            rule,
+            Status::Blocked,
+            "Applicable department lacks independent exact-revision review",
+            vec![missing.clone()],
+        ));
     }
     if ai {
         for character in array(bible, "characters") {
-            let roles: BTreeSet<String> = array(character, "ai_turnaround_anchors").iter().map(|a| str_of(a, "role")).collect();
+            let roles: BTreeSet<String> = array(character, "ai_turnaround_anchors")
+                .iter()
+                .map(|a| str_of(a, "role"))
+                .collect();
             let needed = ["turnaround_front", "turnaround_profile", "turnaround_back"];
             if !needed.iter().all(|role| roles.contains(*role)) {
-                findings.push(finding(rule, Status::Blocked, "AI identity turnaround canon is incomplete", vec![str_of(character, "character_id")]));
+                findings.push(finding(
+                    rule,
+                    Status::Blocked,
+                    "AI identity turnaround canon is incomplete",
+                    vec![str_of(character, "character_id")],
+                ));
             }
         }
         for location in array(bible, "locations") {
@@ -210,17 +315,35 @@ pub fn check_bible_readiness(bible: Option<&Value>, context: Option<&DecisionCon
                 || array(&location["ai"], "lighting_anchors").is_empty()
                 || array(&location["ai"], "lighting_states").is_empty()
             {
-                findings.push(finding(rule, Status::Blocked, "AI environment/lighting dependencies are incomplete", vec![str_of(location, "location_id")]));
+                findings.push(finding(
+                    rule,
+                    Status::Blocked,
+                    "AI environment/lighting dependencies are incomplete",
+                    vec![str_of(location, "location_id")],
+                ));
             }
         }
         for prop in array(bible, "props") {
             if array(prop, "anchors").is_empty() {
-                findings.push(finding(rule, Status::Blocked, "AI prop lacks actual canon anchor", vec![str_of(prop, "prop_id")]));
+                findings.push(finding(
+                    rule,
+                    Status::Blocked,
+                    "AI prop lacks actual canon anchor",
+                    vec![str_of(prop, "prop_id")],
+                ));
             }
         }
         for garment in array(bible, "wardrobe") {
-            if array(garment, "phases").iter().any(|phase| array(phase, "anchors").is_empty()) {
-                findings.push(finding(rule, Status::Blocked, "AI wardrobe lacks actual phase anchors", vec![str_of(garment, "wardrobe_id")]));
+            if array(garment, "phases")
+                .iter()
+                .any(|phase| array(phase, "anchors").is_empty())
+            {
+                findings.push(finding(
+                    rule,
+                    Status::Blocked,
+                    "AI wardrobe lacks actual phase anchors",
+                    vec![str_of(garment, "wardrobe_id")],
+                ));
             }
         }
         if array(bible, "generation_requests").is_empty() {

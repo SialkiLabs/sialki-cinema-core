@@ -41,7 +41,7 @@ pub fn check_source_evidence(
     if rows.len() != 1 {
         let source = context
             .filter(|c| c.graph_complete())
-            .and_then(|c| c.record(identity));
+            .and_then(|c| c.record_ref(identity));
         let Some(source) = source.filter(|s| s.get("artifact_id").is_some()) else {
             return vec![finding(
                 rule,
@@ -62,9 +62,11 @@ pub fn check_source_evidence(
             )];
         }
         let has_bytes = context
-            .and_then(|c| revision_pointer(&source).and_then(|p| c.content_bytes(&p).map(|_| ())))
+            .and_then(|c| revision_pointer(source).and_then(|p| c.content_bytes(&p).map(|_| ())))
             .is_some();
-        let has_rights = source["rights_refs"].as_array().is_some_and(|r| !r.is_empty());
+        let has_rights = source["rights_refs"]
+            .as_array()
+            .is_some_and(|r| !r.is_empty());
         if !has_bytes || !has_rights {
             return vec![finding(
                 rule,
@@ -77,10 +79,10 @@ pub fn check_source_evidence(
         let request = borrowing_request(bible, context);
         let mut findings = Vec::new();
         for reference in source["rights_refs"].as_array().unwrap_or(&empty) {
-            let record = context.record(str_of(reference));
+            let record = context.record_ref(str_of(reference));
             findings.extend(as_rule(
                 rule,
-                check_rights_clearance(record.as_ref(), &request, Some(context)),
+                check_rights_clearance(record, &request, Some(context)),
             ));
         }
         return findings;
@@ -95,7 +97,7 @@ pub fn check_source_evidence(
         )];
     };
     let source_revision = &row["source_revision"];
-    let actual = context.resolve_revision(source_revision);
+    let actual = context.revision(source_revision);
     let has_bytes = context.content_bytes(source_revision).is_some();
     let Some(actual) = actual.filter(|_| has_bytes) else {
         return vec![finding(
@@ -105,8 +107,7 @@ pub fn check_source_evidence(
             ev(&[identity]),
         )];
     };
-    if actual["project_id"] != bible["project_id"]
-        || actual["content_path"] != row["span"]["path"]
+    if actual["project_id"] != bible["project_id"] || actual["content_path"] != row["span"]["path"]
     {
         return vec![finding(
             rule,
@@ -116,7 +117,7 @@ pub fn check_source_evidence(
         )];
     }
     let mut findings = check_span_source(&row["span"], bible, Some(context), rule);
-    let right = context.record(str_of(&row["rights_record_id"]));
+    let right = context.record_ref(str_of(&row["rights_record_id"]));
     if let Some(right) = &right {
         if right.get("subject") != Some(source_revision) {
             findings.push(finding(
@@ -130,13 +131,13 @@ pub fn check_source_evidence(
     let request = borrowing_request(bible, context);
     findings.extend(as_rule(
         rule,
-        check_rights_clearance(right.as_ref(), &request, Some(context)),
+        check_rights_clearance(right, &request, Some(context)),
     ));
     findings
 }
 
 fn borrowing_request(bible: &Value, context: &DecisionContext) -> RightsRequest {
-    let data = context.data();
+    let data = context.data_ref();
     let mut request = RightsRequest::new(str_of(&bible["project_id"]));
     request.requested_purpose = str_of(&data["requested_purpose"]).to_string();
     request.requested_medium = str_of(&data["requested_medium"]).to_string();
@@ -165,7 +166,12 @@ pub fn check_causality(bible: Option<&Value>, context: Option<&DecisionContext>)
         .map(|row| (str_of(&row["character_id"]), row))
         .collect();
     if scenes.len() != scenes_arr.len() || characters.len() != characters_arr.len() {
-        findings.push(finding(rule, Status::Fail, "Scene and character declarations must be unique", Vec::new()));
+        findings.push(finding(
+            rule,
+            Status::Fail,
+            "Scene and character declarations must be unique",
+            Vec::new(),
+        ));
     }
     let mut events: BTreeMap<String, (String, Value)> = BTreeMap::new();
     for timeline in bible["timelines"].as_array().unwrap_or(&empty) {
@@ -187,10 +193,20 @@ pub fn check_causality(bible: Option<&Value>, context: Option<&DecisionContext>)
         let relation = str_of(&edge["relation"]).to_string();
         let key = (source.clone(), target.clone(), relation);
         if !seen_edges.insert(key) {
-            findings.push(finding(rule, Status::Fail, "Duplicate causal relationship", ev(&[&source, &target])));
+            findings.push(finding(
+                rule,
+                Status::Fail,
+                "Duplicate causal relationship",
+                ev(&[&source, &target]),
+            ));
         }
         if !events.contains_key(&source) || !events.contains_key(&target) {
-            findings.push(finding(rule, Status::Fail, "Causal edge refers to undeclared event", ev(&[&source, &target])));
+            findings.push(finding(
+                rule,
+                Status::Fail,
+                "Causal edge refers to undeclared event",
+                ev(&[&source, &target]),
+            ));
             continue;
         }
         let (source_timeline, source_event) = &events[&source];
@@ -202,7 +218,9 @@ pub fn check_causality(bible: Option<&Value>, context: Option<&DecisionContext>)
                 "Cross-timeline causality needs a typed synchronization map",
                 ev(&[&source, &target]),
             ));
-        } else if as_i64(&source_event["chronological_order"]) >= as_i64(&target_event["chronological_order"]) {
+        } else if as_i64(&source_event["chronological_order"])
+            >= as_i64(&target_event["chronological_order"])
+        {
             findings.push(finding(
                 rule,
                 Status::Fail,
@@ -213,7 +231,12 @@ pub fn check_causality(bible: Option<&Value>, context: Option<&DecisionContext>)
         adjacency.get_mut(&source).unwrap().push(target.clone());
         *degree.get_mut(&target).unwrap() += 1;
         for identity in edge["evidence_ids"].as_array().unwrap_or(&empty) {
-            findings.extend(check_source_evidence(str_of(identity), bible, context, rule));
+            findings.extend(check_source_evidence(
+                str_of(identity),
+                bible,
+                context,
+                rule,
+            ));
         }
     }
     let mut ready: VecDeque<String> = degree
@@ -236,7 +259,12 @@ pub fn check_causality(bible: Option<&Value>, context: Option<&DecisionContext>)
         }
     }
     if visited != events.len() {
-        findings.push(finding(rule, Status::Fail, "Causal graph is cyclic", Vec::new()));
+        findings.push(finding(
+            rule,
+            Status::Fail,
+            "Causal graph is cyclic",
+            Vec::new(),
+        ));
     }
     if depth.values().any(|value| *value > MAX_CAUSAL_DEPTH) {
         findings.push(finding(
@@ -255,29 +283,54 @@ pub fn check_causality(bible: Option<&Value>, context: Option<&DecisionContext>)
             .map(str_of)
             .collect();
         if !scene_characters.is_subset(&characters.keys().copied().collect()) {
-            findings.push(finding(rule, Status::Fail, "Scene uses undeclared character", ev(&[str_of(&scene["scene_id"])])));
+            findings.push(finding(
+                rule,
+                Status::Fail,
+                "Scene uses undeclared character",
+                ev(&[str_of(&scene["scene_id"])]),
+            ));
         }
         for fact in scene["facts"].as_array().unwrap_or(&empty) {
             let fact_id = str_of(&fact["fact_id"]).to_string();
             if let Some(existing) = facts.get(&fact_id) {
                 if existing != fact {
-                    findings.push(finding(rule, Status::Fail, "Fact identity has conflicting canon declarations", ev(&[&fact_id])));
+                    findings.push(finding(
+                        rule,
+                        Status::Fail,
+                        "Fact identity has conflicting canon declarations",
+                        ev(&[&fact_id]),
+                    ));
                 }
             }
             facts.insert(fact_id.clone(), fact.clone());
             if str_of(&fact["truth_basis"]) != "FICTION_CANON" {
                 let evidence_ids = fact["evidence_ids"].as_array().unwrap_or(&empty);
                 if evidence_ids.is_empty() {
-                    findings.push(finding(rule, Status::Blocked, "Nonfiction fact lacks actual source evidence", ev(&[&fact_id])));
+                    findings.push(finding(
+                        rule,
+                        Status::Blocked,
+                        "Nonfiction fact lacks actual source evidence",
+                        ev(&[&fact_id]),
+                    ));
                 }
                 for identity in evidence_ids {
-                    findings.extend(check_source_evidence(str_of(identity), bible, context, rule));
+                    findings.extend(check_source_evidence(
+                        str_of(identity),
+                        bible,
+                        context,
+                        rule,
+                    ));
                 }
             }
             if str_of(&bible["format"]).starts_with("documentary_")
                 && str_of(&fact["truth_basis"]) == "FICTION_CANON"
             {
-                findings.push(finding(rule, Status::Fail, "Documentary assertion cannot be fiction canon", ev(&[&fact_id])));
+                findings.push(finding(
+                    rule,
+                    Status::Fail,
+                    "Documentary assertion cannot be fiction canon",
+                    ev(&[&fact_id]),
+                ));
             }
         }
     }
@@ -346,7 +399,12 @@ pub fn check_causality(bible: Option<&Value>, context: Option<&DecisionContext>)
             let source_id = transition["knowledge_source_event_id"].as_str();
             if let Some(source_id) = source_id {
                 match events.get(source_id) {
-                    None => findings.push(finding(rule, Status::Fail, "Knowledge source event is undeclared", ev(&[source_id]))),
+                    None => findings.push(finding(
+                        rule,
+                        Status::Fail,
+                        "Knowledge source event is undeclared",
+                        ev(&[source_id]),
+                    )),
                     Some(source) => {
                         if source.0 != position.0 {
                             findings.push(finding(
@@ -367,20 +425,37 @@ pub fn check_causality(bible: Option<&Value>, context: Option<&DecisionContext>)
                 }
             }
             if after == "KNOWS" && before != "KNOWS" && source_id.is_none() {
-                findings.push(finding(rule, Status::Fail, "Learning requires a prior source event", ev(&[sid, &fact_id])));
+                findings.push(finding(
+                    rule,
+                    Status::Fail,
+                    "Learning requires a prior source event",
+                    ev(&[sid, &fact_id]),
+                ));
             }
             for identity in transition["evidence_ids"].as_array().unwrap_or(&empty) {
-                findings.extend(check_source_evidence(str_of(identity), bible, context, rule));
+                findings.extend(check_source_evidence(
+                    str_of(identity),
+                    bible,
+                    context,
+                    rule,
+                ));
             }
             state.insert(key, after.to_string());
         }
     }
     for character in characters_arr {
         if character["psychology"]["invented_diagnosis"].as_bool() != Some(false) {
-            findings.push(finding(rule, Status::Fail, "Invented diagnosis is forbidden", ev(&[str_of(&character["character_id"])])));
+            findings.push(finding(
+                rule,
+                Status::Fail,
+                "Invented diagnosis is forbidden",
+                ev(&[str_of(&character["character_id"])]),
+            ));
         }
         if str_of(&character["subject_type"]) != "FICTIONAL" {
-            let evidence_ids = character["psychology"]["evidence_ids"].as_array().unwrap_or(&empty);
+            let evidence_ids = character["psychology"]["evidence_ids"]
+                .as_array()
+                .unwrap_or(&empty);
             if evidence_ids.is_empty() {
                 findings.push(finding(
                     rule,
@@ -390,7 +465,12 @@ pub fn check_causality(bible: Option<&Value>, context: Option<&DecisionContext>)
                 ));
             }
             for identity in evidence_ids {
-                findings.extend(check_source_evidence(str_of(identity), bible, context, rule));
+                findings.extend(check_source_evidence(
+                    str_of(identity),
+                    bible,
+                    context,
+                    rule,
+                ));
             }
         }
     }

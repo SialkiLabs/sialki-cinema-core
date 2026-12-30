@@ -21,17 +21,21 @@ fn str_of(value: &Value, key: &str) -> String {
 fn ids(value: &Value) -> BTreeSet<String> {
     value
         .as_array()
-        .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str().map(String::from))
+                .collect()
+        })
         .unwrap_or_default()
 }
 
 fn scope_request(project_id: &str, context: Option<&DecisionContext>) -> RightsRequest {
     let mut request = RightsRequest::new(project_id);
     if let Some(context) = context {
-        let data = context.data();
-        request.requested_purpose = str_of(&data, "requested_purpose");
-        request.requested_medium = str_of(&data, "requested_medium");
-        request.requested_provider = str_of(&data, "requested_provider");
+        let data = context.data_ref();
+        request.requested_purpose = str_of(data, "requested_purpose");
+        request.requested_medium = str_of(data, "requested_medium");
+        request.requested_provider = str_of(data, "requested_provider");
         request.requested_territory = data["requested_territory"].as_str().map(String::from);
     }
     request
@@ -47,29 +51,61 @@ fn gate(
     let identity = match identity {
         Some(identity) => identity,
         None => {
-            return vec![finding(rule, Status::Blocked, "Exact applicable human approval is missing", vec![])];
+            return vec![finding(
+                rule,
+                Status::Blocked,
+                "Exact applicable human approval is missing",
+                vec![],
+            )];
         }
     };
     let context = match context {
         Some(context) => context,
         None => {
-            return vec![finding(rule, Status::Blocked, "Exact applicable human approval is missing", vec![identity.to_string()])];
+            return vec![finding(
+                rule,
+                Status::Blocked,
+                "Exact applicable human approval is missing",
+                vec![identity.to_string()],
+            )];
         }
     };
-    let record = match context.record(identity) {
+    let record = match context.record_ref(identity) {
         Some(record) => record,
-        None => return vec![finding(rule, Status::Blocked, "Approval ID is unresolved", vec![identity.to_string()])],
+        None => {
+            return vec![finding(
+                rule,
+                Status::Blocked,
+                "Approval ID is unresolved",
+                vec![identity.to_string()],
+            )]
+        }
     };
     if record["record_type"].as_str() != Some("approval")
         || !allowed.contains(&record["approval_type"].as_str().unwrap_or(""))
     {
-        return vec![finding(rule, Status::Fail, "Approval has wrong kind; no new ninth gate is inferred", vec![identity.to_string()])];
+        return vec![finding(
+            rule,
+            Status::Fail,
+            "Approval has wrong kind; no new ninth gate is inferred",
+            vec![identity.to_string()],
+        )];
     }
     let subject = match subject {
         Some(subject) => subject,
-        None => return vec![finding(rule, Status::Blocked, "Actual exact approval subject is unresolved", vec![identity.to_string()])],
+        None => {
+            return vec![finding(
+                rule,
+                Status::Blocked,
+                "Actual exact approval subject is unresolved",
+                vec![identity.to_string()],
+            )]
+        }
     };
-    as_rule(rule, check_human_approval(Some(&record), Some(subject), None, Some(context), None))
+    as_rule(
+        rule,
+        check_human_approval(Some(record), Some(subject), None, Some(context), None),
+    )
 }
 
 fn signed(
@@ -82,42 +118,78 @@ fn signed(
     rule: &str,
 ) -> Vec<Finding> {
     if !allowed.contains(&human["authority"].as_str().unwrap_or("")) {
-        return vec![finding(rule, Status::Fail, "Wrong signing authority", vec![str_of(human, "human_id")])];
+        return vec![finding(
+            rule,
+            Status::Fail,
+            "Wrong signing authority",
+            vec![str_of(human, "human_id")],
+        )];
     }
     let (subject, context) = match (subject, context) {
         (Some(subject), Some(context)) => (subject, context),
         _ => {
-            return vec![finding(rule, Status::Blocked, "Signed disposition requires actual captured Bible and independent authority", vec![])];
+            return vec![finding(
+                rule,
+                Status::Blocked,
+                "Signed disposition requires actual captured Bible and independent authority",
+                vec![],
+            )];
         }
     };
     let signed_at = decision_time(at);
-    let decision_at = decision_time(context.data()["decision_at"].as_str().unwrap_or(""));
+    let decision_at = decision_time(context.data_ref()["decision_at"].as_str().unwrap_or(""));
     match (signed_at, decision_at) {
         (Ok(signed_at), Ok(decision_at)) => {
             if signed_at > decision_at {
-                return vec![finding(rule, Status::Fail, "Disposition is signed after this decision", vec![])];
+                return vec![finding(
+                    rule,
+                    Status::Fail,
+                    "Disposition is signed after this decision",
+                    vec![],
+                )];
             }
         }
-        _ => return vec![finding(rule, Status::Fail, "Invalid exact signing time", vec![])],
+        _ => {
+            return vec![finding(
+                rule,
+                Status::Fail,
+                "Invalid exact signing time",
+                vec![],
+            )]
+        }
     }
     check_authenticated_human(Some(human), ids, subject, Some(context), rule, None)
 }
 
-fn caller(identity: &str, subject: Option<&Value>, context: Option<&DecisionContext>) -> Vec<Finding> {
+fn caller(
+    identity: &str,
+    subject: Option<&Value>,
+    context: Option<&DecisionContext>,
+) -> Vec<Finding> {
     let rule = "I-15";
     if !identity.starts_with("HUM-") {
-        return vec![finding(rule, Status::Fail, "Calling authority must be an actual HUM human", vec![identity.to_string()])];
+        return vec![finding(
+            rule,
+            Status::Fail,
+            "Calling authority must be an actual HUM human",
+            vec![identity.to_string()],
+        )];
     }
     let (subject, context) = match (subject, context) {
         (Some(subject), Some(context)) => (subject, context),
         _ => {
-            return vec![finding(rule, Status::Blocked, "Calling authority needs independently authenticated exact production subject", vec![identity.to_string()])];
+            return vec![finding(
+                rule,
+                Status::Blocked,
+                "Calling authority needs independently authenticated exact production subject",
+                vec![identity.to_string()],
+            )];
         }
     };
-    let proofs: Vec<Value> = context
-        .trusted_evidence()
-        .into_iter()
-        .map(|(_, proof)| proof)
+    let proofs: Vec<&Value> = context
+        .trusted_evidence_slice()
+        .iter()
+        .map(|(_, proof)| proof.record_ref())
         .filter(|record| {
             record["kind"].as_str() == Some("human_authentication")
                 && &record["subject"] == subject
@@ -126,21 +198,38 @@ fn caller(identity: &str, subject: Option<&Value>, context: Option<&DecisionCont
         .collect();
     let matches: Vec<&Value> = proofs
         .iter()
+        .copied()
         .filter(|record| {
-            matches!(record["details"]["authority"].as_str(), Some("founder") | Some("production_authority"))
+            matches!(
+                record["details"]["authority"].as_str(),
+                Some("founder") | Some("production_authority")
+            )
         })
         .collect();
     if !proofs.is_empty() && matches.is_empty() {
-        return vec![finding(rule, Status::Fail, "Authenticated human lacks production calling authority", vec![identity.to_string()])];
+        return vec![finding(
+            rule,
+            Status::Fail,
+            "Authenticated human lacks production calling authority",
+            vec![identity.to_string()],
+        )];
     }
     if matches.is_empty() {
-        return vec![finding(rule, Status::Blocked, "HUM prefix does not authenticate stage calling authority", vec![identity.to_string()])];
+        return vec![finding(
+            rule,
+            Status::Blocked,
+            "HUM prefix does not authenticate stage calling authority",
+            vec![identity.to_string()],
+        )];
     }
     let human = serde_json::json!({
         "approver_type": "human", "human_id": identity,
         "authority": matches[0]["details"]["authority"],
     });
-    let evidence: Vec<String> = matches.iter().map(|row| str_of(row, "evidence_id")).collect();
+    let evidence: Vec<String> = matches
+        .iter()
+        .map(|row| str_of(row, "evidence_id"))
+        .collect();
     check_authenticated_human(Some(&human), &evidence, subject, Some(context), rule, None)
 }
 
@@ -148,7 +237,10 @@ fn array<'a>(value: &'a Value, key: &str) -> &'a [Value] {
     value[key].as_array().map(|a| a.as_slice()).unwrap_or(&[])
 }
 
-pub fn check_format_truth(bible: Option<&Value>, context: Option<&DecisionContext>) -> Vec<Finding> {
+pub fn check_format_truth(
+    bible: Option<&Value>,
+    context: Option<&DecisionContext>,
+) -> Vec<Finding> {
     let rule = "I-15";
     let errors = closed_bible(bible, rule);
     if !errors.is_empty() {
@@ -183,65 +275,127 @@ pub fn check_format_truth(bible: Option<&Value>, context: Option<&DecisionContex
         if evidence_rows.len() != array(documentary, "evidence").len()
             || claims.len() != array(documentary, "claims").len()
         {
-            findings.push(finding(rule, Status::Fail, "Documentary claim and source identities must be unique", vec![]));
+            findings.push(finding(
+                rule,
+                Status::Fail,
+                "Documentary claim and source identities must be unique",
+                vec![],
+            ));
         }
         let dispositions = array(documentary, "fact_check_dispositions");
         for claim in array(documentary, "claims") {
             let cid = str_of(claim, "claim_id");
-            if !ids(&claim["scene_ids"]).iter().all(|s| scenes.contains_key(s)) {
-                findings.push(finding(rule, Status::Fail, "Claim crosses undeclared scene", vec![cid.clone()]));
+            if !ids(&claim["scene_ids"])
+                .iter()
+                .all(|s| scenes.contains_key(s))
+            {
+                findings.push(finding(
+                    rule,
+                    Status::Fail,
+                    "Claim crosses undeclared scene",
+                    vec![cid.clone()],
+                ));
             }
             let support = ids(&claim["supporting_evidence_ids"]);
             let contradict = ids(&claim["contradicting_evidence_ids"]);
             if support.intersection(&contradict).next().is_some() {
-                findings.push(finding(rule, Status::Fail, "Same source cannot be both supporting and contradicting the same claim", vec![cid.clone()]));
+                findings.push(finding(
+                    rule,
+                    Status::Fail,
+                    "Same source cannot be both supporting and contradicting the same claim",
+                    vec![cid.clone()],
+                ));
             }
             for identity in support.union(&contradict) {
                 findings.extend(check_source_evidence(identity, bible, context, rule));
             }
             if support.iter().any(|identity| {
-                evidence_rows.get(identity).map(|row| row["source_kind"].as_str() == Some("reconstruction")).unwrap_or(false)
+                evidence_rows
+                    .get(identity)
+                    .map(|row| row["source_kind"].as_str() == Some("reconstruction"))
+                    .unwrap_or(false)
             }) {
-                findings.push(finding(rule, Status::Fail, "Synthetic reconstruction/mythology cannot establish documentary fact", vec![cid.clone()]));
+                findings.push(finding(
+                    rule,
+                    Status::Fail,
+                    "Synthetic reconstruction/mythology cannot establish documentary fact",
+                    vec![cid.clone()],
+                ));
             }
-            let records: Vec<&Value> = dispositions.iter().filter(|row| str_of(row, "claim_id") == cid).collect();
+            let records: Vec<&Value> = dispositions
+                .iter()
+                .filter(|row| str_of(row, "claim_id") == cid)
+                .collect();
             if records.is_empty() {
-                findings.push(finding(rule, Status::Blocked, "Tier A1 needs an actual typed fact-check disposition, not an approval pointer", vec![cid.clone()]));
+                findings.push(finding(
+                    rule,
+                    Status::Blocked,
+                    "Tier A1 needs an actual typed fact-check disposition, not an approval pointer",
+                    vec![cid.clone()],
+                ));
                 continue;
             }
             if records.len() != 1 {
-                findings.push(finding(rule, Status::Fail, "Claim has duplicate unordered fact-check dispositions", vec![cid.clone()]));
+                findings.push(finding(
+                    rule,
+                    Status::Fail,
+                    "Claim has duplicate unordered fact-check dispositions",
+                    vec![cid.clone()],
+                ));
                 continue;
             }
             let row = records[0];
-            let mismatch = ["status", "supporting_evidence_ids", "contradicting_evidence_ids", "factcheck_approval_id"]
-                .iter()
-                .any(|key| row[*key] != claim[*key])
+            let mismatch = [
+                "status",
+                "supporting_evidence_ids",
+                "contradicting_evidence_ids",
+                "factcheck_approval_id",
+            ]
+            .iter()
+            .any(|key| row[*key] != claim[*key])
                 || str_of(row, "project_id") != project_id;
             if mismatch {
-                findings.push(finding(rule, Status::Fail, "Actual fact-check decision does not match exact claim evidence/status", vec![cid.clone()]));
+                findings.push(finding(
+                    rule,
+                    Status::Fail,
+                    "Actual fact-check decision does not match exact claim evidence/status",
+                    vec![cid.clone()],
+                ));
             }
             if claim["status"].as_str() == Some("VERIFIED")
                 && (row["disposition"].as_str() != Some("CONFIRMED") || support.is_empty())
             {
-                findings.push(finding(rule, Status::Fail, "Verified claim requires confirmed supporting evidence", vec![cid.clone()]));
+                findings.push(finding(
+                    rule,
+                    Status::Fail,
+                    "Verified claim requires confirmed supporting evidence",
+                    vec![cid.clone()],
+                ));
             }
             let mut disposition_subject = subject.clone();
             let approval = match (context, row["factcheck_approval_id"].as_str()) {
-                (Some(context), Some(id)) => context.record(id),
+                (Some(context), Some(id)) => context.record_ref(id),
                 _ => None,
             };
             if let Some(approval) = &approval {
                 if approval["approval_type"].as_str() == Some("story_contract_lock") {
                     let exact = &approval["subject"];
-                    let linked = actual.as_ref().map(|a| {
-                        array(a, "dependencies").iter().any(|edge| {
-                            &edge["target"] == exact
-                                && matches!(edge["edge"].as_str(), Some("REFERENCES") | Some("CONTAINS") | Some("DERIVES_FROM"))
+                    let linked = actual
+                        .as_ref()
+                        .map(|a| {
+                            array(a, "dependencies").iter().any(|edge| {
+                                &edge["target"] == exact
+                                    && matches!(
+                                        edge["edge"].as_str(),
+                                        Some("REFERENCES")
+                                            | Some("CONTAINS")
+                                            | Some("DERIVES_FROM")
+                                    )
+                            })
                         })
-                    }).unwrap_or(false);
-                    let captured = context.and_then(|c| c.content_record(exact));
-                    if !linked || captured.as_ref() != Some(row) {
+                        .unwrap_or(false);
+                    let captured = context.and_then(|c| c.content_record_shared(exact));
+                    if !linked || captured.as_deref() != Some(row) {
                         findings.push(finding(rule, Status::Fail, "Story-contract fact decision must contain this exact typed disposition and be a referenced Bible dependency", vec![cid.clone()]));
                     } else {
                         disposition_subject = Some(exact.clone());
@@ -270,19 +424,51 @@ pub fn check_format_truth(bible: Option<&Value>, context: Option<&DecisionContex
         let safety = array(documentary, "participant_safety_reviews");
         for participant in array(documentary, "participants") {
             let identity = str_of(participant, "participant_id");
-            let character = characters.get(participant["character_id"].as_str().unwrap_or("")).copied();
-            if character.map(|c| c["subject_type"].as_str() != Some("REAL_PARTICIPANT")).unwrap_or(true) {
-                findings.push(finding(rule, Status::Fail, "Participant must resolve to real participant canon", vec![identity.clone()]));
+            let character = characters
+                .get(participant["character_id"].as_str().unwrap_or(""))
+                .copied();
+            if character
+                .map(|c| c["subject_type"].as_str() != Some("REAL_PARTICIPANT"))
+                .unwrap_or(true)
+            {
+                findings.push(finding(
+                    rule,
+                    Status::Fail,
+                    "Participant must resolve to real participant canon",
+                    vec![identity.clone()],
+                ));
             }
-            let records: Vec<&Value> = safety.iter().filter(|row| str_of(row, "safety_review_id") == str_of(participant, "safety_review_id")).collect();
+            let records: Vec<&Value> = safety
+                .iter()
+                .filter(|row| {
+                    str_of(row, "safety_review_id") == str_of(participant, "safety_review_id")
+                })
+                .collect();
             if records.len() != 1 {
-                let status = if records.is_empty() { Status::Blocked } else { Status::Fail };
-                findings.push(finding(rule, status, "Participant needs unique actual typed safety review", vec![identity.clone()]));
+                let status = if records.is_empty() {
+                    Status::Blocked
+                } else {
+                    Status::Fail
+                };
+                findings.push(finding(
+                    rule,
+                    status,
+                    "Participant needs unique actual typed safety review",
+                    vec![identity.clone()],
+                ));
                 continue;
             }
             let row = records[0];
-            if str_of(row, "participant_id") != identity || str_of(row, "project_id") != project_id || row["disposition"].as_str() != Some("APPROVED") {
-                findings.push(finding(rule, Status::Fail, "Participant safety disposition is not approved for this exact participant", vec![identity.clone()]));
+            if str_of(row, "participant_id") != identity
+                || str_of(row, "project_id") != project_id
+                || row["disposition"].as_str() != Some("APPROVED")
+            {
+                findings.push(finding(
+                    rule,
+                    Status::Fail,
+                    "Participant safety disposition is not approved for this exact participant",
+                    vec![identity.clone()],
+                ));
             }
             findings.extend(signed(
                 &row["signed_by"],
@@ -293,43 +479,94 @@ pub fn check_format_truth(bible: Option<&Value>, context: Option<&DecisionContex
                 context,
                 rule,
             ));
-            findings.extend(gate(row["approval_ref"].as_str(), &["physical_safety_legal_clearance"], subject_ref, context, rule));
+            findings.extend(gate(
+                row["approval_ref"].as_str(),
+                &["physical_safety_legal_clearance"],
+                subject_ref,
+                context,
+                rule,
+            ));
             let mut refs: Vec<String> = ids(&row["evidence_refs"]).into_iter().collect();
             refs.extend(ids(&participant["transcript_evidence_ids"]));
             for reference in refs {
                 findings.extend(check_source_evidence(&reference, bible, context, rule));
             }
             match context {
-                None => findings.push(finding(rule, Status::Blocked, "Participant release needs actual rights context", vec![identity.clone()])),
+                None => findings.push(finding(
+                    rule,
+                    Status::Blocked,
+                    "Participant release needs actual rights context",
+                    vec![identity.clone()],
+                )),
                 Some(context) => {
-                    let right = context.record(str_of(participant, "release_rights_record_id").as_str());
+                    let right = context
+                        .record_ref(str_of(participant, "release_rights_record_id").as_str());
                     if let Some(right) = &right {
                         if right["right_kind"].as_str() != Some("participant") {
-                            findings.push(finding(rule, Status::Fail, "Participant release has wrong right kind", vec![identity.clone()]));
+                            findings.push(finding(
+                                rule,
+                                Status::Fail,
+                                "Participant release has wrong right kind",
+                                vec![identity.clone()],
+                            ));
                         }
                         if let Some(character) = character {
-                            if !ids(&character["rights_record_ids"]).contains(&str_of(participant, "release_rights_record_id")) {
-                                findings.push(finding(rule, Status::Fail, "Release is not owned by the actual participant canon", vec![identity.clone()]));
+                            if !ids(&character["rights_record_ids"])
+                                .contains(&str_of(participant, "release_rights_record_id"))
+                            {
+                                findings.push(finding(
+                                    rule,
+                                    Status::Fail,
+                                    "Release is not owned by the actual participant canon",
+                                    vec![identity.clone()],
+                                ));
                             }
-                            let captured = if context.resolve_revision(&right["subject"]).is_some() {
-                                context.content_record(&right["subject"])
+                            let captured = if context.revision(&right["subject"]).is_some() {
+                                context.content_record_shared(&right["subject"])
                             } else {
                                 None
                             };
                             match captured {
-                                None => findings.push(finding(rule, Status::Blocked, "Actual participant canon rights subject is missing", vec![identity.clone()])),
-                                Some(captured) if &captured != character => findings.push(finding(rule, Status::Fail, "Participant release covers different actual canon content", vec![identity.clone()])),
+                                None => findings.push(finding(
+                                    rule,
+                                    Status::Blocked,
+                                    "Actual participant canon rights subject is missing",
+                                    vec![identity.clone()],
+                                )),
+                                Some(captured) if captured.as_ref() != character => {
+                                    findings.push(finding(
+                                        rule,
+                                        Status::Fail,
+                                        "Participant release covers different actual canon content",
+                                        vec![identity.clone()],
+                                    ))
+                                }
                                 _ => {}
                             }
                         }
                     }
-                    findings.extend(as_rule(rule, check_rights_clearance(right.as_ref(), &scope_request(&project_id, Some(context)), Some(context))));
+                    findings.extend(as_rule(
+                        rule,
+                        check_rights_clearance(
+                            right,
+                            &scope_request(&project_id, Some(context)),
+                            Some(context),
+                        ),
+                    ));
                 }
             }
         }
         for row in array(documentary, "av_rows") {
-            if !ids(&row["claim_ids"]).iter().all(|c| claims.contains_key(c)) {
-                findings.push(finding(rule, Status::Fail, "AV row references undeclared claim", vec![str_of(row, "cue_id")]));
+            if !ids(&row["claim_ids"])
+                .iter()
+                .all(|c| claims.contains_key(c))
+            {
+                findings.push(finding(
+                    rule,
+                    Status::Fail,
+                    "AV row references undeclared claim",
+                    vec![str_of(row, "cue_id")],
+                ));
             }
             for reference in ids(&row["source_evidence_ids"]) {
                 findings.extend(check_source_evidence(&reference, bible, context, rule));
@@ -337,21 +574,47 @@ pub fn check_format_truth(bible: Option<&Value>, context: Option<&DecisionContex
             findings.push(finding(rule, Status::Blocked, "Transcript edit meaning needs typed source-segment/edit crosswalk; AV text/timecode alone cannot prove preservation", vec![str_of(row, "cue_id")]));
         }
         for disclosure in array(documentary, "synthetic_disclosures") {
-            let scene = scenes.get(disclosure["scene_id"].as_str().unwrap_or("")).copied();
-            let resolved = scene.map(|s| ids(&s["shot_ids"]).contains(&str_of(disclosure, "shot_id"))).unwrap_or(false);
+            let scene = scenes
+                .get(disclosure["scene_id"].as_str().unwrap_or(""))
+                .copied();
+            let resolved = scene
+                .map(|s| ids(&s["shot_ids"]).contains(&str_of(disclosure, "shot_id")))
+                .unwrap_or(false);
             if !resolved {
-                findings.push(finding(rule, Status::Fail, "Synthetic disclosure scene/shot is unresolved", vec![]));
+                findings.push(finding(
+                    rule,
+                    Status::Fail,
+                    "Synthetic disclosure scene/shot is unresolved",
+                    vec![],
+                ));
             }
-            findings.extend(gate(disclosure["approval_id"].as_str(), &["rights_consent_clearance", "story_contract_lock"], subject_ref, context, rule));
+            findings.extend(gate(
+                disclosure["approval_id"].as_str(),
+                &["rights_consent_clearance", "story_contract_lock"],
+                subject_ref,
+                context,
+                rule,
+            ));
         }
     } else if fmt == "stage_play" {
         let stage = &bible["stage"];
         let (positions, bad_positions) = scene_positions(bible);
         findings.extend(as_rule(rule, bad_positions));
-        let cues: BTreeMap<String, &Value> = array(stage, "cues").iter().map(|row| (str_of(row, "cue_id"), row)).collect();
-        let garments: BTreeMap<String, &Value> = array(bible, "wardrobe").iter().map(|row| (str_of(row, "wardrobe_id"), row)).collect();
+        let cues: BTreeMap<String, &Value> = array(stage, "cues")
+            .iter()
+            .map(|row| (str_of(row, "cue_id"), row))
+            .collect();
+        let garments: BTreeMap<String, &Value> = array(bible, "wardrobe")
+            .iter()
+            .map(|row| (str_of(row, "wardrobe_id"), row))
+            .collect();
         if cues.len() != array(stage, "cues").len() {
-            findings.push(finding(rule, Status::Fail, "Stage cue identities must be unique", vec![]));
+            findings.push(finding(
+                rule,
+                Status::Fail,
+                "Stage cue identities must be unique",
+                vec![],
+            ));
         }
         let mut remaining: BTreeMap<String, BTreeSet<String>> = cues
             .iter()
@@ -360,18 +623,37 @@ pub fn check_format_truth(bible: Option<&Value>, context: Option<&DecisionContex
         for cue in array(stage, "cues") {
             let sid = str_of(cue, "scene_id");
             if !scenes.contains_key(&sid) || str_of(&cue["script_span"], "scene_id") != sid {
-                findings.push(finding(rule, Status::Fail, "Stage cue source scene/span is unresolved", vec![str_of(cue, "cue_id")]));
+                findings.push(finding(
+                    rule,
+                    Status::Fail,
+                    "Stage cue source scene/span is unresolved",
+                    vec![str_of(cue, "cue_id")],
+                ));
             }
-            findings.extend(caller(cue["calling_authority_id"].as_str().unwrap_or(""), subject_ref, context));
+            findings.extend(caller(
+                cue["calling_authority_id"].as_str().unwrap_or(""),
+                subject_ref,
+                context,
+            ));
             for predecessor in ids(&cue["depends_on"]) {
                 match cues.get(&predecessor) {
-                    None => findings.push(finding(rule, Status::Fail, "Stage cue dependency is undeclared", vec![predecessor.clone()])),
+                    None => findings.push(finding(
+                        rule,
+                        Status::Fail,
+                        "Stage cue dependency is undeclared",
+                        vec![predecessor.clone()],
+                    )),
                     Some(prev) => {
                         let ppos = positions.get(prev["scene_id"].as_str().unwrap_or(""));
                         let cpos = positions.get(&sid);
                         if let (Some(ppos), Some(cpos)) = (ppos, cpos) {
                             if ppos > cpos {
-                                findings.push(finding(rule, Status::Fail, "Stage cue predecessor occurs after dependent cue", vec![str_of(cue, "cue_id")]));
+                                findings.push(finding(
+                                    rule,
+                                    Status::Fail,
+                                    "Stage cue predecessor occurs after dependent cue",
+                                    vec![str_of(cue, "cue_id")],
+                                ));
                             }
                         }
                     }
@@ -379,9 +661,18 @@ pub fn check_format_truth(bible: Option<&Value>, context: Option<&DecisionContex
             }
         }
         while !remaining.is_empty() {
-            let ready: BTreeSet<String> = remaining.iter().filter(|(_, deps)| deps.is_empty()).map(|(id, _)| id.clone()).collect();
+            let ready: BTreeSet<String> = remaining
+                .iter()
+                .filter(|(_, deps)| deps.is_empty())
+                .map(|(id, _)| id.clone())
+                .collect();
             if ready.is_empty() {
-                findings.push(finding(rule, Status::Fail, "Stage cue graph is cyclic or unresolved", vec![]));
+                findings.push(finding(
+                    rule,
+                    Status::Fail,
+                    "Stage cue graph is cyclic or unresolved",
+                    vec![],
+                ));
                 break;
             }
             remaining = remaining
@@ -392,16 +683,33 @@ pub fn check_format_truth(bible: Option<&Value>, context: Option<&DecisionContex
         }
         for change in array(stage, "quick_changes") {
             let identity = str_of(change, "change_id");
-            let left = cues.get(change["exit_cue_id"].as_str().unwrap_or("")).copied();
-            let right = cues.get(change["entry_cue_id"].as_str().unwrap_or("")).copied();
-            let source = garments.get(change["from_wardrobe_id"].as_str().unwrap_or("")).copied();
-            let target = garments.get(change["to_wardrobe_id"].as_str().unwrap_or("")).copied();
+            let left = cues
+                .get(change["exit_cue_id"].as_str().unwrap_or(""))
+                .copied();
+            let right = cues
+                .get(change["entry_cue_id"].as_str().unwrap_or(""))
+                .copied();
+            let source = garments
+                .get(change["from_wardrobe_id"].as_str().unwrap_or(""))
+                .copied();
+            let target = garments
+                .get(change["to_wardrobe_id"].as_str().unwrap_or(""))
+                .copied();
             let character = str_of(change, "character_id");
             let owner_ok = characters.contains_key(&character)
-                && source.map(|g| str_of(g, "character_id") == character).unwrap_or(false)
-                && target.map(|g| str_of(g, "character_id") == character).unwrap_or(false);
+                && source
+                    .map(|g| str_of(g, "character_id") == character)
+                    .unwrap_or(false)
+                && target
+                    .map(|g| str_of(g, "character_id") == character)
+                    .unwrap_or(false);
             if !owner_ok {
-                findings.push(finding(rule, Status::Fail, "Quick change crosses garment owner or undeclared participant", vec![identity.clone()]));
+                findings.push(finding(
+                    rule,
+                    Status::Fail,
+                    "Quick change crosses garment owner or undeclared participant",
+                    vec![identity.clone()],
+                ));
             }
             match (left, right) {
                 (Some(left), Some(right)) => {
@@ -410,18 +718,36 @@ pub fn check_format_truth(bible: Option<&Value>, context: Option<&DecisionContex
                     match (lpos, rpos) {
                         (Some(lpos), Some(rpos)) => {
                             let same_line_overlap = lpos == rpos
-                                && left["script_span"]["end_line"].as_i64().unwrap_or(0) >= right["script_span"]["start_line"].as_i64().unwrap_or(0);
+                                && left["script_span"]["end_line"].as_i64().unwrap_or(0)
+                                    >= right["script_span"]["start_line"].as_i64().unwrap_or(0);
                             if lpos.0 != rpos.0 || lpos > rpos || same_line_overlap {
-                                findings.push(finding(rule, Status::Fail, "Quick change exit must precede entry in actual chronology", vec![identity.clone()]));
+                                findings.push(finding(
+                                    rule,
+                                    Status::Fail,
+                                    "Quick change exit must precede entry in actual chronology",
+                                    vec![identity.clone()],
+                                ));
                             }
                         }
-                        _ => findings.push(finding(rule, Status::Blocked, "Quick change actual scene chronology is unavailable", vec![identity.clone()])),
+                        _ => findings.push(finding(
+                            rule,
+                            Status::Blocked,
+                            "Quick change actual scene chronology is unavailable",
+                            vec![identity.clone()],
+                        )),
                     }
                     let lscene = scenes.get(left["scene_id"].as_str().unwrap_or("")).copied();
-                    let rscene = scenes.get(right["scene_id"].as_str().unwrap_or("")).copied();
+                    let rscene = scenes
+                        .get(right["scene_id"].as_str().unwrap_or(""))
+                        .copied();
                     if let (Some(lscene), Some(rscene)) = (lscene, rscene) {
                         if lscene["story_day_id"] != rscene["story_day_id"] {
-                            findings.push(finding(rule, Status::Fail, "Quick change cannot span different script days", vec![identity.clone()]));
+                            findings.push(finding(
+                                rule,
+                                Status::Fail,
+                                "Quick change cannot span different script days",
+                                vec![identity.clone()],
+                            ));
                         }
                     }
                     for (garment, cue) in [(source, left), (target, right)] {
@@ -436,13 +762,28 @@ pub fn check_format_truth(bible: Option<&Value>, context: Option<&DecisionContex
                         }
                     }
                 }
-                _ => findings.push(finding(rule, Status::Fail, "Quick change exit/entry cues are unresolved", vec![identity.clone()])),
+                _ => findings.push(finding(
+                    rule,
+                    Status::Fail,
+                    "Quick change exit/entry cues are unresolved",
+                    vec![identity.clone()],
+                )),
             }
             match change["rehearsed_seconds"].as_i64() {
-                None => findings.push(finding(rule, Status::Blocked, "Quick change needs actual rehearsal duration", vec![identity.clone()])),
+                None => findings.push(finding(
+                    rule,
+                    Status::Blocked,
+                    "Quick change needs actual rehearsal duration",
+                    vec![identity.clone()],
+                )),
                 Some(rehearsed) => {
                     if rehearsed > change["available_seconds"].as_i64().unwrap_or(0) {
-                        findings.push(finding(rule, Status::Fail, "Quick-change rehearsal exceeds available timing margin", vec![identity.clone()]));
+                        findings.push(finding(
+                            rule,
+                            Status::Fail,
+                            "Quick-change rehearsal exceeds available timing margin",
+                            vec![identity.clone()],
+                        ));
                     }
                 }
             }
@@ -450,64 +791,144 @@ pub fn check_format_truth(bible: Option<&Value>, context: Option<&DecisionContex
                 findings.extend(caller(&dresser, subject_ref, context));
             }
         }
-        let prop_ids: BTreeSet<String> = array(bible, "props").iter().map(|row| str_of(row, "prop_id")).collect();
+        let prop_ids: BTreeSet<String> = array(bible, "props")
+            .iter()
+            .map(|row| str_of(row, "prop_id"))
+            .collect();
         for shift in array(stage, "shift_plot") {
-            if !cues.contains_key(shift["cue_id"].as_str().unwrap_or("")) || !ids(&shift["prop_ids"]).is_subset(&prop_ids) {
-                findings.push(finding(rule, Status::Fail, "Stage shift cue/props are unresolved", vec![str_of(shift, "shift_id")]));
+            if !cues.contains_key(shift["cue_id"].as_str().unwrap_or(""))
+                || !ids(&shift["prop_ids"]).is_subset(&prop_ids)
+            {
+                findings.push(finding(
+                    rule,
+                    Status::Fail,
+                    "Stage shift cue/props are unresolved",
+                    vec![str_of(shift, "shift_id")],
+                ));
             }
             for crew in ids(&shift["crew_ids"]) {
                 findings.extend(caller(&crew, subject_ref, context));
             }
             if !array(shift, "hazards").is_empty() {
-                let gates: Vec<Value> = match context {
-                    Some(context) => ids(&bible["approval_ids"]).iter().filter_map(|r| context.record(r)).collect(),
+                let gates: Vec<&Value> = match context {
+                    Some(context) => ids(&bible["approval_ids"])
+                        .iter()
+                        .filter_map(|r| context.record_ref(r))
+                        .collect(),
                     None => vec![],
                 };
-                let safety: Vec<&Value> = gates.iter().filter(|row| row["approval_type"].as_str() == Some("physical_safety_legal_clearance")).collect();
+                let safety: Vec<&Value> = gates
+                    .into_iter()
+                    .filter(|row| {
+                        row["approval_type"].as_str() == Some("physical_safety_legal_clearance")
+                    })
+                    .collect();
                 if safety.is_empty() {
-                    findings.push(finding(rule, Status::Blocked, "Hazardous stage shift requires exact safety clearance", vec![str_of(shift, "shift_id")]));
+                    findings.push(finding(
+                        rule,
+                        Status::Blocked,
+                        "Hazardous stage shift requires exact safety clearance",
+                        vec![str_of(shift, "shift_id")],
+                    ));
                 }
                 for row in safety {
-                    findings.extend(gate(row["approval_id"].as_str(), &["physical_safety_legal_clearance"], subject_ref, context, rule));
+                    findings.extend(gate(
+                        row["approval_id"].as_str(),
+                        &["physical_safety_legal_clearance"],
+                        subject_ref,
+                        context,
+                        rule,
+                    ));
                 }
             }
         }
         for blocking in array(stage, "blocking") {
-            let scene = scenes.get(blocking["scene_id"].as_str().unwrap_or("")).copied();
-            let in_scene = scene.map(|s| ids(&s["character_ids"]).contains(&str_of(blocking, "character_id"))).unwrap_or(false);
+            let scene = scenes
+                .get(blocking["scene_id"].as_str().unwrap_or(""))
+                .copied();
+            let in_scene = scene
+                .map(|s| ids(&s["character_ids"]).contains(&str_of(blocking, "character_id")))
+                .unwrap_or(false);
             if !scenes.contains_key(blocking["scene_id"].as_str().unwrap_or("")) || !in_scene {
-                findings.push(finding(rule, Status::Fail, "Blocking participant does not resolve in scene", vec![str_of(blocking, "blocking_id")]));
+                findings.push(finding(
+                    rule,
+                    Status::Fail,
+                    "Blocking participant does not resolve in scene",
+                    vec![str_of(blocking, "blocking_id")],
+                ));
             }
         }
-        if !array(stage, "venue_rights_ids").is_empty() || !stage["capture_separate_manifest_id"].is_null() {
+        if !array(stage, "venue_rights_ids").is_empty()
+            || !stage["capture_separate_manifest_id"].is_null()
+        {
             findings.push(finding(rule, Status::Blocked, "Stage venue/capture scope needs a separate exact performance/capture rights crosswalk; ID existence cannot prove it", vec![]));
         }
     } else if fmt == "commercial_hybrid" {
         let commercial = &bible["commercial"];
         let brief_ok = context
-            .map(|c| c.resolve_revision(&commercial["brief_revision"]).is_some() && c.content_bytes(&commercial["brief_revision"]).is_some())
+            .map(|c| {
+                c.revision(&commercial["brief_revision"]).is_some()
+                    && c.content_bytes(&commercial["brief_revision"]).is_some()
+            })
             .unwrap_or(false);
         if !brief_ok {
-            findings.push(finding(rule, Status::Blocked, "Commercial brief exact content is unresolved", vec![]));
+            findings.push(finding(
+                rule,
+                Status::Blocked,
+                "Commercial brief exact content is unresolved",
+                vec![],
+            ));
         }
         for claim in array(commercial, "claims") {
             for identity in ids(&claim["evidence_ids"]) {
                 findings.extend(check_source_evidence(&identity, bible, context, rule));
             }
-            findings.extend(gate(claim["legal_approval_id"].as_str(), &["rights_consent_clearance"], subject_ref, context, rule));
+            findings.extend(gate(
+                claim["legal_approval_id"].as_str(),
+                &["rights_consent_clearance"],
+                subject_ref,
+                context,
+                rule,
+            ));
         }
         if array(commercial, "brand_approval_ids").is_empty() {
-            findings.push(finding(rule, Status::Blocked, "Commercial variants require exact brand approval", vec![]));
+            findings.push(finding(
+                rule,
+                Status::Blocked,
+                "Commercial variants require exact brand approval",
+                vec![],
+            ));
         }
         for reference in ids(&commercial["brand_approval_ids"]) {
-            findings.extend(gate(Some(&reference), &["story_contract_lock", "rights_consent_clearance"], subject_ref, context, rule));
+            findings.extend(gate(
+                Some(&reference),
+                &["story_contract_lock", "rights_consent_clearance"],
+                subject_ref,
+                context,
+                rule,
+            ));
         }
         for variant in array(commercial, "variants") {
             if array(variant, "approval_ids").is_empty() {
-                findings.push(finding(rule, Status::Blocked, "Commercial variant lacks exact legal/brand approval", vec![str_of(variant, "variant_id")]));
+                findings.push(finding(
+                    rule,
+                    Status::Blocked,
+                    "Commercial variant lacks exact legal/brand approval",
+                    vec![str_of(variant, "variant_id")],
+                ));
             }
             for reference in ids(&variant["approval_ids"]) {
-                findings.extend(gate(Some(&reference), &["story_contract_lock", "rights_consent_clearance", "final_export_release"], subject_ref, context, rule));
+                findings.extend(gate(
+                    Some(&reference),
+                    &[
+                        "story_contract_lock",
+                        "rights_consent_clearance",
+                        "final_export_release",
+                    ],
+                    subject_ref,
+                    context,
+                    rule,
+                ));
             }
         }
     }

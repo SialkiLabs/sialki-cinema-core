@@ -100,7 +100,9 @@ impl KernelSchemas {
         for (name, text) in EMBEDDED {
             let schema = parse_ijson(text).map_err(|e| format!("{name}: {e}"))?;
             if !jsonschema::meta::is_valid(&schema) {
-                return Err(format!("{name}: schema fails Draft 2020-12 meta validation"));
+                return Err(format!(
+                    "{name}: schema fails Draft 2020-12 meta validation"
+                ));
             }
             let id = schema["$id"]
                 .as_str()
@@ -130,6 +132,16 @@ impl KernelSchemas {
         schema_name: &str,
         definition: Option<&str>,
     ) -> Vec<String> {
+        self.validate_bounded(instance, schema_name, definition, usize::MAX)
+    }
+
+    pub fn validate_bounded(
+        &self,
+        instance: &Value,
+        schema_name: &str,
+        definition: Option<&str>,
+        max_errors: usize,
+    ) -> Vec<String> {
         let Some(schema) = self.by_name.get(schema_name) else {
             return vec![format!("unknown kernel schema: {schema_name}")];
         };
@@ -140,10 +152,14 @@ impl KernelSchemas {
                 "$ref": format!("{}#/$defs/{}", schema["$id"].as_str().unwrap(), definition),
             }),
         };
-        self.validate_value(instance, &target)
+        self.validate_limit(instance, &target, max_errors)
     }
 
     pub fn validate_value(&self, instance: &Value, schema: &Value) -> Vec<String> {
+        self.validate_limit(instance, schema, usize::MAX)
+    }
+
+    fn validate_limit(&self, instance: &Value, schema: &Value, max_errors: usize) -> Vec<String> {
         let validator = match jsonschema::options()
             .with_draft(jsonschema::Draft::Draft202012)
             .with_retriever(self.clone())
@@ -154,7 +170,22 @@ impl KernelSchemas {
         };
         validator
             .iter_errors(instance)
+            .take(max_errors.max(1))
             .map(|error| format!("{}: {}", error.instance_path(), error))
             .collect()
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn validation_stops_at_error_limit() {
+        let kernel = KernelSchemas::shared();
+        assert_eq!(
+            kernel
+                .validate_bounded(&json!({}), "production-plan", Some("RateCard"), 2)
+                .len(),
+            2
+        );
     }
 }

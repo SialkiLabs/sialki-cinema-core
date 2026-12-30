@@ -59,11 +59,13 @@ closed sessions fail credential validation with `CAPABILITY_DENIED`.
 4. **Validate deterministic gates**: Call `cinema_gate_validate` with
    `project_id`, `draft_id`, and optional `gate`:
    - Active values: `""`, `"script"`, `"preflight"`, `"i-01"`, `"i-03"`,
-     and `"voice-01"`.
-   - The three live standalone gates require an active project session for
-     controller proof and allowed seats. Each requires exactly one admitted
-     `script` envelope matching the project, stored draft ID, source format,
-     draft SHA-256, and contained bytes. Missing or ambiguous binding returns
+     `"voice-01"`, `"production plan"`, `"production_plan"`,
+     `"production_plan_gate"`, `"closure"`, and `"closure_gate"`.
+   - The five live standalone gates (`i-01`, `i-03`, `voice-01`, production
+     planning and closure) require an active project session for controller
+     proof and allowed seats. Each requires exactly one admitted `script`
+     envelope matching the project, stored draft ID, source format, draft
+     SHA-256, and contained bytes. Missing or ambiguous binding returns
      `CHECK_STATUS_BLOCKED` and process exit `3`.
    - `"i-01"` validates declarations, logical references, exact five field
      revision pointers, and external identifier exclusions. `"i-03"` evaluates
@@ -79,15 +81,19 @@ closed sessions fail credential validation with `CAPABILITY_DENIED`.
      status message; internal score observations computed inside the narrative
      evaluator are omitted from standalone MCP findings to preserve answer key
      confidentiality, and answer keys or unmasked dialogue are never returned.
+   - Production planning evaluates `PROD-01` through `PROD-04` and `COST-01`
+     against the exact script, locked Bible and independently approved rate
+     card. Standalone closure evaluates I-16 against a unique current locked
+     Bible and applicable timing registers. Both return controlled findings
+     with no source or planning evidence. `dispatch` and `dispatch_gate` remain
+     deferred and return `CHECK_STATUS_BLOCKED` with process exit `3` and
+     message `The requested gate has no admitted evaluator`.
    - Interpret `gate_report` using `exit_code` and `process_exit_code`:
      `GATE_EXIT_CODE_PASS` (`0`), `GATE_EXIT_CODE_VALIDATION_FAIL` (`2`),
      `GATE_EXIT_CODE_BLOCKED` (`3`). Any `CHECK_STATUS_BLOCKED` finding forces
      exit code `3` and dominates failures.
-   - Task 8B deferred gates fail closed with `CHECK_STATUS_BLOCKED`
-     (`process_exit_code` `3`): `"dispatch_gate"`, `"dispatch"`,
-     `"production plan"`, `"production_plan"`, `"production_plan_gate"`,
-     `"closure"`, and `"closure_gate"`. Any other `gate` value returns
-     `INVALID_ARGUMENT`. Never fabricate or override a blocked gate.
+   - Any other `gate` value returns `INVALID_ARGUMENT`. Never fabricate or
+     override a blocked gate.
 5. **Query canon and verify ledger**:
    - Call `cinema_canon_query` with `project_id`, `query`, and optional `limit`
      to search the SQLite WAL + FTS5 Narrative Causal Ledger.

@@ -35,7 +35,7 @@ pub fn validate_governance_record(
     schema_name: &str,
     definition: Option<&str>,
 ) -> Vec<String> {
-    KernelSchemas::shared().validate(instance, schema_name, definition)
+    KernelSchemas::shared().validate_bounded(instance, schema_name, definition, 12)
 }
 
 fn str_of(value: &Value) -> &str {
@@ -91,7 +91,15 @@ where
     I: IntoIterator,
     I::Item: Into<EvidenceRef<'a>>,
 {
-    check_human_authentication_inner(Some(human), subject, evidence_ids, context, rule, None, charge)
+    check_human_authentication_inner(
+        Some(human),
+        subject,
+        evidence_ids,
+        context,
+        rule,
+        None,
+        charge,
+    )
 }
 
 pub(crate) fn check_human_authentication_inner<'a, I>(
@@ -285,7 +293,12 @@ fn check_human_approval_inner(
     let rule = "I-04";
     charge()?;
     let Some(record) = approval_record else {
-        return Ok(vec![finding(rule, Status::Blocked, "Approval record is missing", Vec::new())]);
+        return Ok(vec![finding(
+            rule,
+            Status::Blocked,
+            "Approval record is missing",
+            Vec::new(),
+        )]);
     };
     if closure.is_some() {
         charge_governance_arrays(record, &mut charge)?;
@@ -316,7 +329,12 @@ fn check_human_approval_inner(
         }
     }
     if str_of(&record["status"]) != "ACTIVE" || !record["revocation"].is_null() {
-        return Ok(vec![finding(rule, Status::Fail, "Approval is not active or is revoked", ev(&[identity]))]);
+        return Ok(vec![finding(
+            rule,
+            Status::Fail,
+            "Approval is not active or is revoked",
+            ev(&[identity]),
+        )]);
     }
     let issued = match decision_time(str_of(&record["issued_at"])) {
         Ok(issued) => issued,
@@ -344,7 +362,12 @@ fn check_human_approval_inner(
         },
     };
     if expiry.is_some_and(|expiry| expiry <= issued) {
-        return Ok(vec![finding(rule, Status::Fail, "Approval issue/expiry window is empty", ev(&[identity]))]);
+        return Ok(vec![finding(
+            rule,
+            Status::Fail,
+            "Approval issue/expiry window is empty",
+            ev(&[identity]),
+        )]);
     }
     charge()?;
     let Some(context) = context.filter(|c| c.graph_complete()) else {
@@ -599,9 +622,11 @@ mod tests {
         let exhausted = check_human_authentication_borrowed(
             &human,
             &subject,
-            ["EVD-MISS", "EVD-HIT", "EVD-NEVER"].into_iter().inspect(|_| {
-                miss_visited += 1;
-            }),
+            ["EVD-MISS", "EVD-HIT", "EVD-NEVER"]
+                .into_iter()
+                .inspect(|_| {
+                    miss_visited += 1;
+                }),
             Some(&context),
             "I-01",
             || {
