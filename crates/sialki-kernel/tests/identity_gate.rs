@@ -2,12 +2,12 @@
 
 mod common;
 
-use common::{envelope, pointer, IndexedFixture};
+use common::{envelope, pointer, IndexedFixture, WHEN};
 use serde_json::{json, Value};
 use sialki_kernel::canonical::{canonicalize, sha256_canonical};
 use sialki_kernel::gates::context::{load_decision_context, DecisionContext};
 use sialki_kernel::gates::identity::{check_identity, walk_nodes};
-use sialki_kernel::gates::report::Status;
+use sialki_kernel::gates::report::{build_report, Finding, ReportRequest, Status};
 
 fn add(fixture: &mut IndexedFixture, name: &str, payload: Value, kind: &str) -> Value {
     let raw = canonicalize(&payload).unwrap();
@@ -137,7 +137,7 @@ fn exact_semantic_reference_failures_are_rejected() {
             assert!(
                 !findings.iter().any(|row| row
                     .message
-                    .contains("Referenced logical identity is never declared")),
+                    .contains("Dangling logical reference in the admitted project scope")),
                 "unexpected undeclared identity finding, got: {findings:?}"
             );
             assert_eq!(findings.len(), 1, "{findings:?}");
@@ -887,7 +887,7 @@ fn unvalidated_approval_lookalike_keeps_all_pointer_slots_active() {
         &mut fixture,
         "ART-FAKE-APPROVAL",
         json!({
-            "approval_id": "APR-FAKE",
+            "approval_type": "script_lock",
             "validation_report_ref": 42,
         }),
         "research",
@@ -895,10 +895,13 @@ fn unvalidated_approval_lookalike_keeps_all_pointer_slots_active() {
     let context = fixture.load(true).unwrap();
     let findings = check_identity(&candidate, Some(&context));
     assert_eq!(verdict(&findings), "FAIL", "{findings:?}");
-    assert!(
-        has_finding(&findings, "Incomplete or extended revision pointer"),
-        "expected pointer validation finding, got: {findings:?}"
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert_eq!(findings[0].rule, "I-01");
+    assert_eq!(
+        findings[0].message,
+        "Incomplete or extended revision pointer"
     );
+    assert_eq!(findings[0].evidence, ["/validation_report_ref"]);
 }
 
 #[test]
@@ -918,12 +921,58 @@ fn oversized_authority_evidence_refs_exceeds_shared_traversal_budget() {
     let candidate = add(&mut fixture, "ART-AUTH-HUGE", payload, "research");
     let context = fixture.load(true).unwrap();
     let findings = check_identity(&candidate, Some(&context));
-    assert_eq!(verdict(&findings), "FAIL", "{findings:?}");
-    assert!(
-        has_finding(
-            &findings,
-            "Malformed, cyclic or excessive structured identity input"
-        ),
-        "expected traversal budget finding, got: {findings:?}"
+    assert_authority_budget_blocked(findings);
+}
+
+fn assert_authority_budget_blocked(findings: Vec<Finding>) {
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert_eq!(findings[0].rule, "I-01");
+    assert_eq!(findings[0].status, Status::Blocked);
+    assert_eq!(
+        findings[0].message,
+        "Authority authentication exceeded the identity traversal budget"
     );
+    assert_eq!(findings[0].evidence, ["IdentityTraversal"]);
+    let report = build_report(&ReportRequest {
+        project_id: "PRJ-TEST".into(),
+        subcommand: "envelope".into(),
+        started_at: WHEN.into(),
+        finished_at: WHEN.into(),
+        candidate: None,
+        checks: findings,
+        strict: false,
+    })
+    .unwrap();
+    assert_eq!(report["result"], "BLOCKED");
+    assert_eq!(report["exit_code"], 3);
+}
+
+#[test]
+fn nonstring_authority_evidence_exhausts_the_shared_budget() {
+    let run = |size| {
+        let mut fixture = IndexedFixture::new();
+        let source = add(&mut fixture, "ART-SOURCE", json!({}), "research");
+        let human = json!({"approver_type": "human", "human_id": "HUM-01", "authority": "founder"});
+        let body = json!({
+            "subject": pointer(&source),
+            "approver": human, "issued_by": human, "verified_by": human,
+            "evidence_refs": vec![Value::Null; size],
+        });
+        assert!(walk_nodes(&body).is_ok());
+        let candidate = add(&mut fixture, "ART-AUTH", body, "research");
+        let context = fixture.load(true).unwrap();
+        check_identity(&candidate, Some(&context))
+    };
+    let small = run(3);
+    assert_eq!(small.len(), 3, "{small:?}");
+    for row in small {
+        assert_eq!(row.status, Status::Blocked);
+        assert_eq!(
+            row.message,
+            "No independently admitted current authentication for this exact human and subject"
+        );
+        assert!(row.evidence.is_empty());
+    }
+    // Three authority checks share one array that fits the structural walk on its own.
+    assert_authority_budget_blocked(run(90_000));
 }

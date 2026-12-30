@@ -1,10 +1,15 @@
 //! I-05 independently authenticated consent with nonbypassable tenant scope.
 
-use crate::gates::approvals::{check_authenticated_human, check_human_approval, validate_governance_record};
+use crate::gates::approvals::{
+    charge_governance_arrays, check_human_approval, check_human_approval_in_graph,
+    check_human_authentication_inner, validate_governance_record,
+};
 use crate::gates::context::{decision_time, DecisionContext};
 use crate::gates::ranges::{ev, finding};
 use crate::gates::report::{Finding, Status};
-use crate::gates::revocation::check_revision_revocation;
+use crate::gates::revocation::{
+    check_revision_revocation, check_revision_revocation_with_closure, RevocationClosure,
+};
 use serde_json::Value;
 
 pub const CONSENT_REQUIRED_KINDS: [&str; 4] =
@@ -40,10 +45,18 @@ fn str_of(value: &Value) -> &str {
     value.as_str().unwrap_or("")
 }
 
-fn contains(value: &Value, item: &str) -> bool {
-    value
-        .as_array()
-        .is_some_and(|list| list.iter().any(|entry| entry.as_str() == Some(item)))
+fn contains(
+    value: &Value,
+    item: &str,
+    charge: &mut impl FnMut() -> Result<(), ()>,
+) -> Result<bool, ()> {
+    for entry in value.as_array().into_iter().flatten() {
+        charge()?;
+        if entry.as_str() == Some(item) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 pub fn check_rights_clearance(
@@ -51,30 +64,60 @@ pub fn check_rights_clearance(
     request: &RightsRequest,
     context: Option<&DecisionContext>,
 ) -> Vec<Finding> {
+    check_rights_clearance_inner(rights_record, request, context, None, || Ok(()))
+        .expect("unbounded budget")
+}
+
+pub(crate) fn check_rights_clearance_in_graph(
+    record: &Value,
+    request: &RightsRequest,
+    context: &DecisionContext,
+    closure: &RevocationClosure,
+    charge: impl FnMut() -> Result<(), ()>,
+) -> Result<Vec<Finding>, ()> {
+    check_rights_clearance_inner(Some(record), request, Some(context), Some(closure), charge)
+}
+
+fn check_rights_clearance_inner(
+    rights_record: Option<&Value>,
+    request: &RightsRequest,
+    context: Option<&DecisionContext>,
+    closure: Option<&RevocationClosure>,
+    mut charge: impl FnMut() -> Result<(), ()>,
+) -> Result<Vec<Finding>, ()> {
     let rule = "I-05";
+    charge()?;
     let Some(record) = rights_record else {
-        return vec![finding(rule, Status::Blocked, "Rights record is missing", Vec::new())];
+        return Ok(vec![finding(
+            rule,
+            Status::Blocked,
+            "Rights record is missing",
+            Vec::new(),
+        )]);
     };
+    if closure.is_some() {
+        charge_governance_arrays(record, &mut charge)?;
+    }
     let errors = validate_governance_record(record, "approval-and-rights", Some("right"));
     if !errors.is_empty() {
-        return vec![finding(
+        return Ok(vec![finding(
             rule,
             Status::Fail,
             "Rights violate the closed kernel contract",
             errors.into_iter().take(12).collect(),
-        )];
+        )]);
     }
     let identity = str_of(&record["rights_record_id"]);
     let subject = &record["subject"];
     if str_of(&record["project_id"]) != request.requester_project_id.as_str()
         || str_of(&subject["project_id"]) != request.requester_project_id.as_str()
     {
-        return vec![finding(
+        return Ok(vec![finding(
             rule,
             Status::Fail,
             "Cross-tenant rights use denied, including privileged service paths",
             ev(&[identity, &request.privileged_caller.to_string()]),
-        )];
+        )]);
     }
     let consent = str_of(&record["consent_status"]);
     let right_kind = str_of(&record["right_kind"]);
@@ -83,35 +126,58 @@ pub fn check_rights_clearance(
         || matches!(consent, "REVOKED" | "EXPIRED" | "PENDING")
         || (CONSENT_REQUIRED_KINDS.contains(&right_kind) && consent != "VERIFIED_ACTIVE")
     {
-        return vec![finding(
+        return Ok(vec![finding(
             rule,
             Status::Fail,
             "Current CLEARED rights and applicable VERIFIED_ACTIVE consent are required",
             ev(&[identity]),
-        )];
+        )]);
     }
     let Some(context) = context.filter(|c| c.graph_complete()) else {
-        return vec![finding(
+        return Ok(vec![finding(
             rule,
             Status::Blocked,
             "Independent complete rights context is unavailable",
             ev(&[identity]),
-        )];
+        )]);
     };
-    let data = context.data();
+    charge()?;
+    let data = context.data_ref();
     if str_of(&data["project_id"]) != request.requester_project_id.as_str() {
-        return vec![finding(rule, Status::Fail, "Requester and admitted context tenants differ", ev(&[identity]))];
+        return Ok(vec![finding(
+            rule,
+            Status::Fail,
+            "Requester and admitted context tenants differ",
+            ev(&[identity]),
+        )]);
     }
-    if context.record(identity).as_ref() != Some(record) {
-        return vec![finding(rule, Status::Blocked, "Exact rights record is not uniquely indexed", ev(&[identity]))];
+    charge()?;
+    if context.record_ref(identity) != Some(record) {
+        return Ok(vec![finding(
+            rule,
+            Status::Blocked,
+            "Exact rights record is not uniquely indexed",
+            ev(&[identity]),
+        )]);
     }
-    let actual = context.resolve_revision(subject);
+    charge()?;
+    let actual = context.revision(subject);
     let content = context.content_bytes(subject);
     let Some(actual) = actual.filter(|_| content.is_some()) else {
-        return vec![finding(rule, Status::Blocked, "Actual rights subject is unresolved", ev(&[identity]))];
+        return Ok(vec![finding(
+            rule,
+            Status::Blocked,
+            "Actual rights subject is unresolved",
+            ev(&[identity]),
+        )]);
     };
-    if !contains(&actual["rights_refs"], identity) {
-        return vec![finding(rule, Status::Fail, "Rights record is not attached to the exact subject", ev(&[identity]))];
+    if !contains(&actual["rights_refs"], identity, &mut charge)? {
+        return Ok(vec![finding(
+            rule,
+            Status::Fail,
+            "Rights record is not attached to the exact subject",
+            ev(&[identity]),
+        )]);
     }
     let scope = &record["scope"];
     let territory = request
@@ -122,45 +188,55 @@ pub fn check_rights_clearance(
         .retention_until
         .clone()
         .or_else(|| data["retention_until"].as_str().map(str::to_string));
-    if !contains(&scope["purposes"], &request.requested_purpose)
-        || !contains(&scope["media"], &request.requested_medium)
-        || !contains(&scope["provider_routes"], &request.requested_provider)
-        || (!contains(&scope["territories"], &territory) && !contains(&scope["territories"], "WORLDWIDE"))
+    if !contains(&scope["purposes"], &request.requested_purpose, &mut charge)?
+        || !contains(&scope["media"], &request.requested_medium, &mut charge)?
+        || !contains(
+            &scope["provider_routes"],
+            &request.requested_provider,
+            &mut charge,
+        )?
+        || (!contains(&scope["territories"], &territory, &mut charge)?
+            && !contains(&scope["territories"], "WORLDWIDE", &mut charge)?)
     {
-        return vec![finding(
+        return Ok(vec![finding(
             rule,
             Status::Fail,
             "Purpose, medium, territory or provider lies outside explicit rights scope",
             ev(&[identity]),
-        )];
+        )]);
     }
     if str_of(&data["requested_purpose"]) != request.requested_purpose.as_str()
         || str_of(&data["requested_medium"]) != request.requested_medium.as_str()
         || str_of(&data["requested_provider"]) != request.requested_provider.as_str()
         || str_of(&data["requested_territory"]) != territory
     {
-        return vec![finding(
+        return Ok(vec![finding(
             rule,
             Status::Fail,
             "Caller cannot widen the independently pinned requested scope",
             ev(&[identity]),
-        )];
+        )]);
     }
     let pinned_retention = data["retention_until"].as_str();
     if let (Some(requested), Some(pinned)) = (request.retention_until.as_deref(), pinned_retention) {
         let widen = match (decision_time(requested), decision_time(pinned)) {
             (Ok(requested), Ok(pinned)) => requested > pinned,
             _ => {
-                return vec![finding(rule, Status::Fail, "Invalid rights or retention timestamp", ev(&[identity]))];
+                return Ok(vec![finding(
+                    rule,
+                    Status::Fail,
+                    "Invalid rights or retention timestamp",
+                    ev(&[identity]),
+                )]);
             }
         };
         if widen {
-            return vec![finding(
+            return Ok(vec![finding(
                 rule,
                 Status::Fail,
                 "Caller cannot widen independently pinned retention horizon",
                 ev(&[identity]),
-            )];
+            )]);
         }
     }
     let at = decision_time(request.current_time.as_deref().unwrap_or(str_of(&data["decision_at"])));
@@ -190,12 +266,12 @@ pub fn check_rights_clearance(
         _ => false,
     };
     if !effective {
-        return vec![finding(
+        return Ok(vec![finding(
             rule,
             Status::Fail,
             "Clearance, verification, scope or retention is not effective at decision time",
             ev(&[identity]),
-        )];
+        )]);
     }
     if let Some(until) = &until {
         let horizon = decision_time(until);
@@ -216,64 +292,81 @@ pub fn check_rights_clearance(
             _ => false,
         };
         if !retention_ok {
-            return vec![finding(
+            return Ok(vec![finding(
                 rule,
                 Status::Fail,
                 "Requested retention exceeds active rights or deletion horizon",
                 ev(&[identity]),
-            )];
+            )]);
         }
     }
-    let evidence_ids: Vec<String> = record["evidence_refs"]
-        .as_array()
-        .map(|list| list.iter().map(|r| str_of(r).to_string()).collect())
-        .unwrap_or_default();
-    let verified_by = if record["verified_by"].is_null() {
-        None
-    } else {
-        Some(&record["verified_by"])
-    };
-    let mut findings = check_authenticated_human(
-        verified_by,
-        &evidence_ids,
+    let mut findings = check_human_authentication_inner(
+        Some(&record["verified_by"]),
         subject,
+        record["evidence_refs"].as_array().into_iter().flatten(),
         Some(context),
         rule,
         request.current_time.as_deref(),
-    );
-    let gates: Vec<Value> = actual["approval_refs"]
-        .as_array()
-        .map(|refs| {
-            refs.iter()
-                .filter_map(|reference| context.record(str_of(reference)))
-                .filter(|gate| {
-                    gate.get("approval_type").and_then(Value::as_str) == Some("rights_consent_clearance")
-                        && gate.get("subject") == Some(subject)
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    if gates.is_empty() {
+        &mut charge,
+    )?;
+    let mut found = false;
+    for reference in actual["approval_refs"].as_array().into_iter().flatten() {
+        charge()?;
+        let Some(gate) = reference.as_str().and_then(|id| context.record_ref(id)) else {
+            continue;
+        };
+        if gate["approval_type"] != "rights_consent_clearance" || gate["subject"] != *subject {
+            continue;
+        }
+        found = true;
+        let rows = match closure {
+            Some(shared) => check_human_approval_in_graph(
+                Some(gate),
+                Some(subject),
+                Some("rights_use"),
+                context,
+                shared,
+                &mut charge,
+            )?,
+            None => check_human_approval(
+                Some(gate),
+                Some(subject),
+                request.current_time.as_deref(),
+                Some(context),
+                Some("rights_use"),
+            ),
+        };
+        for result in rows {
+            findings.push(finding(
+                rule,
+                result.status,
+                &result.message,
+                result.evidence,
+            ));
+        }
+    }
+    if !found {
         findings.push(finding(
             rule,
             Status::Blocked,
             "Exact independently authenticated rights clearance approval is missing",
             ev(&[identity]),
         ));
-    } else {
-        for gate in &gates {
-            for result in check_human_approval(
-                Some(gate),
-                Some(subject),
-                request.current_time.as_deref(),
-                Some(context),
-                Some("rights_use"),
-            ) {
-                findings.push(finding(rule, result.status, &result.message, result.evidence));
-            }
-        }
     }
-    findings.extend(check_revision_revocation(subject, Some(context), rule));
+    let revocations = match closure {
+        Some(shared) => {
+            check_revision_revocation_with_closure(subject, context, shared, &mut charge)?
+        }
+        None => check_revision_revocation(subject, Some(context), rule),
+    };
+    for result in revocations {
+        findings.push(finding(
+            rule,
+            result.status,
+            &result.message,
+            result.evidence,
+        ));
+    }
     if right_kind == "cultural_training_rag" {
         let gate = &record["cultural_gate"];
         findings.push(finding(
@@ -288,5 +381,5 @@ pub fn check_rights_clearance(
             ]),
         ));
     }
-    findings
+    Ok(findings)
 }

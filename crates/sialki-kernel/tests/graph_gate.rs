@@ -71,7 +71,7 @@ fn work(reference: &Value, identity: &str, depends: Vec<String>) -> Value {
     })
 }
 
-fn pass_report(fixture: &mut IndexedFixture, target: &Value, identity: &str) -> Value {
+fn pass_report_body(target: &Value) -> Value {
     let checks = ["SCHEMA", "I-01", "I-02", "I-03", "I-06", "I-04"]
         .into_iter()
         .map(|rule| Finding {
@@ -81,7 +81,7 @@ fn pass_report(fixture: &mut IndexedFixture, target: &Value, identity: &str) -> 
             message: "Exact independently recorded check in this fixture".to_string(),
         })
         .collect();
-    let report = build_report(&ReportRequest {
+    build_report(&ReportRequest {
         project_id: "PRJ-TEST".to_string(),
         subcommand: "envelope".to_string(),
         started_at: WHEN.to_string(),
@@ -98,8 +98,17 @@ fn pass_report(fixture: &mut IndexedFixture, target: &Value, identity: &str) -> 
         checks,
         strict: false,
     })
-    .unwrap();
-    add(fixture, identity, report, "validation_report", Vec::new())
+    .unwrap()
+}
+
+fn pass_report(fixture: &mut IndexedFixture, target: &Value, identity: &str) -> Value {
+    add(
+        fixture,
+        identity,
+        pass_report_body(target),
+        "validation_report",
+        Vec::new(),
+    )
 }
 
 fn locked_parent(fixture: &mut IndexedFixture) -> Value {
@@ -1513,4 +1522,56 @@ fn excess_nested_report_evidence_blocks_with_exit_code_3() {
     .unwrap();
     assert_eq!(built["result"], json!("BLOCKED"));
     assert_eq!(built["exit_code"], json!(3));
+}
+
+#[test]
+fn malformed_report_exhausts_raw_evidence_budget_before_integrity() {
+    let run = |size| {
+        let mut fixture = IndexedFixture::new();
+        let mut parent = locked_parent(&mut fixture);
+        let mut body = pass_report_body(&parent);
+        // The report stores the result of decision_hash in report_sha256.
+        assert!(body
+            .as_object_mut()
+            .unwrap()
+            .remove("report_sha256")
+            .is_some());
+        body["checks"][0]["evidence"] = Value::Array(vec![Value::Null; size]);
+        let report = add(
+            &mut fixture,
+            "ART-CORRUPT",
+            body,
+            "validation_report",
+            Vec::new(),
+        );
+        parent["validation_report_ref"] = pointer(&report);
+        replace(&mut fixture, "ART-PARENT.json", parent.clone());
+        let context = fixture.load(true).unwrap();
+        let rows = check_graph_dependencies(&pointer(&parent), &[], Some(&context));
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(rows[0].rule, "I-03");
+        rows
+    };
+    let small = run(1);
+    assert_eq!(small[0].status, Status::Fail);
+    assert_eq!(small[0].message, "Actual validation report lacks intact exact subject PASS, applicable coverage, captured evidence or valid clock");
+    let rows = run(50_001);
+    assert_eq!(rows[0].status, Status::Blocked);
+    assert_eq!(
+        rows[0].message,
+        "Graph verification exceeded its aggregate step budget"
+    );
+    assert_eq!(rows[0].evidence, ["steps=50001"]);
+    let report = build_report(&ReportRequest {
+        project_id: "PRJ-TEST".into(),
+        subcommand: "envelope".into(),
+        started_at: WHEN.into(),
+        finished_at: WHEN.into(),
+        candidate: None,
+        checks: rows,
+        strict: false,
+    })
+    .unwrap();
+    assert_eq!(report["result"], "BLOCKED");
+    assert_eq!(report["exit_code"], 3);
 }

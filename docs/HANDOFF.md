@@ -23,14 +23,150 @@ job `158753248283` in 15m23s. Codex signoff on `b62ab2c` closed 12 of 17
 findings, leaving 5 residual findings open (`H-02`, `M-02`, `M-03`, `L-03`,
 and `I-01`).
 
-The final clearance pass above `b62ab2c2d278428654757a51abbb16e517112aa8`
-remediates all 5 residual findings locally on Windows. Resolve the final
-clearance commit with
-`git log -1 --format=%H -- crates/sialki-kernel/src/gates/graph.rs`.
-Publication, hosted three OS CI (including `go test -race`), and final read
-only Codex signoff follow owner push before Task 8B admission.
+The next published commit was
+`4ccac26684e363fddd45c35ebe8a1f3e8f04c9c2`. The owner supplied the following
+hosted history for [run 51409556467](https://github.com/SialkiLabs/sialki-cinema-core/actions/runs/51409556467).
+On attempt 3, `ubuntu-latest` job `158880397747` succeeded in 10m20s and
+`windows-latest` job `158880398741` succeeded in 12m49s. Runner capacity
+caused cancellation of `macos-latest` on attempts 1 through 3. Astra
+reported 13 CLOSED, 4 OPEN, 0 REGRESSION. This closed `L-03` and left
+`H-02`, `M-02`, `M-03` and `I-01` open.
 
-### Task 8A final clearance pass (above b62ab2c)
+### Task 8A local clearance above 4ccac26
+
+Resolve this commit with
+`git log --reverse --format=%H 4ccac26..main -- crates/sialki-kernel/src/gates/rights.rs`
+and take the first result.
+
+#### Eight modified files
+
+- `crates/sialki-kernel/src/gates/approvals.rs`
+- `crates/sialki-kernel/src/gates/graph.rs`
+- `crates/sialki-kernel/src/gates/identity.rs`
+- `crates/sialki-kernel/src/gates/rights.rs`
+- `crates/sialki-kernel/tests/graph_gate.rs`
+- `crates/sialki-kernel/tests/identity_gate.rs`
+- `docs/ARCHITECTURE.md`
+- `docs/HANDOFF.md`
+
+#### Remediation
+
+- `H-02` isolates the invalid tagged approval at schema selection and
+  asserts one I-01 finding at `/validation_report_ref`. Admission rejects
+  malformed tagged records, so the integration fixture uses an untagged
+  body without a dangling ID. The anchor guard checks the actual message.
+- `M-02` charges raw evidence before string conversion, including nulls.
+  Exhaustion during authority checks now yields one I-01 `BLOCKED`
+  finding and exit 3. The existing string case checks the same result.
+  Structural errors retain their separate `FAIL` result.
+- `M-03` shares one lazy graph closure and one step counter across rights,
+  nested approvals, direct approvals and revocation. The existing borrowed
+  `DecisionContext::revision` resolves subjects. The closure builder charges
+  each entry of `indexed_records_slice()`. Direct lookups use `record_ref`.
+  The graph charges raw invalidation, dependency and approval entries.
+  It reserves report evidence work before integrity verification and
+  discards incomplete results on exhaustion.
+- `I-01` reconciles all six defensive refinements in
+  [ARCHITECTURE.md](ARCHITECTURE.md) and records the previous CI and audit.
+
+#### Five new regression tests
+
+- `invalid_inferred_approval_uses_all_revision_pointer_slots`
+- `nonstring_authority_evidence_exhausts_the_shared_budget`
+- `rights_and_locked_approvals_share_one_revocation_closure`
+- `fixed_cap_blocks_rights_and_nested_approval_evidence_without_caching`
+- `malformed_report_exhausts_raw_evidence_budget_before_integrity`
+
+#### Windows verification above 4ccac26
+
+VS 2022 Build Tools `vcvars64.bat` initialized the environment with
+`CARGO_INCREMENTAL=0`, `CI=true` and `CGO_ENABLED=0`. Process checks
+found zero running `sialki-desktop` processes. Local verification logs
+are in the ignored directory `target/clearance-4ccac26/`.
+
+Before production edits, a sandbox run of
+`cargo test --locked -p sialki-kernel --lib --test identity_gate --test graph_gate --no-fail-fast -- invalid_inferred_approval nonstring_authority malformed_report_exhausts rights_and_locked fixed_cap_blocks_rights unvalidated_approval_lookalike`
+passed one test and hit five Windows fixture access errors. Running the
+same compiled tests outside the sandbox passed both pointer cases and
+reproduced four accounting failures. After the initial changes,
+`cargo test --locked -p sialki-kernel --lib --test identity_gate --test graph_gate --test governance_gates --no-fail-fast -- gates::identity::tests gates::approvals::tests gates::graph::tests nonstring_authority malformed_report_exhausts unvalidated_approval_lookalike oversized_authority rights`
+passed 18 tests across 4 suites with 0 failed, 0 ignored and 173 filtered
+out. Review then added the revoked subject control, charged governance
+arrays before validation and made the malformed report fixture remove
+`report_sha256`, the actual field produced by `decision_hash`.
+
+The final local checks used the following commands.
+
+- `cargo clippy --workspace --all-targets --locked -- -D warnings` passed
+  in 20.11s with zero warnings.
+- `cargo test --workspace --locked` ran outside the sandbox. All 521
+  tests passed across 44 suites, with 0 failed, 0 ignored, 0 measured
+  and 0 filtered out. Counts include 99 kernel unit tests, 37 in
+  `graph_gate`, 37 in `identity_gate` and 18 in `governance_gates`.
+  All five new tests passed. `deferred_task_8b_gates_remain_blocked`
+  verified all seven requested gate spellings return `BLOCKED` and exit 3.
+- `cargo test --locked -p sialki-crdt --no-default-features` passed 14
+  tests across 2 suites, with 0 failed, 0 ignored, 0 measured and 0
+  filtered out.
+- `cargo build-kernel-release-windows` passed in 1m 54s with static CRT
+  for `x86_64-pc-windows-msvc`.
+
+From `go/` the following commands all exited 0. The dependency query
+returned no packages, giving `CGO_DEPS=[]`.
+
+```text
+go build -trimpath -o ../target/release/sialki.exe ./cmd/sialki
+go build -trimpath -o ../target/release/sialki-mcp.exe ./cmd/sialki-mcp
+go build -trimpath -o ../target/release/sialki-cloud.exe ./cmd/sialki-cloud
+go vet ./...
+go build ./...
+go list -deps -f '{{if .CgoFiles}}{{.ImportPath}}{{end}}' ./...
+```
+
+The Go tests used these absolute paths.
+
+```text
+SIALKI_TEST_KERNEL=C:\Users\Getko\SIALKI-LABS\sialki-cinema-core\target\x86_64-pc-windows-msvc\release\sialki-kerneld.exe
+SIALKI_TEST_GATEWAY=C:\Users\Getko\SIALKI-LABS\sialki-cinema-core\target\release\sialki-mcp.exe
+SIALKI_TEST_RELEASE_GATEWAY=C:\Users\Getko\SIALKI-LABS\sialki-cinema-core\target\release\sialki-mcp.exe
+SIALKI_TEST_CLI=C:\Users\Getko\SIALKI-LABS\sialki-cinema-core\target\release\sialki.exe
+SIALKI_TEST_CLOUD=C:\Users\Getko\SIALKI-LABS\sialki-cinema-core\target\release\sialki-cloud.exe
+```
+
+From `go/`, `go test -count=1 -v ./...` ran outside the sandbox
+and exited 0. Seven packages passed, three had no test files and none
+were cached. All 68 top level tests and 81 subtests passed with zero
+failures and zero skips. `TestMCPProcesses` passed in 13.61s and
+`TestReleaseBinaryDependencies` passed in 0.24s. All four subtests
+passed for `sialki-kerneld`, `sialki-mcp`, `sialki` and `sialki-cloud`.
+The kernel imported `advapi32.dll`, `api-ms-win-core-synch-l1-2-0.dll`,
+`bcryptprimitives.dll`, `kernel32.dll` and `ntdll.dll`. Each Go binary
+imported only `kernel32.dll`.
+
+The following checks exited 0.
+
+```text
+git diff --no-ext-diff --no-textconv --exit-code d6b0d3f52712099b1144b15454a02b7572b659a4 -- proto/ Cargo.toml Cargo.lock .cargo/audit.toml vendor/ testdata/ crates/sialki-kernel/src/gates/report.rs crates/sialki-kernel/src/gates/fdx.rs .github/workflows/ci.yml apps/desktop/ packages/ui/ go/cmd/sialki-mcp/packaging_test.go
+git diff --check
+git diff --cached --check
+```
+
+The review of `git diff 4ccac26` found no changes in the 12 protected
+paths against `d6b0d3f`, no deleted tests and no owning context calls
+across the six files listed in the architecture notes. The added line
+scan found zero U+2013 or U+2014 characters. Hyphens in the additions
+occur only in identifiers, paths, URLs and commands.
+
+The local review found no regression in the 13 previously closed
+findings. All 17 are ready for independent review. The Windows checks
+did not include `go test -race` or the hosted macOS build.
+
+Owner push to `origin/main`, hosted CI on all three operating systems
+and fresh read only signoff remain pending. Keep Task 8B closed until
+those checks succeed. This session did not access the oracle, push or
+request any hosted run.
+
+### Historical clearance pass published as 4ccac26
 
 Modified files in the final clearance pass (10 total):
 
@@ -131,10 +267,6 @@ running. Zero owning context calls (`context.record(`, `context.records(`,
 - Not executed in this final clearance pass: `cargo audit --deny warnings`,
   oracle inspection (`..\_SIALKI-CINEMA-ENGINE` excluded by strict boundary),
   publication push, and hosted three OS CI for the final clearance commit.
-
-Next concrete step: push `main` to `origin/main`, verify hosted three OS CI
-(including `go test -race` and macOS iOS library builds), and complete final
-read only Codex signoff before admitting Task 8B.
 
 ### Earlier Task 8A signoff clearance remediation (published as b62ab2c)
 

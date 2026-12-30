@@ -134,6 +134,12 @@ struct NodeVisit<'a> {
     stack_len: usize,
 }
 
+#[derive(Debug)]
+enum IdentityScanError {
+    Invalid,
+    AuthorityBudget,
+}
+
 /// Streaming bounded visitor that retains no output vector and clones
 /// no Value bodies. One shared aggregate node budget is enforced across
 /// all traversed bodies via the caller supplied counter.
@@ -144,9 +150,9 @@ fn visit_nodes_bounded<F>(
     pointer_slots: &BTreeMap<String, PointerSlotSpec>,
     scoped_narrative: bool,
     mut visitor: F,
-) -> Result<Vec<Finding>, String>
+) -> Result<Vec<Finding>, IdentityScanError>
 where
-    F: FnMut(&Value, &NodeVisit<'_>, &mut usize) -> Result<Vec<Finding>, String>,
+    F: FnMut(&Value, &NodeVisit<'_>, &mut usize) -> Result<Vec<Finding>, IdentityScanError>,
 {
     let mut stack: Vec<VisitFrame<'_>> = vec![VisitFrame {
         node: value,
@@ -168,7 +174,7 @@ where
     {
         *count += 1;
         if depth > 64 || *count > 250_000 {
-            return Err("Identity traversal exceeds its depth/node bound".to_string());
+            return Err(IdentityScanError::Invalid);
         }
         let visit = NodeVisit {
             path: &path,
@@ -182,9 +188,7 @@ where
             Value::Object(map) => {
                 for (key, child) in map {
                     if depth + 1 > 64 || *count + stack.len() >= 250_000 {
-                        return Err(
-                            "Identity traversal exceeds its depth/node bound".to_string()
-                        );
+                        return Err(IdentityScanError::Invalid);
                     }
                     let escaped = escape_json_pointer(key);
                     stack.push(VisitFrame {
@@ -203,9 +207,7 @@ where
                     in_pointer_array || pointer_slots.contains_key(&slot);
                 for (index, child) in items.iter().enumerate() {
                     if depth + 1 > 64 || *count + stack.len() >= 250_000 {
-                        return Err(
-                            "Identity traversal exceeds its depth/node bound".to_string()
-                        );
+                        return Err(IdentityScanError::Invalid);
                     }
                     stack.push(VisitFrame {
                         node: child,
@@ -458,7 +460,8 @@ fn is_revision_like_def(definition: &Value) -> Option<PointerSlotSpec> {
         return None;
     }
     let required = object.get("required")?.as_array()?;
-    let required_names: BTreeSet<&str> = required.iter().filter_map(Value::as_str).collect();
+    let required_names: BTreeSet<&str> =
+        required.iter().map(Value::as_str).collect::<Option<_>>()?;
     if required_names.len() != REVISION_FIELDS.len()
         || !REVISION_FIELDS.iter().all(|field| required_names.contains(field))
     {
@@ -915,7 +918,12 @@ pub fn check_identity(artifact: &Value, context: Option<&DecisionContext>) -> Ve
     }
     match check_identity_admitted(artifact, context) {
         Ok(findings) => findings,
-        Err(_) => vec![finding(
+        Err(IdentityScanError::AuthorityBudget) => vec![finding(
+            Status::Blocked,
+            vec!["IdentityTraversal".to_string()],
+            "Authority authentication exceeded the identity traversal budget",
+        )],
+        Err(IdentityScanError::Invalid) => vec![finding(
             Status::Fail,
             vec!["IdentityTraversal".to_string()],
             "Malformed, cyclic or excessive structured identity input",
@@ -969,7 +977,7 @@ fn validated_schema(
 fn scan_identity_body(
     state: &mut IdentityScanState<'_>,
     target: BodyScanTarget<'_>,
-) -> Result<(), String> {
+) -> Result<(), IdentityScanError> {
     let BodyScanTarget {
         record_ref,
         owner,
@@ -1182,10 +1190,7 @@ fn scan_identity_body(
                                 for (_, record) in records {
                                     *count = count.saturating_add(1);
                                     if count.saturating_add(visit.stack_len) > 250_000 {
-                                        return Err(
-                                            "Identity traversal exceeds its depth/node bound"
-                                                .to_string(),
-                                        );
+                                        return Err(IdentityScanError::AuthorityBudget);
                                     }
                                     if record.get("artifact_id").and_then(Value::as_str)
                                         == Some(owner)
@@ -1220,10 +1225,7 @@ fn scan_identity_body(
                                 for (_, proof) in trusted_evidence {
                                     *count = count.saturating_add(1);
                                     if count.saturating_add(visit.stack_len) > 250_000 {
-                                        return Err(
-                                            "Identity traversal exceeds its depth/node bound"
-                                                .to_string(),
-                                        );
+                                        return Err(IdentityScanError::AuthorityBudget);
                                     }
                                     let proof_record = proof.record_ref();
                                     if proof_record["kind"] == "human_authentication"
@@ -1265,7 +1267,7 @@ fn scan_identity_body(
                                 Some(refs) => check_human_authentication_borrowed(
                                     human.as_ref(),
                                     subject.as_ref(),
-                                    refs.iter().filter_map(Value::as_str),
+                                    refs,
                                     Some(context),
                                     "I-01",
                                     &mut charge,
@@ -1279,9 +1281,7 @@ fn scan_identity_body(
                                     &mut charge,
                                 ),
                             }
-                            .map_err(|()| {
-                                "Identity traversal exceeds its depth/node bound".to_string()
-                            })?;
+                            .map_err(|()| IdentityScanError::AuthorityBudget)?;
                             node_findings.extend(
                                 checks
                                     .into_iter()
@@ -1306,9 +1306,7 @@ fn scan_identity_body(
                     if is_array {
                         *count = count.saturating_add(1);
                         if count.saturating_add(visit.stack_len) > 250_000 {
-                            return Err(
-                                "Identity traversal exceeds its depth/node bound".to_string(),
-                            );
+                            return Err(IdentityScanError::Invalid);
                         }
                     }
                     if identity.is_null() {
@@ -1353,7 +1351,7 @@ fn scan_identity_body(
 fn check_identity_admitted(
     artifact: &Value,
     context: &DecisionContext,
-) -> Result<Vec<Finding>, String> {
+) -> Result<Vec<Finding>, IdentityScanError> {
     let mut initial_findings = Vec::new();
     if !context.graph_complete() {
         initial_findings.push(finding(
@@ -1364,7 +1362,7 @@ fn check_identity_admitted(
     }
     let records = context.indexed_records_slice();
     if artifact.get("artifact_id").is_some() {
-        let reference = revision_pointer(artifact).ok_or("Missing revision pointer")?;
+        let reference = revision_pointer(artifact).ok_or(IdentityScanError::Invalid)?;
         if context.revision(&reference) != Some(artifact) {
             return Ok(vec![finding(
                 if context.graph_complete() {
@@ -1410,10 +1408,10 @@ fn check_identity_admitted(
             .unwrap_or(path);
         let mut contained_body = None;
         if record.get("artifact_id").is_some() {
-            let key = revision_key(record).ok_or("Invalid revision key")?;
+            let key = revision_key(record).ok_or(IdentityScanError::Invalid)?;
             let revision_id = record["revision_id"]
                 .as_str()
-                .ok_or("Missing revision ID")?
+                .ok_or(IdentityScanError::Invalid)?
                 .to_string();
             if revisions
                 .get(&revision_id)
@@ -1543,4 +1541,48 @@ fn check_identity_admitted(
         ));
     }
     Ok(findings)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invalid_inferred_approval_uses_all_revision_pointer_slots() {
+        let obj = json!({"record_type": "approval", "validation_report_ref": 42});
+        assert_eq!(
+            schema_for(&obj),
+            Some(("approval-and-rights", Some("approval")))
+        );
+        assert_eq!(validated_schema(&obj, false), (None, true, false));
+        assert!(all_revision_pointer_slots().contains_key("validation_report_ref"));
+        assert!(
+            !revision_pointer_slots("approval-and-rights").contains_key("validation_report_ref")
+        );
+
+        // Admission rejects malformed tagged records, so inject the body at the scan boundary.
+        let envelope = json!({
+            "project_id": "PRJ-TEST", "artifact_id": "ART-TEST", "revision_id": "REV-TEST",
+            "kind": "research", "format": "feature", "media_type": "application/json",
+            "content_path": "body.json", "content_sha256": "a".repeat(64),
+            "dependency_manifest_sha256": "b".repeat(64),
+        });
+        let context = DecisionContext::from_test_parts(
+            json!({"project_id": "PRJ-TEST", "graph_complete": true}),
+            "c".repeat(64),
+            vec![("env.json".into(), envelope.clone())],
+            Vec::new(),
+            true,
+            BTreeMap::from([("body.json".into(), serde_json::to_vec(&obj).unwrap())]),
+        );
+        let findings = check_identity_admitted(&envelope, &context).unwrap();
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert_eq!(findings[0].rule, "I-01");
+        assert_eq!(findings[0].status, Status::Fail);
+        assert_eq!(
+            findings[0].message,
+            "Incomplete or extended revision pointer"
+        );
+        assert_eq!(findings[0].evidence, ["/validation_report_ref"]);
+    }
 }

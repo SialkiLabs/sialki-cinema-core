@@ -6,7 +6,7 @@ use crate::gates::context::{decision_time, DecisionContext};
 use crate::gates::identity::{check_revision_reference, revision_key, revision_pointer};
 use crate::gates::report::{verify_report_integrity, Finding, Status};
 use crate::gates::revocation::{build_revocation_closure, RevocationClosure};
-use crate::gates::rights::{check_rights_clearance, RightsRequest};
+use crate::gates::rights::{check_rights_clearance_in_graph, RightsRequest};
 use crate::gates::routing::check_dag;
 use crate::gates::schemas::KernelSchemas;
 use serde_json::{json, Value};
@@ -111,7 +111,7 @@ impl GraphCache {
     fn ensure_revocation_closure(
         &mut self,
         context: &DecisionContext,
-    ) -> Result<&RevocationClosure, Finding> {
+    ) -> Result<(), Finding> {
         if self.revocation_closure.is_none() {
             let closure = build_revocation_closure(context, || {
                 charge_budget(&mut self.steps, &mut self.budget_exceeded, self.step_budget)
@@ -121,10 +121,27 @@ impl GraphCache {
             self.revocation_closure_builds = self.revocation_closure_builds.saturating_add(1);
             self.revocation_closure = Some(closure);
         }
-        Ok(self
+        Ok(())
+    }
+
+    fn with_revocation_closure(
+        &mut self,
+        context: &DecisionContext,
+        evaluate: impl FnOnce(
+            &RevocationClosure,
+            &mut dyn FnMut() -> Result<(), ()>,
+        ) -> Result<Vec<Finding>, ()>,
+    ) -> Result<Vec<Finding>, Finding> {
+        self.ensure_revocation_closure(context)?;
+        let closure = self
             .revocation_closure
             .as_ref()
-            .expect("revocation closure initialized"))
+            .expect("initialized closure");
+        evaluate(closure, &mut || {
+            charge_budget(&mut self.steps, &mut self.budget_exceeded, self.step_budget)
+                .map_err(|_| ())
+        })
+        .map_err(|()| budget_finding(self.steps))
     }
 
     fn ensure_captured_digests(
@@ -419,32 +436,17 @@ fn invalidation_state(
                     revalidation_required.insert(listed_key);
                 }
             }
-            for approval_id in report["suspended_approval_ids"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-            {
-                cache.charge().map_err(InvalidationError::Budget)?;
-                suspended_approvals.insert(approval_id.to_string());
-            }
-            for work_item_id in report["blocked_work_item_ids"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-            {
-                cache.charge().map_err(InvalidationError::Budget)?;
-                blocked_work_items.insert(work_item_id.to_string());
-            }
-            for export_id in report["blocked_export_ids"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-            {
-                cache.charge().map_err(InvalidationError::Budget)?;
-                blocked_exports.insert(export_id.to_string());
+            for (field, ids) in [
+                ("suspended_approval_ids", &mut suspended_approvals),
+                ("blocked_work_item_ids", &mut blocked_work_items),
+                ("blocked_export_ids", &mut blocked_exports),
+            ] {
+                for entry in report[field].as_array().into_iter().flatten() {
+                    cache.charge().map_err(InvalidationError::Budget)?;
+                    if let Some(id) = entry.as_str() {
+                        ids.insert(id.to_string());
+                    }
+                }
             }
             if let Some(tombstone_id) = report["rights_tombstone_id"].as_str() {
                 if let Some(subject_key) = all_tombstones.get(tombstone_id) {
@@ -507,6 +509,17 @@ fn exact_output_report(
     captured: &BTreeSet<String>,
     mut charge: impl FnMut() -> Result<(), Finding>,
 ) -> Result<bool, Finding> {
+    charge()?;
+    let Some(checks) = body["checks"].as_array() else {
+        return Ok(false);
+    };
+    // Reserve the full evidence walk before integrity checks can reject a malformed report.
+    for check in checks {
+        charge()?;
+        for _ in check["evidence"].as_array().into_iter().flatten() {
+            charge()?;
+        }
+    }
     if !context.graph_complete() || verify_report_integrity(body).is_err() {
         return Ok(false);
     }
@@ -570,9 +583,6 @@ fn exact_output_report(
         });
         required.extend(payload_rule);
     }
-    let Some(checks) = body["checks"].as_array() else {
-        return Ok(false);
-    };
     let mut reported: BTreeSet<&str> = BTreeSet::new();
     for check in checks {
         charge()?;
@@ -601,7 +611,6 @@ fn exact_output_report(
         let mut has_captured = false;
         let mut has_content_sha = false;
         for item in evidence {
-            charge()?;
             if !has_captured && item.as_str().is_some_and(|entry| captured.contains(entry)) {
                 has_captured = true;
             }
@@ -657,11 +666,6 @@ fn check_exact_pass_report(
             "Validation report revision is currently stale, superseded or revoked",
         )]
     } else if let Some(body) = context.content_record_shared(reference) {
-        for _ in body["checks"].as_array().into_iter().flatten() {
-            if let Err(limit) = cache.charge() {
-                return vec![limit];
-            }
-        }
         if let Err(limit) = cache.ensure_captured_digests(context) {
             return vec![limit];
         }
@@ -763,12 +767,14 @@ fn check_suspended_approval_refs(
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(Value::as_str)
     {
         if let Err(limit) = cache.charge() {
             findings.push(limit);
             return findings;
         }
+        let Some(approval_id) = approval_id.as_str() else {
+            continue;
+        };
         if state.suspended_approvals.contains(approval_id) {
             findings.push(finding(
                 Status::Fail,
@@ -804,11 +810,14 @@ fn check_approval_refs(
         }
         return (findings, unresolved_revocation_blocked);
     }
-    for identity in approvals.iter().filter_map(Value::as_str) {
+    for identity in approvals {
         if let Err(limit) = cache.charge() {
             findings.push(limit);
             return (findings, unresolved_revocation_blocked);
         }
+        let Some(identity) = identity.as_str() else {
+            continue;
+        };
         if state.suspended_approvals.contains(identity) {
             findings.push(finding(
                 Status::Fail,
@@ -838,28 +847,19 @@ fn check_approval_refs(
             .as_array()
             .and_then(|operations| operations.first())
             .and_then(Value::as_str);
-        if let Err(limit) = cache.ensure_revocation_closure(context) {
-            findings.push(limit);
-            return (findings, unresolved_revocation_blocked);
-        }
-        let closure = cache
-            .revocation_closure
-            .as_ref()
-            .expect("revocation closure initialized");
-        let rows = match check_human_approval_in_graph(
-            Some(approval),
-            Some(reference),
-            operation,
-            context,
-            closure,
-            || {
-                charge_budget(&mut cache.steps, &mut cache.budget_exceeded, cache.step_budget)
-                    .map_err(|_| ())
-            },
-        ) {
+        let rows = match cache.with_revocation_closure(context, |closure, charge| {
+            check_human_approval_in_graph(
+                Some(approval),
+                Some(reference),
+                operation,
+                context,
+                closure,
+                charge,
+            )
+        }) {
             Ok(rows) => rows,
-            Err(()) => {
-                findings.push(budget_finding(cache.steps));
+            Err(limit) => {
+                findings.push(limit);
                 return (findings, unresolved_revocation_blocked);
             }
         };
@@ -972,54 +972,46 @@ fn evaluate_fresh_revision(
     let mut findings = Vec::new();
     if record["media_type"] == json!("application/json") {
         if let Some(content) = context.content_record_shared(reference) {
-            match text(&content["record_type"]) {
-                "approval" => {
-                    if let Some(approval_id) = content["approval_id"].as_str() {
-                        if state.suspended_approvals.contains(approval_id) {
-                            findings.push(finding(
-                                Status::Fail,
-                                vec![approval_id.to_string()],
-                                "Parent approval is suspended by an effective invalidation report",
-                            ));
-                        }
+            let tag = text(&content["record_type"]);
+            if tag == "approval" {
+                if let Some(approval_id) = content["approval_id"].as_str() {
+                    if state.suspended_approvals.contains(approval_id) {
+                        findings.push(finding(
+                            Status::Fail,
+                            vec![approval_id.to_string()],
+                            "Parent approval is suspended by an effective invalidation report",
+                        ));
                     }
-                    if let Err(limit) = cache.ensure_revocation_closure(context) {
-                        findings.push(limit);
-                        return findings;
-                    }
-                    let closure = cache
-                        .revocation_closure
-                        .as_ref()
-                        .expect("revocation closure initialized");
-                    let rows = match check_human_approval_in_graph(
+                }
+            }
+            let rows = match tag {
+                "approval" => cache.with_revocation_closure(context, |closure, charge| {
+                    check_human_approval_in_graph(
                         Some(&content),
                         None,
                         None,
                         context,
                         closure,
-                        || {
-                            charge_budget(
-                                &mut cache.steps,
-                                &mut cache.budget_exceeded,
-                                cache.step_budget,
-                            )
-                            .map_err(|_| ())
-                        },
-                    ) {
-                        Ok(rows) => rows,
-                        Err(()) => {
-                            findings.push(budget_finding(cache.steps));
-                            return findings;
-                        }
-                    };
-                    findings.extend(rows.into_iter().filter_map(remap));
+                        charge,
+                    )
+                }),
+                "right" => cache.with_revocation_closure(context, |closure, charge| {
+                    check_rights_clearance_in_graph(
+                        &content,
+                        &rights_request(context),
+                        context,
+                        closure,
+                        charge,
+                    )
+                }),
+                _ => Ok(Vec::new()),
+            };
+            match rows {
+                Ok(rows) => findings.extend(rows.into_iter().filter_map(remap)),
+                Err(limit) => {
+                    findings.push(limit);
+                    return findings;
                 }
-                "right" => findings.extend(
-                    check_rights_clearance(Some(&content), &rights_request(context), Some(context))
-                        .into_iter()
-                        .filter_map(remap),
-                ),
-                _ => {}
             }
         }
     }
@@ -1182,32 +1174,37 @@ fn work_graph(
     cache: &mut GraphCache,
     max_depth: usize,
 ) -> Vec<Finding> {
-    let journals: Vec<&Value> = context
-        .indexed_records_slice()
-        .iter()
-        .map(|(_, record)| record)
-        .filter(|record| record.get("journal_id").is_some())
-        .collect();
-    if journals.is_empty() {
+    let mut head = None;
+    let mut maximum = None;
+    let mut has_journal = false;
+    for (_, record) in context.indexed_records_slice() {
+        if let Err(limit) = cache.charge() {
+            return vec![limit];
+        }
+        if record.get("journal_id").is_none() {
+            continue;
+        }
+        has_journal = true;
+        let Some(sequence) = record["sequence"].as_u64() else {
+            continue;
+        };
+        if maximum.is_none_or(|prior| sequence > prior) {
+            maximum = Some(sequence);
+            head = Some(record);
+        } else if maximum == Some(sequence) {
+            head = None;
+        }
+    }
+    if !has_journal {
         return Vec::new();
     }
-    let maximum = journals
-        .iter()
-        .filter_map(|journal| journal["sequence"].as_u64())
-        .max()
-        .unwrap_or(0);
-    let heads: Vec<&Value> = journals
-        .into_iter()
-        .filter(|journal| journal["sequence"].as_u64() == Some(maximum))
-        .collect();
-    if heads.len() != 1 {
+    let Some(head) = head else {
         return vec![finding(
             Status::Blocked,
             Vec::new(),
             "Current work journal head is ambiguous",
         )];
-    }
-    let head = heads[0];
+    };
     let mut findings = Vec::new();
     let mut items = BTreeMap::new();
     for item in head["work_items"].as_array().into_iter().flatten() {
@@ -1244,12 +1241,12 @@ fn work_graph(
             .as_array()
             .into_iter()
             .flatten()
-            .filter_map(Value::as_str)
         {
             if let Err(limit) = cache.charge() {
                 findings.push(limit);
                 return findings;
             }
+            let Some(dep) = dep.as_str() else { continue };
             dependencies.insert(dep.to_string());
         }
         adjacency.insert(identity.clone(), dependencies);
@@ -1317,12 +1314,14 @@ fn work_graph(
             .as_array()
             .into_iter()
             .flatten()
-            .filter_map(Value::as_str)
         {
             if let Err(limit) = cache.charge() {
                 findings.push(limit);
                 return findings;
             }
+            let Some(predecessor_id) = predecessor_id.as_str() else {
+                continue;
+            };
             if state.blocked_work_items.contains(predecessor_id) {
                 findings.push(finding(
                     Status::Fail,
@@ -1384,6 +1383,9 @@ fn check_graph_dependencies_with_budget(
 ) -> (Vec<Finding>, GraphCache) {
     let mut cache = GraphCache::with_budget(step_budget);
     for dependency in edges {
+        if let Err(limit) = cache.charge() {
+            return (vec![limit], cache);
+        }
         let errors =
             KernelSchemas::shared().validate(dependency, "artifact-envelope", Some("dependency"));
         if !errors.is_empty() {
@@ -1399,6 +1401,9 @@ fn check_graph_dependencies_with_budget(
     }
     let mut unique = BTreeSet::new();
     for dependency in edges {
+        if let Err(limit) = cache.charge() {
+            return (vec![limit], cache);
+        }
         let Ok(digest) = sha256_canonical(dependency) else {
             return (
                 vec![finding(
@@ -2152,12 +2157,120 @@ mod tests {
         let (rpt_findings, rpt_cache) = run_ten(Vec::new(), extra_report_evidence);
         assert_eq!(rpt_findings[0].status, Status::Pass, "{rpt_findings:?}");
         assert_eq!(rpt_cache.revocation_closure_builds, 1);
-        assert!(
-            rpt_cache.steps >= base_cache.steps + extra_m,
-            "expected at least {} steps, got {}",
-            base_cache.steps + extra_m,
-            rpt_cache.steps
-        );
+        assert_eq!(rpt_cache.steps, base_cache.steps + extra_m);
+    }
+
+    fn mixed_rights_graph(
+        extra_right: usize,
+        extra_approval: usize,
+        cap: usize,
+        revoked: bool,
+    ) -> (Vec<Finding>, GraphCache) {
+        let mut fixture = MiniFixture::new();
+        let locked = locked_artifact(&mut fixture, "ART-LOCK", "APR-LOCK");
+        let mut asset = fixture.add_env("ART-ASSET", json!({}), "research", vec![]);
+        if revoked {
+            asset["lifecycle_state"] = json!("REVOKED");
+        }
+        asset["rights_refs"] = json!(["RGT-01"]);
+        asset["approval_refs"] = json!(["APR-CLEAR"]);
+        fixture.replace("ART-ASSET.json", asset.clone());
+        let subject = ptr(&asset);
+        let human = json!({"approver_type": "human", "human_id": "HUM-01", "authority": "founder"});
+        let mut proof = json!({
+            "record_type": "runtime_evidence", "schema_version": "1.1.0",
+            "project_id": "PRJ-TEST", "evidence_id": "EVD-AUTH",
+            "kind": "human_authentication", "subject": subject,
+            "checked_at": WHEN, "expires_at": LATER, "issuer_id": "ISS-01", "verified": true,
+            "details": {"human_id": "HUM-01", "authority": "founder", "authentication_method": "Pin"},
+        });
+        proof["content_sha256"] = json!(sha256_canonical(&proof).unwrap());
+        fixture.add("proof.json", proof, true);
+        let refs = |n| {
+            (0..n)
+                .map(|i| format!("EVD-MISS-{i}"))
+                .chain(std::iter::once("EVD-AUTH".to_string()))
+                .collect::<Vec<_>>()
+        };
+        fixture.add("clear.json", json!({
+            "record_type": "approval", "schema_version": "1.1.0", "project_id": "PRJ-TEST",
+            "approval_id": "APR-CLEAR", "approval_type": "rights_consent_clearance",
+            "subject": subject, "approver": human, "status": "ACTIVE",
+            "issued_at": WHEN, "expires_at": LATER,
+            "scope": {"format": "feature", "operations": ["rights_use"], "artifact_ids": ["ART-ASSET"]},
+            "policy_version": "1.1.0", "evidence_refs": refs(extra_approval),
+            "decision_reason": "Unit clearance", "revocation": null, "cost_terms": null,
+        }), false);
+        let right = json!({
+            "record_type": "right", "schema_version": "1.1.0", "project_id": "PRJ-TEST",
+            "rights_record_id": "RGT-01", "subject": subject, "right_kind": "original_authorship",
+            "consent_status": "NOT_REQUIRED", "rights_status": "CLEARED",
+            "scope": {"territories": ["WORLDWIDE"], "media": ["text"], "purposes": ["local_authoring"],
+                      "start_at": WHEN, "end_at": LATER, "provider_routes": ["local_only"],
+                      "attribution": "Unit clearance"},
+            "holder_id": "HUM-01", "evidence_refs": refs(extra_right), "verified_by": human,
+            "verified_at": WHEN, "cultural_gate": null, "revocation": null,
+        });
+        fixture.add("right.json", right.clone(), false);
+        let rights = fixture.add_env("ART-RIGHT", right, "rights_record", vec![]);
+        fixture.add_env("ART-USE", json!({}), "research", vec![json!({
+            "edge": "REFERENCES", "target": ptr(&rights), "invalidation_policy": "REVALIDATE_REFERENCE",
+        })]);
+        let context = fixture.load();
+        check_graph_dependencies_with_budget(&ptr(&locked), &[], Some(&context), 64, cap)
+    }
+
+    #[test]
+    fn rights_and_locked_approvals_share_one_revocation_closure() {
+        let run = |rights, approval| {
+            let (rows, cache) = mixed_rights_graph(rights, approval, MAX_GRAPH_STEPS, false);
+            assert_eq!(rows.len(), 1, "{rows:?}");
+            assert_eq!(rows[0].status, Status::Pass, "{rows:?}");
+            assert_eq!(cache.revocation_closure_builds, 1);
+            assert_eq!(cache.mandatory_evidence_results.len(), 1);
+            assert_eq!(cache.fresh_results.len(), 1);
+            cache.steps
+        };
+        let baseline = run(0, 0);
+        // Each miss costs one schema entry, one raw reference and one lookup.
+        assert_eq!(run(25, 0), baseline + 75);
+        assert_eq!(run(0, 25), baseline + 75);
+
+        let (rows, cache) = mixed_rights_graph(0, 0, MAX_GRAPH_STEPS, true);
+        assert_eq!(cache.revocation_closure_builds, 1);
+        // The nested approval and the right both check the same revoked subject.
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        for row in rows {
+            assert_eq!(row.status, Status::Fail);
+            assert_eq!(row.rule, "I-03");
+            assert_eq!(row.evidence, ["ART-ASSET", "REV-ASSET"]);
+            assert_eq!(
+                row.message,
+                "Use is denied by revocation, tombstone or staleness in its reverse closure"
+            );
+        }
+    }
+
+    #[test]
+    fn fixed_cap_blocks_rights_and_nested_approval_evidence_without_caching() {
+        const CAP: usize = 300;
+        let (control, _) = mixed_rights_graph(0, 0, CAP, false);
+        assert_eq!(control[0].status, Status::Pass, "{control:?}");
+        for (rights, approval) in [(130, 0), (0, 130)] {
+            let (rows, cache) = mixed_rights_graph(rights, approval, CAP, false);
+            assert_eq!(rows.len(), 1, "{rows:?}");
+            assert_eq!(rows[0].rule, "I-03");
+            assert_eq!(rows[0].status, Status::Blocked);
+            assert_eq!(
+                rows[0].message,
+                "Graph verification exceeded its aggregate step budget"
+            );
+            assert_eq!(rows[0].evidence, ["steps=301"]);
+            assert_eq!(cache.revocation_closure_builds, 1);
+            assert!(cache.budget_exceeded);
+            assert!(cache.fresh_results.is_empty());
+            assert!(cache.fresh_active.is_empty());
+        }
     }
 
     #[test]

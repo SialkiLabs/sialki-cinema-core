@@ -62,6 +62,23 @@ pub fn check_authenticated_human(
     .expect("unbounded budget")
 }
 
+pub(crate) enum EvidenceRef<'a> {
+    Raw(&'a Value),
+    Id(&'a str),
+}
+
+impl<'a> From<&'a Value> for EvidenceRef<'a> {
+    fn from(value: &'a Value) -> Self {
+        Self::Raw(value)
+    }
+}
+
+impl<'a> From<&'a str> for EvidenceRef<'a> {
+    fn from(id: &'a str) -> Self {
+        Self::Id(id)
+    }
+}
+
 pub(crate) fn check_human_authentication_borrowed<'a, I>(
     human: &Value,
     subject: &Value,
@@ -71,12 +88,13 @@ pub(crate) fn check_human_authentication_borrowed<'a, I>(
     charge: impl FnMut() -> Result<(), ()>,
 ) -> Result<Vec<Finding>, ()>
 where
-    I: IntoIterator<Item = &'a str>,
+    I: IntoIterator,
+    I::Item: Into<EvidenceRef<'a>>,
 {
     check_human_authentication_inner(Some(human), subject, evidence_ids, context, rule, None, charge)
 }
 
-fn check_human_authentication_inner<'a, I>(
+pub(crate) fn check_human_authentication_inner<'a, I>(
     human: Option<&Value>,
     subject: &Value,
     evidence_ids: I,
@@ -86,7 +104,8 @@ fn check_human_authentication_inner<'a, I>(
     mut charge: impl FnMut() -> Result<(), ()>,
 ) -> Result<Vec<Finding>, ()>
 where
-    I: IntoIterator<Item = &'a str>,
+    I: IntoIterator,
+    I::Item: Into<EvidenceRef<'a>>,
 {
     charge()?;
     let valid_human = human.is_some_and(|h| {
@@ -145,8 +164,15 @@ where
         )]);
     }
     let mut seen_evidence = Vec::new();
-    for identity in evidence_ids {
+    for entry in evidence_ids {
         charge()?;
+        let identity = match entry.into() {
+            EvidenceRef::Id(id) => id,
+            EvidenceRef::Raw(value) => {
+                let Some(id) = value.as_str() else { continue };
+                id
+            }
+        };
         seen_evidence.push(identity);
         charge()?;
         let Some(admitted) = context.trusted_evidence_ref(identity) else {
@@ -206,6 +232,28 @@ pub fn check_human_approval(
     .expect("unbounded budget")
 }
 
+// Schema validation and exact record comparison inspect arrays even when the first proof passes.
+pub(crate) fn charge_governance_arrays(
+    record: &Value,
+    charge: &mut impl FnMut() -> Result<(), ()>,
+) -> Result<(), ()> {
+    for array in [
+        &record["evidence_refs"],
+        &record["cost_terms"]["coverage_evidence_refs"],
+        &record["scope"]["artifact_ids"],
+        &record["scope"]["operations"],
+        &record["scope"]["purposes"],
+        &record["scope"]["media"],
+        &record["scope"]["provider_routes"],
+        &record["scope"]["territories"],
+    ] {
+        for _ in array.as_array().into_iter().flatten() {
+            charge()?;
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn check_human_approval_in_graph(
     record: Option<&Value>,
     subject: Option<&Value>,
@@ -239,6 +287,9 @@ fn check_human_approval_inner(
     let Some(record) = approval_record else {
         return Ok(vec![finding(rule, Status::Blocked, "Approval record is missing", Vec::new())]);
     };
+    if closure.is_some() {
+        charge_governance_arrays(record, &mut charge)?;
+    }
     let errors = validate_governance_record(record, "approval-and-rights", Some("approval"));
     if !errors.is_empty() {
         return Ok(vec![finding(
@@ -413,11 +464,7 @@ fn check_human_approval_inner(
             ev(&[identity]),
         )]);
     }
-    let evidence_refs = record["evidence_refs"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(str_of);
+    let evidence_refs = record["evidence_refs"].as_array().into_iter().flatten();
     let mut findings = check_human_authentication_inner(
         Some(&record["approver"]),
         subject,

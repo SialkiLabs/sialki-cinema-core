@@ -763,62 +763,55 @@ production plan, and closure gates remain fail closed with BLOCKED.
 
 #### Deliberate defensive refinements
 
-Six refinement areas go beyond the frozen oracle behavior while preserving
-fixture parity:
+The following six refinements apply to Task 8A.
 
-- `H-02` pointer enforcement: schema derived `PointerSlotSpec`
-  (`allows_object`, `allows_array`, `allows_null`) is validated before the
-  nonobject early return in I-01. Every inferred schema from `schema_for`
-  must pass full schema validation via `validated_schema` before narrowing
-  `pointer_slots`; unvalidated lookalikes fall back to
-  `all_revision_pointer_slots()`. Structural malformed pointer checks remain
-  active on contained JSON body roots, exempting only admitted envelope roots
-  and schema validated `production-bible` roots. The authenticated
-  `validation_report` `/candidate` exception is preserved.
-- `H-03` validation report freshness: I-03 enforces freshness and validity on
-  active nonstale `APPROVED` and `LOCKED` candidates and admitted revisions
-  (in addition to required parents, predecessor reports, and predecessor final
-  manifests) through cached `check_mandatory_revision_evidence`. Historical,
-  superseded, revoked, or tombstoned records and `AUDIT_ONLY` edges are
-  preserved. Nonparent `APPROVED` and `LOCKED` checks omit unresolved
-  revocation `BLOCKED` entries so deterministic edge failures on complete
-  graphs remain at exit code 2.
-- `M-01` narrative scoping: standalone `narrative-ledger` bodies require full
-  schema validation before disabling global kernel prefix checks.
-  `story_contract` `/narrative` scoping (matching
-  `narrative-ledger#/$defs/LockedNarrative`) is tracked structurally on
-  `VisitFrame` at depth 0 for the exact key `"narrative"`, with RFC 6901
-  pointer escaping (`~0`, `~1`). Authority, participant, foreign `project_id`,
-  and pointer checks stay active everywhere.
-- `M-02` and `M-03` resource bounds: `DecisionContext` exposes borrowed and
-  `Arc` accessors (`record_ref`, `data_ref`, `indexed_records_slice`,
-  `trusted_evidence_slice`, and `content_record_shared`) to avoid deep clones
-  and pre indexes unique `record_ref` and `trusted_evidence_ref` lookups at
-  admission. `identity.rs` streams nodes incrementally under one shared
-  250,000 node identity budget with bounded logical ID slice iteration, and
-  streams authority authentication through
-  `check_human_authentication_borrowed` without premature `Vec` collection or
-  owning context reads; `service/operations.rs` uses borrowed live gate reads.
-  `graph.rs` initializes `captured_digests` lazily (skipping unconditional raw
-  content hashing when no validation reports are checked and avoiding rehash
-  when an envelope carries `content_sha256`), lazily builds one decision scoped
-  `RevocationClosure` per graph check (at most once when approvals are
-  evaluated), delegates approval checks through budgeted
-  `check_human_approval_in_graph`, meters nested report `evidence` items inside
-  `exact_output_report`, caches predecessor completion and causal target sets,
-  and fails closed with `BLOCKED` (exit code 3) if the aggregate 50,000 step
-  graph budget is exceeded.
-- `H-04` and `M-04` voice masking: one idempotent NFKC, full Unicode casefold,
-  then NFKC pipeline per Unicode starter cluster is shared across alias
-  preparation (`CanonicalAlias`), dialogue and profile masking, and post mask
-  confidentiality verification. A cumulative 250,000 match step budget applies
-  across an entire `sample_voice` call.
-- `M-06` invalidation reconciliation: I-03 collects and enforces all six
-  invalidation effect categories (`stale_revisions`, `suspended_approval_ids`,
-  `blocked_work_item_ids`, `blocked_export_ids`, `rights_tombstone_id`, and
-  `revalidation_required`), including `suspended_approval_ids` against active
-  candidates, active revisions, required parents, and active work item
-  `cost_reservation.cost_approval_id` (`READY`, `RUNNING`, and `SUCCEEDED`).
+- `H-02` checks the shape allowed by `PointerSlotSpec` before returning
+  from a nonobject node. Only a successful `validated_schema` check narrows
+  the pointer slots inferred from `schema_for`. An invalid tagged approval
+  falls back to `all_revision_pointer_slots()`, so a numeric
+  `validation_report_ref` fails at its own path. The structural root
+  exemption covers indexed roots and validated `production-bible` bodies.
+  The `/candidate` exception requires a report that passes integrity checks.
+- `H-03` uses `check_mandatory_revision_evidence` for active, current
+  `APPROVED` and `LOCKED` revisions, including the candidate and required
+  parents. It caches exact report and approval findings separately from
+  unresolved revocation dependencies. A required parent includes those
+  dependencies. Other active revisions omit that specific blocked result
+  so a deterministic missing edge in a complete graph can still exit 2.
+  Predecessor completion checks the final manifest and its validator report.
+- `M-01` requires a valid standalone `narrative-ledger` schema to relax
+  global kernel prefix checks. Inside a `story_contract`, only the exact
+  root key `narrative` with a valid `LockedNarrative` enters that scope.
+  `VisitFrame` tracks it structurally. Paths escape `~` and `/` as `~0`
+  and `~1`. Authority, participant, project and pointer checks stay active.
+- `M-02` and `M-03` use borrowed or shared context reads. No owning
+  context accessors are called in `identity.rs`, `approvals.rs`,
+  `graph.rs`, `rights.rs`, `revocation.rs` or `service/operations.rs`.
+  The identity walk, logical arrays and authority checks share 250,000
+  nodes. Authentication charges each raw `evidence_refs` entry before
+  testing whether it is a string and separately charges each proof lookup.
+  Authority budget exhaustion returns `BLOCKED` with exit 3. Structural
+  traversal errors remain `FAIL`. In I-03, `GraphCache` shares 50,000 steps
+  across the graph. It builds at most one lazy `RevocationClosure` through
+  `ensure_revocation_closure`, charging the indexed record scan. Attached
+  approvals, JSON approvals and JSON rights use this closure. The rights
+  path charges scope, authentication, nested clearance approvals and subject
+  revocation checks. Governance arrays are charged before schema validation.
+  `exact_output_report` charges the report, every check and every raw
+  evidence entry before `verify_report_integrity`. The later coverage
+  pass reuses the evidence charge. Captured digests are lazy. The graph
+  caches completed results and manifest targets. Exhaustion returns
+  `BLOCKED` with exit 3 without caching a partial result.
+- `H-04` and `M-04` share NFKC, full Unicode case folding and a final NFKC
+  pass across alias preparation, dialogue and profile masking, and the
+  confidentiality check after masking. Source spans follow Unicode starter
+  clusters. Each `sample_voice` call shares a limit of 250,000 match steps.
+- `M-06` applies `stale_revisions`, `suspended_approval_ids`,
+  `blocked_work_item_ids`, `blocked_export_ids`, `rights_tombstone_id` and
+  `revalidation_required` from effective invalidation reports. Suspensions
+  cover active candidates, active revisions, required parents and the
+  `cost_reservation.cost_approval_id` of work in `READY`, `RUNNING` or
+  `SUCCEEDED`.
 
 ## MCP Contract With 12 Tools
 
