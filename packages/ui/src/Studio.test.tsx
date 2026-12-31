@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  act,
   cleanup,
   createEvent,
   fireEvent,
@@ -11,6 +12,7 @@ import {
 import { create, toBinary } from "@bufbuild/protobuf";
 import { invoke } from "@tauri-apps/api/core";
 import { Studio } from "./Studio";
+import type { CloseHost } from "./CloseGuard";
 import { type StudioBridge, generic, limit, native } from "./bridge";
 import { BLOB, FIELD, VECTOR, encoded } from "./limits";
 import {
@@ -250,13 +252,42 @@ describe("Studio outline search and pagination", () => {
 });
 
 describe("Studio dirty draft ergonomics and stale revision recovery", () => {
+  it("keeps the same close listener across startup and preserves typing on Escape", async () => {
+    const bridge = makeBridge();
+    let onClose: Parameters<CloseHost["listen"]>[0] | undefined;
+    const host: CloseHost = {
+      listen: vi.fn(async (handler) => {
+        onClose = handler;
+        return () => {};
+      }),
+      destroy: vi.fn(),
+    };
+    render(<Studio bridge={bridge} closeHost={host} />);
+    await screen.findByText("PASS");
+    const dialog = document.querySelector<HTMLDialogElement>('dialog[aria-labelledby="close-title"]')!;
+    expect(dialog).toBeTruthy();
+    dialog.showModal = () => dialog.setAttribute("open", "");
+    dialog.close = () => dialog.removeAttribute("open");
+    fireEvent.change(screen.getByLabelText("Block 1"), { target: { value: "Still typing" } });
+    const event = { preventDefault: vi.fn() };
+    act(() => onClose!(event));
+    expect(event.preventDefault).toHaveBeenCalledOnce();
+    expect(dialog.open).toBe(true);
+    expect(document.activeElement).toBe(within(dialog).getByText("Keep working"));
+    fireEvent(dialog, new Event("cancel", { cancelable: true }));
+    expect(dialog.open).toBe(false);
+    expect(screen.getByDisplayValue("Still typing")).toBeTruthy();
+    expect(host.destroy).not.toHaveBeenCalled();
+    expect(host.listen).toHaveBeenCalledOnce();
+  });
+
   it("supports keyboard Apply and Discard transitions and clear dirty badges", async () => {
     const bridge = makeBridge();
     render(<Studio bridge={bridge} />);
     await screen.findByText("PASS");
 
     const textarea = screen.getByLabelText("Block 1");
-    expect(screen.getByText("Saved")).toBeTruthy();
+    expect(screen.getByText("No unapplied changes")).toBeTruthy();
     expect(
       screen.getByRole("button", { name: "Apply block" }).hasAttribute("disabled"),
     ).toBe(true);
@@ -265,9 +296,9 @@ describe("Studio dirty draft ergonomics and stale revision recovery", () => {
     ).toBe(true);
 
     fireEvent.change(textarea, { target: { value: "INT. HARBOR AT DAWN" } });
-    expect(screen.getByText("Unsaved changes")).toBeTruthy();
+    expect(screen.getByText("Unapplied changes")).toBeTruthy();
     expect(
-      screen.getByText("Unsaved block. Apply or discard your edit."),
+      screen.getByText("Unapplied block. Apply or discard your edit. The session is not saved."),
     ).toBeTruthy();
     expect(
       screen.getByRole("button", { name: "Save PDF" }).hasAttribute("disabled"),
@@ -275,7 +306,7 @@ describe("Studio dirty draft ergonomics and stale revision recovery", () => {
 
     fireEvent.keyDown(textarea, { key: "Escape" });
     expect(screen.getByDisplayValue("INT. ROOFTOP AT NIGHT")).toBeTruthy();
-    expect(screen.getByText("Saved")).toBeTruthy();
+    expect(screen.getByText("No unapplied changes")).toBeTruthy();
     expect(
       screen.getByRole("button", { name: "Save PDF" }).hasAttribute("disabled"),
     ).toBe(false);
@@ -293,7 +324,7 @@ describe("Studio dirty draft ergonomics and stale revision recovery", () => {
         source: "EXT. HARBOR AT DAWN",
       }),
     );
-    await screen.findByText("Saved");
+    await screen.findByText("No unapplied changes");
     expect(screen.getByDisplayValue("EXT. HARBOR AT DAWN")).toBeTruthy();
   });
 
@@ -318,19 +349,30 @@ describe("Studio dirty draft ergonomics and stale revision recovery", () => {
       "private peer vector detail must stay hidden",
     );
     expect(screen.getByDisplayValue("Draft edited offline.")).toBeTruthy();
-    expect(screen.getByText("Unsaved changes")).toBeTruthy();
+    expect(screen.getByText("Unapplied changes")).toBeTruthy();
 
+    const refresh = screen.getByRole("button", { name: "Refresh revision" }) as HTMLButtonElement;
+    expect(refresh.disabled).toBe(true);
+    expect(screen.getByText("Copy your draft before discarding it. Refreshing loads the current revision and replaces the draft.")).toBeTruthy();
+    fireEvent.click(refresh);
+    expect(screen.getByDisplayValue("Draft edited offline.")).toBeTruthy();
+    expect(bridge.run).not.toHaveBeenCalledWith("get_document", expect.anything());
+    vi.mocked(bridge.run).mockRejectedValueOnce(new Error("retry failed"));
+    fireEvent.click(screen.getByRole("button", { name: "Apply block" }));
+    await screen.findByText("Studio could not complete the request.");
+    expect((screen.getByRole("button", { name: "Refresh revision" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByDisplayValue("Draft edited offline.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+    expect(refresh.disabled).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "Refresh revision" }));
     await waitFor(() =>
       expect(bridge.run).toHaveBeenCalledWith("get_document", {
         revision: "77:rev1",
       }),
     );
-    await screen.findByText("Saved");
+    await screen.findByText("No unapplied changes");
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Refresh revision" })).toBeNull());
     expect(screen.getByDisplayValue("INT. ROOFTOP AT NIGHT")).toBeTruthy();
-    expect(
-      screen.queryByRole("button", { name: "Refresh revision" }),
-    ).toBeNull();
   });
 });
 
@@ -383,7 +425,7 @@ describe("Studio validation finding spans and jump navigation", () => {
     expect(
       screen.getByText("Inspecting LINT-EMDASH-001: Lines 5 to 6 (Block 2)"),
     ).toBeTruthy();
-    expect(screen.getByText("Saved")).toBeTruthy();
+    expect(screen.getByText("No unapplied changes")).toBeTruthy();
     expect(bridge.run.mock.calls.length).toBe(callsBeforeJump);
 
     fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
@@ -450,6 +492,7 @@ describe("Studio UTF8 byte cap enforcement before bridge calls", () => {
     });
 
     fireEvent.click(screen.getByRole("button", { name: "Import Fountain" }));
+    expect(screen.getByText("Import replaces this session and its history. Save a backup in Sync first.")).toBeTruthy();
     const importField = screen.getByLabelText("Canonical Fountain");
     const hugeFountain = "界".repeat(Math.floor(BLOB / 3) + 1);
     const pasteFountain = createEvent.paste(importField, {
@@ -600,3 +643,125 @@ describe("Studio CSP hygiene and generic error mapping", () => {
     expect(document.body.textContent).not.toContain("UNKNOWN_INTERNAL_FAULT");
   });
 });
+it("saves a revision bound backup and clears the receipt on a failed retry", async () => {
+  const bridge = makeBridge();
+  render(<Studio bridge={bridge} />);
+  await screen.findByText("PASS");
+  fireEvent.click(screen.getByRole("button", { name: "Sync" }));
+  const save = screen.getByText("Save backup") as HTMLButtonElement;
+  const picker = screen.getByLabelText("Choose a backup") as HTMLInputElement;
+  const title = screen.getByLabelText("Value");
+  fireEvent.change(title, { target: { value: "New title" } });
+  expect(save.disabled).toBe(true);
+  expect(picker.disabled).toBe(true);
+  fireEvent.change(title, { target: { value: "Monsoon" } });
+  fireEvent.change(screen.getByLabelText("Block 1"), { target: { value: "Draft" } });
+  expect(save.disabled).toBe(true);
+  expect(picker.disabled).toBe(true);
+  fireEvent.click(screen.getByText("Discard"));
+  bridge.run.mockResolvedValueOnce(create(StudioResponseSchema, {
+    savedName: "screenplay-a.sckd", sha256: "1234",
+  }));
+  fireEvent.click(save);
+  await screen.findByText("screenplay-a.sckd");
+  expect(bridge.run).toHaveBeenLastCalledWith("export_interchange", {
+    format: "sckd", revision: "77:rev1",
+  });
+  bridge.run.mockRejectedValueOnce(new Error("lost acknowledgement"));
+  fireEvent.click(save);
+  await screen.findByText(generic);
+  expect(screen.queryByText("screenplay-a.sckd")).toBeNull();
+});
+
+it("bounds file reads, permits cancellation and restores only on confirmation", async () => {
+  const bridge = makeBridge();
+  render(<Studio bridge={bridge} />);
+  await screen.findByText("PASS");
+  fireEvent.click(screen.getByRole("button", { name: "Sync" }));
+  const picker = screen.getByLabelText("Choose a backup");
+  const choose = (file: File) => fireEvent.change(picker, { target: { files: [file] } });
+  const oversized = new File([new Uint8Array(BLOB + 1)], "large.sckd");
+  oversized.arrayBuffer = vi.fn();
+  choose(oversized);
+  expect(screen.getByText(/up to 4 MiB/)).toBeTruthy();
+  expect(oversized.arrayBuffer).not.toHaveBeenCalled();
+  const bytes = new Uint8Array([4, 2, 1]);
+  const file = new File([bytes], "draft.sckd");
+  file.arrayBuffer = vi.fn(async () => bytes.buffer);
+  choose(file);
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(file.arrayBuffer).not.toHaveBeenCalled();
+  choose(file);
+  fireEvent.click(screen.getByText("Restore backup"));
+  await waitFor(() => expect(bridge.run).toHaveBeenCalledWith("sync_import", {
+    format: "snapshot", revision: "77:rev1", envelope: bytes,
+  }));
+  expect(file.arrayBuffer).toHaveBeenCalledOnce();
+});
+
+it("explains that snapshots are not saved automatically", async () => {
+  const bridge = makeBridge();
+  const fallback = bridge.run.getMockImplementation()!;
+  bridge.run.mockImplementation(async (command, input) => command === "sync_export_snapshot" ? create(StudioResponseSchema, { envelope: new Uint8Array([1, 2, 3]) }) : fallback(command, input));
+  render(<Studio bridge={bridge} />);
+  await screen.findByText(/Session is not saved/);
+  fireEvent.click(screen.getByRole("button", { name: "Sync" }));
+  expect(screen.getByText(/Export snapshot fills the SCKD envelope below/)).toBeTruthy();
+  expect(screen.getByText(/PDF, FDX and Fountain exports do not preserve session history/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Export snapshot" }));
+  await waitFor(() => expect((screen.getByLabelText("SCKD envelope") as HTMLTextAreaElement).value).toBeTruthy());
+  expect(bridge.run).toHaveBeenCalledWith("sync_export_snapshot", expect.anything());
+  expect(screen.getByText(/Export a new snapshot after subsequent changes/)).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Block 1"), { target: { value: "INT. HANGAR AT DAWN" } });
+  expect(screen.getByText(/The session is not saved/)).toBeTruthy();
+  expect(screen.getByText(/This snapshot may not include your latest changes/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+  expect(screen.queryByText(/This snapshot may not include your latest changes/)).toBeNull();
+  fireEvent.change(screen.getByLabelText("Block 1"), { target: { value: "INT. HANGAR AT DAWN" } });
+  fireEvent.click(screen.getByRole("button", { name: "Apply block" }));
+  await waitFor(() => expect(screen.queryByText("Unapplied changes")).toBeNull());
+  expect(screen.getByText(/This snapshot may not include your latest changes/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Export snapshot" }));
+  await waitFor(() => expect(screen.queryByText(/This snapshot may not include your latest changes/)).toBeNull());
+  bridge.run.mockRejectedValueOnce(new Error("lost response"));
+  fireEvent.click(screen.getByRole("button", { name: "Export snapshot" }));
+  await screen.findByText(/This envelope may not be a current snapshot/);
+  fireEvent.click(screen.getByRole("button", { name: "Export snapshot" }));
+  await waitFor(() => expect(screen.queryByText(/This envelope may not be a current snapshot/)).toBeNull());
+  bridge.run.mockResolvedValueOnce(create(StudioResponseSchema, { error: { code: "INTERNAL", message: "failed" } }));
+  fireEvent.click(screen.getByRole("button", { name: "Export snapshot" }));
+  await screen.findByText(/This envelope may not be a current snapshot/);
+  fireEvent.click(screen.getByRole("button", { name: "Export snapshot" }));
+  await waitFor(() => expect(screen.queryByText(/This envelope may not be a current snapshot/)).toBeNull());
+  bridge.run.mockResolvedValueOnce(create(StudioResponseSchema, { error: { code: "VECTOR", message: "stale" } }));
+  fireEvent.click(screen.getByRole("button", { name: "Validate" }));
+  await screen.findByRole("button", { name: "Refresh revision" });
+  fireEvent.click(screen.getByRole("button", { name: "Sync" }));
+  await screen.findByText(/This envelope may not be a current snapshot/);
+  fireEvent.click(screen.getByRole("button", { name: "Refresh revision" }));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Refresh revision" })).toBeNull());
+  expect(screen.getByText(/This envelope may not be a current snapshot/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Export snapshot" }));
+  await waitFor(() => expect(screen.queryByText(/This envelope may not be a current snapshot/)).toBeNull());
+  bridge.run.mockImplementationOnce(async (command, input) => {
+    const result = await fallback!(command, input);
+    bridge.run.mockResolvedValueOnce(create(StudioResponseSchema, { error: { code: "INTERNAL", message: "stale" } }));
+    return result;
+    });
+  fireEvent.click(screen.getByRole("button", { name: "Merge updates" }));
+  await screen.findByText(/This envelope may not be a current snapshot/);
+  fireEvent.click(screen.getByRole("button", { name: "Export snapshot" }));
+  await waitFor(() => expect(screen.queryByText(/This envelope may not be a current snapshot/)).toBeNull());
+  bridge.run.mockImplementationOnce(async (command, input) => {
+    const result = await fallback!(command, input);
+    bridge.run.mockResolvedValueOnce(create(StudioResponseSchema, { error: { code: "VECTOR", message: "stale" } }));
+    return result;
+    });
+  fireEvent.click(screen.getByRole("button", { name: "Merge updates" }));
+  await screen.findByRole("button", { name: "Refresh revision" });
+  expect(screen.getByText(/This envelope may not be a current snapshot/)).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("SCKD envelope"), { target: { value: "AAAA" } });
+  expect(screen.getByText(/This envelope may not be a current snapshot/)).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("SCKD envelope"), { target: { value: "" } });
+  expect(screen.queryByText(/This envelope may not be a current snapshot/)).toBeNull();
+  });

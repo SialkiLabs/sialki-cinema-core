@@ -206,6 +206,32 @@ PDF bytes without any runtime dependency. Phase 3 Step 1 adds
 
 ### Phase 3 Step 2 | Desktop Studio
 
+#### Local project contract (2026-12-31)
+
+ProjectRequest and ProjectResponse are reserved for a future local
+storage adapter. No project commands are registered. Studio stays in
+memory and manual backups remain separate. See
+[storage design](PROJECT_STORAGE_PROPOSAL.md) for pending proof obligations.
+
+Resolve location tokens through a trusted native picker. Never accept
+renderer paths. Bind each writable session to one project and owner.
+Reject missing or stale session identity before any mutation. Require
+explicit expected revision on commits, including zero. The block id in
+StudioRequest and its vector revision retain their existing meanings.
+
+For each write, persist the operation id, a server verified digest of
+the logical request and its result together. Exclude session identity
+and retry mode from that digest so restart can replay a receipt. Reject
+changed content and retries without evidence. Reconcile uncertain writes
+under ownership before admitting more writes. A replayed receipt names
+the original revision even when the current revision has advanced.
+
+Only a matching durable receipt confirms a committed document. A draft
+receipt protects only the indicated block and draft version. Recovery
+offers unapplied text separately. Never clear a newer draft on an older
+reply. Reject contradictory outcomes and unknown variants. These are
+adapter requirements. Protobuf alone does not enforce them.
+
 Base `74c6e5f7f4ae4bd163ed1aeecaa00c99460fb0c3`.
 Implementation `ffce4aaf27d8fd47f98c9ec93db9800d9be0491e`.
 
@@ -223,8 +249,9 @@ lives outside the bundle. React DOM production code references
 `__REACT_DEVTOOLS_GLOBAL_HOOK__` if present. Studio installs no such hook
 and disables WebView DevTools. A search for the symbol alone will match.
 
-The shell embeds local assets. Only `main` receives the 16 Studio command
-permissions. Its navigation callback accepts the exact platform entry URL
+The shell embeds local assets. Only local `main` receives the 16 Studio
+commands plus event listen, event unlisten and window destroy for close
+confirmation. Its navigation callback accepts the exact platform entry URL
 or its `index.html`. New window requests are denied. There is no remote
 capability, development server, application daemon, payment surface or
 shell, filesystem, HTTP, dialog or opener plugin. The CSP uses
@@ -329,14 +356,26 @@ and ends, split on LF. FDX spans run from the Paragraph opening tag to
 the last Text opening tag as recorded by the XML reader. They do not
 claim coverage of later text lines or closing tags.
 
+#### Closing the desktop window
+
+The shell builds the main window hidden and shows it after installing
+its event handlers. On desktop, Rust prevents each normal close request
+even before the UI subscribes. An early request may need to be repeated.
+The UI also cancels the default action, keeps the same listener during
+startup and offers explicit discard only after active commands finish.
+If subscription fails, the UI offers manual close options. The local
+renderer is trusted to request destruction only after confirmation.
+This cannot recover a failed renderer or protect against process exit,
+forced shutdown, reload or power loss.
+
 #### Native exports
 
 Rust prepares the artifact, computes SHA-256 and saves it under
 `Sialki Studio Exports` in the user's home directory. The UI receives
 only a generated name, digest and page count. It never supplies a path.
 The filename is `screenplay-` plus 32 random hexadecimal digits and
-`.pdf`, `.fountain` or `.fdx`. The save limit is 4 MiB. Interchange
-requires lossless conversion. Typst runs on a dedicated worker with a
+`.pdf`, `.fountain`, `.fdx` or `.sckd`. The save limit is 4 MiB. Fountain
+and FDX require lossless conversion. Typst runs on a dedicated worker with a
 4 MiB stack and a 500 page limit.
 
 Native code opens each directory component by handle and rejects links
@@ -346,6 +385,20 @@ replacement disabled. Unix requires a private folder owned by the user,
 links the completed file to a new name and removes the temporary name.
 Unsupported operations fail closed. No Blob download is required.
 See [HANDOFF.md](HANDOFF.md) for observed Windows results and limits.
+
+Save backup uses the existing desktop `studio_export_interchange`
+command with `StudioRequest.format` set to `sckd`. Rust checks the
+revision under the session permit and generates the binary snapshot
+itself. This preserves applied history including deleted content in
+plaintext. A lost reply leaves the outcome unknown. A retry creates
+a separate file. No project path, ownership or automatic save is implied.
+
+Restore accepts a user selected file up to 4 MiB. The UI reads it only
+after confirmation and sends the bytes to `studio_sync_import` as a
+snapshot. The existing decoder checks the envelope and restores a
+document under a fresh peer before replacing the session. Only restore
+trusted backups. A digest cannot identify the author. Clipboard snapshot
+export remains separate and does not write a file.
 
 #### Hosted CI and workflow hardening
 

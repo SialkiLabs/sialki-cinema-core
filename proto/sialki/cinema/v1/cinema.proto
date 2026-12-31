@@ -479,3 +479,154 @@ message StudioResponse {
   // On failure only error is populated.
   KernelError error = 10;
 }
+
+// Local project lifecycle. See docs/PROJECT_STORAGE_PROPOSAL.md for invariants.
+enum ProjectOperationKind {
+  PROJECT_OPERATION_KIND_UNSPECIFIED = 0;
+  PROJECT_OPERATION_KIND_NEW = 1;
+  PROJECT_OPERATION_KIND_RETRY = 2;
+}
+
+enum ProjectMutationKind {
+  PROJECT_MUTATION_KIND_UNSPECIFIED = 0;
+  PROJECT_MUTATION_KIND_UPSERT_TITLE = 1;
+  PROJECT_MUTATION_KIND_INSERT_BLOCK = 2;
+  PROJECT_MUTATION_KIND_UPDATE_BLOCK = 3;
+  PROJECT_MUTATION_KIND_DELETE_BLOCK = 4;
+  PROJECT_MUTATION_KIND_MOVE_BLOCK = 5;
+  PROJECT_MUTATION_KIND_LOAD_FOUNTAIN = 6;
+  PROJECT_MUTATION_KIND_IMPORT_SNAPSHOT = 7;
+  PROJECT_MUTATION_KIND_IMPORT_UPDATES = 8;
+}
+
+enum ProjectStatus {
+  PROJECT_STATUS_UNSPECIFIED = 0;
+  PROJECT_STATUS_OK = 1;
+  PROJECT_STATUS_UNAPPLIED_DRAFT = 2;
+  PROJECT_STATUS_APPLIED_IN_MEMORY = 3;
+  PROJECT_STATUS_SAVING = 4;
+  PROJECT_STATUS_DURABLE = 5;
+  PROJECT_STATUS_SAVE_FAILED = 6;
+  PROJECT_STATUS_UNCERTAIN = 7;
+}
+
+enum ProjectFailureKind {
+  PROJECT_FAILURE_KIND_UNSPECIFIED = 0;
+  PROJECT_FAILURE_KIND_INVALID_REQUEST = 1;
+  PROJECT_FAILURE_KIND_REVISION_CONFLICT = 2;
+  PROJECT_FAILURE_KIND_OPERATION_ID_REUSED = 3;
+  PROJECT_FAILURE_KIND_RETRY_EVIDENCE_EXPIRED = 4;
+  PROJECT_FAILURE_KIND_UNCERTAIN_COMMIT = 5;
+  PROJECT_FAILURE_KIND_OWNERSHIP_CONFLICT = 6;
+  PROJECT_FAILURE_KIND_UNVERIFIED_STORAGE = 7;
+  PROJECT_FAILURE_KIND_CORRUPT_STORAGE = 8;
+  PROJECT_FAILURE_KIND_DRAFT_CONFLICT = 9;
+  PROJECT_FAILURE_KIND_IO = 10;
+}
+
+enum ProjectRecoveryKind {
+  PROJECT_RECOVERY_KIND_UNSPECIFIED = 0;
+  PROJECT_RECOVERY_KIND_COMMIT = 1;
+  PROJECT_RECOVERY_KIND_FALLBACK = 2;
+  PROJECT_RECOVERY_KIND_NONE = 3;
+}
+
+message ProjectCreateRequest {
+  string location_token = 1;
+}
+
+message ProjectOpenRequest {
+  string location_token = 1;
+  bool read_only = 2;
+}
+
+message ProjectCloseRequest {}
+
+message ProjectReconcileRequest {
+  string target_operation_id = 1;
+  bytes target_operation_digest = 2;
+}
+
+message ProjectCommitRequest {
+  ProjectMutationKind mutation_kind = 1;
+  StudioRequest studio = 2;
+}
+
+message ProjectDraftSaveRequest {
+  string block_id = 1;
+  optional uint64 base_revision = 2;
+  uint64 draft_version = 3;
+  string text = 4;
+}
+
+message ProjectDraftClearRequest {
+  string block_id = 1;
+  uint64 draft_version = 2;
+  ProjectDurableReceipt covered_by = 3;
+}
+
+message ProjectRecoverRequest {
+  bool allow_fallback = 1;
+}
+
+message ProjectDurableReceipt {
+  string project_id = 1;
+  optional uint64 revision = 2;
+  string generation_id = 3;
+  string commit_record_id = 4;
+  string operation_id = 5;
+  bytes operation_digest = 6;
+}
+
+message ProjectDraftReceipt {
+  string block_id = 1;
+  optional uint64 base_revision = 2;
+  uint64 draft_version = 3;
+  string journal_generation_id = 4;
+  string operation_id = 5;
+  bytes operation_digest = 6;
+}
+
+message ProjectRecovery {
+  ProjectRecoveryKind kind = 1;
+  repeated string preserved_evidence = 2;
+}
+
+message ProjectFailure {
+  ProjectFailureKind kind = 1;
+  string message = 2;
+  bool writes_stopped = 3;
+}
+
+message ProjectRequest {
+  string operation_id = 1;
+  ProjectOperationKind operation_kind = 2;
+  bytes operation_digest = 3;
+  optional uint64 expected_revision = 4;
+  string project_id = 5;
+  string session_id = 6;
+  oneof lifecycle {
+    ProjectCreateRequest create = 10;
+    ProjectOpenRequest open = 11;
+    ProjectCloseRequest close = 12;
+    ProjectReconcileRequest reconcile = 13;
+    ProjectCommitRequest commit = 14;
+    ProjectDraftSaveRequest draft_save = 15;
+    ProjectDraftClearRequest draft_clear = 16;
+    ProjectRecoverRequest recover = 17;
+  }
+}
+
+message ProjectResponse {
+  ProjectStatus status = 1;
+  optional uint64 revision = 2;
+  ProjectDurableReceipt durable_receipt = 3;
+  ProjectDraftReceipt draft_receipt = 4;
+  ProjectRecovery recovery = 5;
+  ProjectFailure failure = 6;
+  string project_id = 7;
+  string session_id = 8;
+  StudioDocument document = 9;
+  repeated ProjectDraftSaveRequest recovered_drafts = 10;
+  string operation_id = 11;
+}

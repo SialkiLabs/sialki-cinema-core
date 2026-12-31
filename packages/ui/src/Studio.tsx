@@ -9,6 +9,7 @@ import {
   useTransition,
 } from "react";
 import { base64Encode } from "@bufbuild/protobuf/wire";
+import { CloseGuard, type CloseHost } from "./CloseGuard";
 import { convertPacket, readVector } from "./clipboard";
 import {
   OUTLINE_PAGE_SIZE,
@@ -363,7 +364,7 @@ const ImportDialog = memo(function ImportDialog({
     >
       <h2>Import Fountain</h2>
       <p>
-        Import replaces this session and its history. Keep a snapshot first.
+        Import replaces this session and its history. Save a backup in Sync first.
       </p>
       <label>
         Canonical Fountain
@@ -405,7 +406,7 @@ const ImportDialog = memo(function ImportDialog({
   );
 });
 
-export function Studio({ bridge }: { bridge: StudioBridge }) {
+export function Studio({ bridge, closeHost }: { bridge: StudioBridge; closeHost?: CloseHost }) {
   const [doc, setDoc] = useState<StudioDocument>();
   const [tab, setTab] = useState<Tab>("Gates");
   const [selected, select] = useState(0);
@@ -418,11 +419,12 @@ export function Studio({ bridge }: { bridge: StudioBridge }) {
   const [staleRevision, setStaleRevision] = useState(false);
   const [busy, setBusy] = useState(false);
   const [packet, setPacket] = useState("");
+  const [snapshotRevision, setSnapshotRevision] = useState<string>();
   const [vector, setVector] = useState("");
   const [ids, setIds] = useState("");
   const [past, setPast] = useState<string>();
   const [receipt, setReceipt] = useState<Receipt>();
-  const [confirm, setConfirm] = useState<"delete" | "snapshot">();
+  const [confirm, setConfirm] = useState<"delete" | "snapshot" | File>();
   const [outlineQuery, setOutlineQuery] = useState("");
   const [outlinePage, setOutlinePage] = useState(0);
   const [activeFinding, setActiveFinding] = useState<ActiveFinding>();
@@ -461,6 +463,8 @@ export function Studio({ bridge }: { bridge: StudioBridge }) {
   const blockMeta = docIndex.blocks[selected];
   const dirty = draft !== (block?.source ?? "");
   const locked = busy || dirty;
+  const titlePending = doc && value !== (doc.titles[key] ?? "");
+  const backupLocked = locked || staleRevision || titlePending;
   const title = doc?.titles.Title || "Untitled screenplay";
   const editorRows = useMemo(() => boundedRowCount(draft), [draft]);
 
@@ -516,6 +520,7 @@ export function Studio({ bridge }: { bridge: StudioBridge }) {
   }, []);
 
   function inspect(next: Tab) {
+    setConfirm(undefined);
     setTab(next);
     inspector.current?.scrollIntoView?.({ block: "nearest" });
   }
@@ -538,16 +543,20 @@ export function Studio({ bridge }: { bridge: StudioBridge }) {
     command: Command,
     input: Input = {},
     index = selected,
+    backup?: File,
   ): Promise<boolean> {
     if (working.current) return false;
     working.current = true;
     setBusy(true);
     fail("");
-    setStaleRevision(false);
     setConfirm(undefined);
     try {
-      if (command === "sync_import")
-        input = { ...input, envelope: await convertPacket(packet) };
+      if (command === "sync_import") {
+        const envelope = backup
+          ? new Uint8Array(await backup.arrayBuffer())
+          : await convertPacket(packet);
+        input = { ...input, envelope };
+      }
       if (command === "sync_export_updates")
         input = { ...input, envelope: readVector(vector) };
       if (command === "export_pdf" || command === "export_interchange")
@@ -559,6 +568,7 @@ export function Studio({ bridge }: { bridge: StudioBridge }) {
       if (response.error) {
         fail(safeMessage(response.error.code));
         if (response.error.code === "VECTOR") setStaleRevision(true);
+        setSnapshotRevision(undefined);
         return false;
       }
       const d = response.document;
@@ -568,6 +578,7 @@ export function Studio({ bridge }: { bridge: StudioBridge }) {
           return false;
         }
         setDoc(d);
+        setStaleRevision(false);
         setReceipt(undefined);
         setReport(undefined);
         setPast(undefined);
@@ -576,6 +587,7 @@ export function Studio({ bridge }: { bridge: StudioBridge }) {
           setIds("");
           setVector("");
           setPacket("");
+          setSnapshotRevision(undefined);
           setKey("Title");
           setValue(d.titles.Title ?? "");
           setOutlineQuery("");
@@ -586,7 +598,11 @@ export function Studio({ bridge }: { bridge: StudioBridge }) {
         if (command === "sync_import" && doc?.peer === d.peer)
           setValue(d.titles[key] ?? "");
         const checked = await bridge.run("validate", { revision: revision(d) });
-        if (checked.error) fail(safeMessage(checked.error.code));
+        if (checked.error) {
+          fail(safeMessage(checked.error.code));
+          if (checked.error.code === "VECTOR") setStaleRevision(true);
+          setSnapshotRevision(undefined);
+        }
         else setReport(checked.report);
         return true;
       } else if (command === "validate") setReport(response.report);
@@ -594,9 +610,10 @@ export function Studio({ bridge }: { bridge: StudioBridge }) {
         setIds(response.points.map((p) => p.peer + ":" + p.counter).join("\n"));
         setPast(undefined);
       } else if (command === "history_checkout") setPast(response.preview);
-      else if (command.startsWith("sync_export"))
+      else if (command.startsWith("sync_export")) {
         setPacket(await convertPacket(response.envelope));
-      else if (response.savedName)
+        setSnapshotRevision(command === "sync_export_snapshot" && doc ? revision(doc) : undefined);
+      } else if (response.savedName)
         setReceipt({
           name: response.savedName,
           digest: response.sha256,
@@ -608,6 +625,7 @@ export function Studio({ bridge }: { bridge: StudioBridge }) {
       }
       return true;
     } catch {
+      setSnapshotRevision(undefined);
       fail(generic);
       return false;
     } finally {
@@ -626,8 +644,7 @@ export function Studio({ bridge }: { bridge: StudioBridge }) {
   function discardDraft() {
     if (busy || !dirty) return;
     edit(block?.source ?? "");
-    fail("");
-    setStaleRevision(false);
+    if (!staleRevision) fail("");
     editorRef.current?.focus();
   }
 
@@ -717,16 +734,20 @@ export function Studio({ bridge }: { bridge: StudioBridge }) {
   const handleClearFailure = useCallback(() => fail(""), []);
   const handleLimitFailure = useCallback(() => fail(limit), []);
 
+  const guard = closeHost && <CloseGuard host={closeHost} busy={busy} />;
   if (!doc)
     return (
-      <main role="status">
-        {failure || "Opening Studio…"}
-        {failure && (
-          <button type="button" onClick={() => void run("status")}>
-            Retry
-          </button>
-        )}
-      </main>
+      <>
+        {guard}
+        <main role="status">
+          {failure || "Opening Studio…"}
+          {failure && (
+            <button type="button" onClick={() => void run("status")}>
+              Retry
+            </button>
+          )}
+        </main>
+      </>
     );
 
   const addAt = block ? selected + 1 : 0;
@@ -736,6 +757,7 @@ export function Studio({ bridge }: { bridge: StudioBridge }) {
 
   return (
     <>
+      {guard}
       <header>
         <svg width="34" height="36" viewBox="0 0 34 36" aria-hidden="true">
           <path
@@ -782,17 +804,18 @@ export function Studio({ bridge }: { bridge: StudioBridge }) {
         {busy
           ? "Working…"
           : dirty
-            ? "Unsaved block. Apply or discard your edit."
-            : "Session in memory. Export a snapshot before closing."}
+            ? "Unapplied block. Apply or discard your edit. The session is not saved."
+            : "Session is not saved automatically. Use Save backup in Sync before closing."}
       </div>
-      {failure && (
+      {(failure || staleRevision) && (
         <div className="alert-bar" role="alert">
-          <span>{failure}</span>
+          <span>{failure || safeMessage("VECTOR")}</span>
+          {staleRevision && dirty && <span>Copy your draft before discarding it. Refreshing loads the current revision and replaces the draft.</span>}
           {staleRevision && (
             <button
               type="button"
               className="compact-button"
-              disabled={busy}
+              disabled={busy || dirty}
               onClick={() => void run("get_document")}
             >
               Refresh revision
@@ -982,7 +1005,7 @@ export function Studio({ bridge }: { bridge: StudioBridge }) {
                     className={dirty ? "badge dirty-badge" : "badge"}
                     role="status"
                   >
-                    {dirty ? "Unsaved changes" : "Saved"}
+                    {dirty ? "Unapplied changes" : "No unapplied changes"}
                   </span>
                 </div>
                 <label>
@@ -1067,10 +1090,73 @@ export function Studio({ bridge }: { bridge: StudioBridge }) {
           {tab === "Sync" && (
             <>
               <h2>Offline sync</h2>
+              <h3>Session backup</h3>
+              <p>
+                Each backup creates an unencrypted file with the full edit history,
+                including deleted text. Apply drafts and save title fields first.
+              </p>
+              {titlePending && (
+                <p role="status">Save the title field or revert its value before using backups.</p>
+              )}
+              <button
+                type="button"
+                disabled={backupLocked}
+                onClick={() => void run("export_interchange", { format: "sckd" })}
+              >
+                Save backup
+              </button>
+              {receipt?.name.endsWith(".sckd") && (
+                <section role="status">
+                  <p>Backup written to Sialki Studio Exports in your home folder.</p>
+                  <code>{receipt.name}</code>
+                  <p>Later edits require a new backup.</p>
+                  <small>SHA-256</small>
+                  <code>{receipt.digest}</code>
+                </section>
+              )}
               <p>
                 Only accept data from a trusted writer of this script. A
                 checksum cannot verify identity.
               </p>
+              <label>
+                Choose a backup
+                <input
+                  type="file"
+                  accept=".sckd"
+                  disabled={backupLocked}
+                  onChange={(event) => {
+                    const file = event.currentTarget.files?.[0];
+                    event.currentTarget.value = "";
+                    setConfirm(undefined);
+                    if (!file) return;
+                    if (!file.size || file.size > BLOB || !/\.sckd$/i.test(file.name)) {
+                      fail("Choose a nonempty .sckd backup up to 4 MiB.");
+                      return;
+                    }
+                    fail("");
+                    setConfirm(file);
+                  }}
+                />
+              </label>
+              {confirm instanceof File && (
+                <section>
+                  <p>Replace this session and its history with <bdi>{confirm.name}</bdi>?</p>
+                  <p>Unsaved changes will be lost.</p>
+                  <div className="row">
+                    <button type="button" onClick={() => setConfirm(undefined)}>Cancel</button>
+                    <button
+                      type="button"
+                      disabled={backupLocked}
+                      onClick={() => void run("sync_import", { format: "snapshot" }, 0, confirm)}
+                    >
+                      Restore backup
+                    </button>
+                  </div>
+                </section>
+              )}
+              <h3>Copy or merge an envelope</h3>
+              <p>Export snapshot fills the SCKD envelope below; it does not save a file. Copy the envelope to a secure file before closing. PDF, FDX and Fountain exports do not preserve session history.</p>
+              <p>Export a new snapshot after subsequent changes; the envelope does not update automatically.</p>
               <label>
                 Local vector
                 <textarea readOnly value={localVector} />
@@ -1108,12 +1194,15 @@ export function Studio({ bridge }: { bridge: StudioBridge }) {
                     encoded(BLOB),
                     (text) => {
                       setPacket(text);
+                      setSnapshotRevision(undefined);
                       setConfirm(undefined);
                     },
                     "packet",
                   )}
                 />
               </label>
+              {packet && snapshotRevision && (dirty || !doc || snapshotRevision !== revision(doc)) && <p role="status">This snapshot may not include your latest changes. Apply any draft and export a new snapshot before copying.</p>}
+              {packet && !snapshotRevision && <p role="status">This envelope may not be a current snapshot. For a backup, export a new snapshot after your latest changes.</p>}
               <div className="row">
                 <button
                   type="button"

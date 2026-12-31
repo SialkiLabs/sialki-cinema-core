@@ -6,6 +6,9 @@
   ],
   "local": true,
   "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:window:allow-destroy",
     "allow-studio-status",
     "allow-studio-load-fountain",
     "allow-studio-get-document",

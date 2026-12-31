@@ -34,6 +34,28 @@ pub fn save(home: &Path, name: &str, format: &str, bytes: &[u8]) -> Result<(), C
         .map_err(|_| CrdtError::Worker)
 }
 
+pub(super) fn backup(
+    home: &Path,
+    studio: &sialki_crdt::studio::Studio,
+) -> super::Result<super::Response> {
+    let bytes = studio.snapshot()?;
+    let saved_name = format!("screenplay-{}.sckd", nonce()?);
+    let sha256 = super::hash(&bytes);
+    publish_new(
+        home,
+        FOLDER,
+        &saved_name,
+        &format!(".{}.tmp", nonce()?),
+        &bytes,
+    )
+    .map_err(|_| CrdtError::Worker)?;
+    Ok(super::Response {
+        saved_name,
+        sha256,
+        ..Default::default()
+    })
+}
+
 pub(super) fn artifact(
     home: &Path,
     format: &str,

@@ -246,6 +246,77 @@ fn real_gates_and_spans() {
 }
 
 #[test]
+fn file_backup_restores_history_and_rejects_corruption_and_stale_exports() {
+    let home = fixture();
+    let mut writer = Client {
+        state: AppState::with_export_home(home.clone()),
+        ..Default::default()
+    };
+    writer.get("studio_status");
+    let insert = |source: &str| Req {
+        source: source.into(),
+        ..Default::default()
+    };
+    writer.send("studio_insert_block", insert("Rain.")).unwrap();
+    let past = writer.doc.fountain.clone();
+    let points = writer.get("studio_history_frontiers").points;
+    let stale = format!("{}:{}", writer.doc.peer, writer.doc.vector_sha256);
+    writer.send("studio_insert_block", insert("Wind.")).unwrap();
+    let export = Req {
+        format: "sckd".into(),
+        ..Default::default()
+    };
+    assert_eq!(
+        writer
+            .send(
+                "studio_export_interchange",
+                Req {
+                    revision: stale,
+                    ..export.clone()
+                }
+            )
+            .unwrap_err()
+            .code,
+        "VECTOR"
+    );
+    assert!(!home.join(FOLDER).exists());
+    let receipt = writer.send("studio_export_interchange", export).unwrap();
+    assert!(receipt.saved_name.ends_with(".sckd"));
+    assert!(receipt.envelope.is_empty());
+    let bytes = fs::read(home.join(FOLDER).join(receipt.saved_name)).unwrap();
+    assert_eq!(receipt.sha256, sha256_bytes(&bytes));
+    let current = writer.doc.fountain.clone();
+    drop(writer);
+
+    let mut reader = Client::script();
+    let before = reader.doc.clone();
+    let restore = |envelope| Req {
+        format: "snapshot".into(),
+        envelope,
+        ..Default::default()
+    };
+    let mut damaged = bytes.clone();
+    damaged.pop();
+    assert!(reader.send("studio_sync_import", restore(damaged)).is_err());
+    reader.get("studio_get_document");
+    assert_eq!(reader.doc, before);
+    reader.send("studio_sync_import", restore(bytes)).unwrap();
+    assert_eq!(reader.doc.fountain, current);
+    reader.send("studio_insert_block", insert("Sun.")).unwrap();
+    let earlier = reader
+        .send(
+            "studio_history_checkout",
+            Req {
+                points,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(earlier.preview, past);
+    fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
 fn print_and_interchange() {
     let home = fixture();
     let dir = home.join(FOLDER);
@@ -364,10 +435,14 @@ fn local_capabilities_only() {
         .contains("unsafe-inline"));
     assert!(conf["build"].get("devUrl").is_none());
     assert_eq!(cap["windows"], json!(["main"]));
+    assert_eq!(cap["local"], true);
     assert!(cap.get("remote").is_none());
     assert_eq!(
         cap["permissions"],
         json!([
+            "core:event:allow-listen",
+            "core:event:allow-unlisten",
+            "core:window:allow-destroy",
             "allow-studio-status",
             "allow-studio-load-fountain",
             "allow-studio-get-document",

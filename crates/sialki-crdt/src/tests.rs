@@ -26,6 +26,37 @@ fn seed() -> Document {
 }
 
 #[test]
+fn isolated_candidate_round_trip_preserves_base_and_history() {
+    let original = seed();
+    let before = original.fountain().to_owned();
+    let past = original.frontiers();
+    let vector = original.vector();
+    let mut candidate = Document::restore(1, &original.snapshot().unwrap()).unwrap();
+    candidate
+        .commit(&[Insert {
+            index: 3,
+            source: "New.",
+        }])
+        .unwrap();
+    assert_eq!(original.fountain(), before);
+    assert_eq!(original.vector(), vector);
+    let changed = candidate.fountain().to_owned();
+    assert_ne!(changed, before);
+    let mut reopened = Document::restore(1, &candidate.snapshot().unwrap()).unwrap();
+    assert_eq!(reopened.fountain(), changed);
+    assert_eq!(reopened.checkout(&past).unwrap(), before);
+    reopened
+        .commit(&[Insert {
+            index: 4,
+            source: "Again.",
+        }])
+        .unwrap();
+    let restored = Document::restore(1, &reopened.snapshot().unwrap()).unwrap();
+    assert_eq!(restored.fountain(), reopened.fountain());
+    assert_eq!(restored.checkout(&past).unwrap(), before);
+}
+
+#[test]
 fn round_trip_and_checkout() {
     let mut d = seed();
     let past = d.frontiers();

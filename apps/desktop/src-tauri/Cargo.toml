@@ -10,6 +10,7 @@ sialki-crdt = { path = "../../../crates/sialki-crdt" }
 sialki-proto.workspace = true
 sialki-kernel.workspace = true
 prost.workspace = true
+sha2.workspace = true
 getrandom = "0.4"
 
 [dev-dependencies]

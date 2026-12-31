@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 
+pub mod draft_limits;
 pub mod export;
+pub mod project_input;
 use prost::Message;
 use sialki_crdt::{
     decode_vector, encode_vector, studio::Studio, CrdtError, Document, Edit, ID, MAX_BLOB,
@@ -313,6 +315,9 @@ fn execute(state: &AppState, command: &str, req: Request) -> Result<Response> {
             return export::artifact(&state.home()?, "pdf", bytes, pages);
         }
         "studio_export_interchange" => {
+            if req.format == "sckd" {
+                return export::backup(&state.home()?, &studio);
+            }
             let fdx = match req.format.as_str() {
                 "fdx" => true,
                 "fountain" => false,
@@ -456,11 +461,22 @@ macro_rules! commands {
         pub fn run(){
             tauri::Builder::default()
                 .manage(AppState::default())
+                .on_window_event(|window, event| {
+                    // Protect startup and listener failures. Confirmed discard uses destroy.
+                    if cfg!(desktop) && window.label() == "main" {
+                        if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                            api.prevent_close();
+                        }
+                    }
+                })
                 .setup(|app| {
                     tauri::WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
+                        // The runtime installs the window event handlers during build.
+                        .visible(false)
                         .on_navigation(local_page)
                         .on_new_window(|_,_| tauri::webview::NewWindowResponse::Deny)
-                        .build()?;
+                        .build()?
+                        .show()?;
                     Ok(())
                 })
                 .invoke_handler(tauri::generate_handler![$($name),+])

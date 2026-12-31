@@ -616,6 +616,170 @@ pub struct StudioResponse {
     #[prost(message, optional, tag="10")]
     pub error: ::core::option::Option<KernelError>,
 }
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ProjectCreateRequest {
+    #[prost(string, tag="1")]
+    pub location_token: ::prost::alloc::string::String,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ProjectOpenRequest {
+    #[prost(string, tag="1")]
+    pub location_token: ::prost::alloc::string::String,
+    #[prost(bool, tag="2")]
+    pub read_only: bool,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ProjectCloseRequest {
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ProjectReconcileRequest {
+    #[prost(string, tag="1")]
+    pub target_operation_id: ::prost::alloc::string::String,
+    #[prost(bytes="vec", tag="2")]
+    pub target_operation_digest: ::prost::alloc::vec::Vec<u8>,
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct ProjectCommitRequest {
+    #[prost(enumeration="ProjectMutationKind", tag="1")]
+    pub mutation_kind: i32,
+    #[prost(message, optional, tag="2")]
+    pub studio: ::core::option::Option<StudioRequest>,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ProjectDraftSaveRequest {
+    #[prost(string, tag="1")]
+    pub block_id: ::prost::alloc::string::String,
+    #[prost(uint64, optional, tag="2")]
+    pub base_revision: ::core::option::Option<u64>,
+    #[prost(uint64, tag="3")]
+    pub draft_version: u64,
+    #[prost(string, tag="4")]
+    pub text: ::prost::alloc::string::String,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ProjectDraftClearRequest {
+    #[prost(string, tag="1")]
+    pub block_id: ::prost::alloc::string::String,
+    #[prost(uint64, tag="2")]
+    pub draft_version: u64,
+    #[prost(message, optional, tag="3")]
+    pub covered_by: ::core::option::Option<ProjectDurableReceipt>,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ProjectRecoverRequest {
+    #[prost(bool, tag="1")]
+    pub allow_fallback: bool,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ProjectDurableReceipt {
+    #[prost(string, tag="1")]
+    pub project_id: ::prost::alloc::string::String,
+    #[prost(uint64, optional, tag="2")]
+    pub revision: ::core::option::Option<u64>,
+    #[prost(string, tag="3")]
+    pub generation_id: ::prost::alloc::string::String,
+    #[prost(string, tag="4")]
+    pub commit_record_id: ::prost::alloc::string::String,
+    #[prost(string, tag="5")]
+    pub operation_id: ::prost::alloc::string::String,
+    #[prost(bytes="vec", tag="6")]
+    pub operation_digest: ::prost::alloc::vec::Vec<u8>,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ProjectDraftReceipt {
+    #[prost(string, tag="1")]
+    pub block_id: ::prost::alloc::string::String,
+    #[prost(uint64, optional, tag="2")]
+    pub base_revision: ::core::option::Option<u64>,
+    #[prost(uint64, tag="3")]
+    pub draft_version: u64,
+    #[prost(string, tag="4")]
+    pub journal_generation_id: ::prost::alloc::string::String,
+    #[prost(string, tag="5")]
+    pub operation_id: ::prost::alloc::string::String,
+    #[prost(bytes="vec", tag="6")]
+    pub operation_digest: ::prost::alloc::vec::Vec<u8>,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ProjectRecovery {
+    #[prost(enumeration="ProjectRecoveryKind", tag="1")]
+    pub kind: i32,
+    #[prost(string, repeated, tag="2")]
+    pub preserved_evidence: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ProjectFailure {
+    #[prost(enumeration="ProjectFailureKind", tag="1")]
+    pub kind: i32,
+    #[prost(string, tag="2")]
+    pub message: ::prost::alloc::string::String,
+    #[prost(bool, tag="3")]
+    pub writes_stopped: bool,
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct ProjectRequest {
+    #[prost(string, tag="1")]
+    pub operation_id: ::prost::alloc::string::String,
+    #[prost(enumeration="ProjectOperationKind", tag="2")]
+    pub operation_kind: i32,
+    #[prost(bytes="vec", tag="3")]
+    pub operation_digest: ::prost::alloc::vec::Vec<u8>,
+    #[prost(uint64, optional, tag="4")]
+    pub expected_revision: ::core::option::Option<u64>,
+    #[prost(string, tag="5")]
+    pub project_id: ::prost::alloc::string::String,
+    #[prost(string, tag="6")]
+    pub session_id: ::prost::alloc::string::String,
+    #[prost(oneof="project_request::Lifecycle", tags="10, 11, 12, 13, 14, 15, 16, 17")]
+    pub lifecycle: ::core::option::Option<project_request::Lifecycle>,
+}
+/// Nested message and enum types in `ProjectRequest`.
+pub mod project_request {
+    #[derive(Clone, PartialEq, ::prost::Oneof)]
+    pub enum Lifecycle {
+        #[prost(message, tag="10")]
+        Create(super::ProjectCreateRequest),
+        #[prost(message, tag="11")]
+        Open(super::ProjectOpenRequest),
+        #[prost(message, tag="12")]
+        Close(super::ProjectCloseRequest),
+        #[prost(message, tag="13")]
+        Reconcile(super::ProjectReconcileRequest),
+        #[prost(message, tag="14")]
+        Commit(super::ProjectCommitRequest),
+        #[prost(message, tag="15")]
+        DraftSave(super::ProjectDraftSaveRequest),
+        #[prost(message, tag="16")]
+        DraftClear(super::ProjectDraftClearRequest),
+        #[prost(message, tag="17")]
+        Recover(super::ProjectRecoverRequest),
+    }
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct ProjectResponse {
+    #[prost(enumeration="ProjectStatus", tag="1")]
+    pub status: i32,
+    #[prost(uint64, optional, tag="2")]
+    pub revision: ::core::option::Option<u64>,
+    #[prost(message, optional, tag="3")]
+    pub durable_receipt: ::core::option::Option<ProjectDurableReceipt>,
+    #[prost(message, optional, tag="4")]
+    pub draft_receipt: ::core::option::Option<ProjectDraftReceipt>,
+    #[prost(message, optional, tag="5")]
+    pub recovery: ::core::option::Option<ProjectRecovery>,
+    #[prost(message, optional, tag="6")]
+    pub failure: ::core::option::Option<ProjectFailure>,
+    #[prost(string, tag="7")]
+    pub project_id: ::prost::alloc::string::String,
+    #[prost(string, tag="8")]
+    pub session_id: ::prost::alloc::string::String,
+    #[prost(message, optional, tag="9")]
+    pub document: ::core::option::Option<StudioDocument>,
+    #[prost(message, repeated, tag="10")]
+    pub recovered_drafts: ::prost::alloc::vec::Vec<ProjectDraftSaveRequest>,
+    #[prost(string, tag="11")]
+    pub operation_id: ::prost::alloc::string::String,
+}
 /// Seat roles of the cinema council. Mirrors the golden oracle seat model
 /// (Seat 0 chair through Seat 4 preproduction) without copying oracle code.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
@@ -833,6 +997,212 @@ impl ExportFormat {
             "EXPORT_FORMAT_FDX" => Some(Self::Fdx),
             "EXPORT_FORMAT_PDF" => Some(Self::Pdf),
             "EXPORT_FORMAT_OTIO" => Some(Self::Otio),
+            _ => None,
+        }
+    }
+}
+/// Local project lifecycle. See docs/PROJECT_STORAGE_PROPOSAL.md for invariants.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum ProjectOperationKind {
+    Unspecified = 0,
+    New = 1,
+    Retry = 2,
+}
+impl ProjectOperationKind {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "PROJECT_OPERATION_KIND_UNSPECIFIED",
+            Self::New => "PROJECT_OPERATION_KIND_NEW",
+            Self::Retry => "PROJECT_OPERATION_KIND_RETRY",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "PROJECT_OPERATION_KIND_UNSPECIFIED" => Some(Self::Unspecified),
+            "PROJECT_OPERATION_KIND_NEW" => Some(Self::New),
+            "PROJECT_OPERATION_KIND_RETRY" => Some(Self::Retry),
+            _ => None,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum ProjectMutationKind {
+    Unspecified = 0,
+    UpsertTitle = 1,
+    InsertBlock = 2,
+    UpdateBlock = 3,
+    DeleteBlock = 4,
+    MoveBlock = 5,
+    LoadFountain = 6,
+    ImportSnapshot = 7,
+    ImportUpdates = 8,
+}
+impl ProjectMutationKind {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "PROJECT_MUTATION_KIND_UNSPECIFIED",
+            Self::UpsertTitle => "PROJECT_MUTATION_KIND_UPSERT_TITLE",
+            Self::InsertBlock => "PROJECT_MUTATION_KIND_INSERT_BLOCK",
+            Self::UpdateBlock => "PROJECT_MUTATION_KIND_UPDATE_BLOCK",
+            Self::DeleteBlock => "PROJECT_MUTATION_KIND_DELETE_BLOCK",
+            Self::MoveBlock => "PROJECT_MUTATION_KIND_MOVE_BLOCK",
+            Self::LoadFountain => "PROJECT_MUTATION_KIND_LOAD_FOUNTAIN",
+            Self::ImportSnapshot => "PROJECT_MUTATION_KIND_IMPORT_SNAPSHOT",
+            Self::ImportUpdates => "PROJECT_MUTATION_KIND_IMPORT_UPDATES",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "PROJECT_MUTATION_KIND_UNSPECIFIED" => Some(Self::Unspecified),
+            "PROJECT_MUTATION_KIND_UPSERT_TITLE" => Some(Self::UpsertTitle),
+            "PROJECT_MUTATION_KIND_INSERT_BLOCK" => Some(Self::InsertBlock),
+            "PROJECT_MUTATION_KIND_UPDATE_BLOCK" => Some(Self::UpdateBlock),
+            "PROJECT_MUTATION_KIND_DELETE_BLOCK" => Some(Self::DeleteBlock),
+            "PROJECT_MUTATION_KIND_MOVE_BLOCK" => Some(Self::MoveBlock),
+            "PROJECT_MUTATION_KIND_LOAD_FOUNTAIN" => Some(Self::LoadFountain),
+            "PROJECT_MUTATION_KIND_IMPORT_SNAPSHOT" => Some(Self::ImportSnapshot),
+            "PROJECT_MUTATION_KIND_IMPORT_UPDATES" => Some(Self::ImportUpdates),
+            _ => None,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum ProjectStatus {
+    Unspecified = 0,
+    Ok = 1,
+    UnappliedDraft = 2,
+    AppliedInMemory = 3,
+    Saving = 4,
+    Durable = 5,
+    SaveFailed = 6,
+    Uncertain = 7,
+}
+impl ProjectStatus {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "PROJECT_STATUS_UNSPECIFIED",
+            Self::Ok => "PROJECT_STATUS_OK",
+            Self::UnappliedDraft => "PROJECT_STATUS_UNAPPLIED_DRAFT",
+            Self::AppliedInMemory => "PROJECT_STATUS_APPLIED_IN_MEMORY",
+            Self::Saving => "PROJECT_STATUS_SAVING",
+            Self::Durable => "PROJECT_STATUS_DURABLE",
+            Self::SaveFailed => "PROJECT_STATUS_SAVE_FAILED",
+            Self::Uncertain => "PROJECT_STATUS_UNCERTAIN",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "PROJECT_STATUS_UNSPECIFIED" => Some(Self::Unspecified),
+            "PROJECT_STATUS_OK" => Some(Self::Ok),
+            "PROJECT_STATUS_UNAPPLIED_DRAFT" => Some(Self::UnappliedDraft),
+            "PROJECT_STATUS_APPLIED_IN_MEMORY" => Some(Self::AppliedInMemory),
+            "PROJECT_STATUS_SAVING" => Some(Self::Saving),
+            "PROJECT_STATUS_DURABLE" => Some(Self::Durable),
+            "PROJECT_STATUS_SAVE_FAILED" => Some(Self::SaveFailed),
+            "PROJECT_STATUS_UNCERTAIN" => Some(Self::Uncertain),
+            _ => None,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum ProjectFailureKind {
+    Unspecified = 0,
+    InvalidRequest = 1,
+    RevisionConflict = 2,
+    OperationIdReused = 3,
+    RetryEvidenceExpired = 4,
+    UncertainCommit = 5,
+    OwnershipConflict = 6,
+    UnverifiedStorage = 7,
+    CorruptStorage = 8,
+    DraftConflict = 9,
+    Io = 10,
+}
+impl ProjectFailureKind {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "PROJECT_FAILURE_KIND_UNSPECIFIED",
+            Self::InvalidRequest => "PROJECT_FAILURE_KIND_INVALID_REQUEST",
+            Self::RevisionConflict => "PROJECT_FAILURE_KIND_REVISION_CONFLICT",
+            Self::OperationIdReused => "PROJECT_FAILURE_KIND_OPERATION_ID_REUSED",
+            Self::RetryEvidenceExpired => "PROJECT_FAILURE_KIND_RETRY_EVIDENCE_EXPIRED",
+            Self::UncertainCommit => "PROJECT_FAILURE_KIND_UNCERTAIN_COMMIT",
+            Self::OwnershipConflict => "PROJECT_FAILURE_KIND_OWNERSHIP_CONFLICT",
+            Self::UnverifiedStorage => "PROJECT_FAILURE_KIND_UNVERIFIED_STORAGE",
+            Self::CorruptStorage => "PROJECT_FAILURE_KIND_CORRUPT_STORAGE",
+            Self::DraftConflict => "PROJECT_FAILURE_KIND_DRAFT_CONFLICT",
+            Self::Io => "PROJECT_FAILURE_KIND_IO",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "PROJECT_FAILURE_KIND_UNSPECIFIED" => Some(Self::Unspecified),
+            "PROJECT_FAILURE_KIND_INVALID_REQUEST" => Some(Self::InvalidRequest),
+            "PROJECT_FAILURE_KIND_REVISION_CONFLICT" => Some(Self::RevisionConflict),
+            "PROJECT_FAILURE_KIND_OPERATION_ID_REUSED" => Some(Self::OperationIdReused),
+            "PROJECT_FAILURE_KIND_RETRY_EVIDENCE_EXPIRED" => Some(Self::RetryEvidenceExpired),
+            "PROJECT_FAILURE_KIND_UNCERTAIN_COMMIT" => Some(Self::UncertainCommit),
+            "PROJECT_FAILURE_KIND_OWNERSHIP_CONFLICT" => Some(Self::OwnershipConflict),
+            "PROJECT_FAILURE_KIND_UNVERIFIED_STORAGE" => Some(Self::UnverifiedStorage),
+            "PROJECT_FAILURE_KIND_CORRUPT_STORAGE" => Some(Self::CorruptStorage),
+            "PROJECT_FAILURE_KIND_DRAFT_CONFLICT" => Some(Self::DraftConflict),
+            "PROJECT_FAILURE_KIND_IO" => Some(Self::Io),
+            _ => None,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum ProjectRecoveryKind {
+    Unspecified = 0,
+    Commit = 1,
+    Fallback = 2,
+    None = 3,
+}
+impl ProjectRecoveryKind {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "PROJECT_RECOVERY_KIND_UNSPECIFIED",
+            Self::Commit => "PROJECT_RECOVERY_KIND_COMMIT",
+            Self::Fallback => "PROJECT_RECOVERY_KIND_FALLBACK",
+            Self::None => "PROJECT_RECOVERY_KIND_NONE",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "PROJECT_RECOVERY_KIND_UNSPECIFIED" => Some(Self::Unspecified),
+            "PROJECT_RECOVERY_KIND_COMMIT" => Some(Self::Commit),
+            "PROJECT_RECOVERY_KIND_FALLBACK" => Some(Self::Fallback),
+            "PROJECT_RECOVERY_KIND_NONE" => Some(Self::None),
             _ => None,
         }
     }

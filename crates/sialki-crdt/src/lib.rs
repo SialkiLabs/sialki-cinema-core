@@ -1,6 +1,8 @@
 //! Offline screenplay collaboration.
 #![forbid(unsafe_code)]
 
+pub mod storage;
+
 #[cfg(feature = "studio")]
 pub mod studio;
 #[cfg(test)]

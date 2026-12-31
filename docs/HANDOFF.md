@@ -3,6 +3,404 @@
 Cold resume entry point. Read [AGENTS.md](../AGENTS.md) (six laws) and
 [ARCHITECTURE.md](ARCHITECTURE.md) first.
 
+## Resume here | Draft digest binding (2026-12-31)
+
+Checkpoint above 60400da4e8c4b36b63d3b160afb4fcb71f90b02c includes
+Studio backups, close protection, project contracts and volatile storage.
+Preserve local settings outside Git. Adapted generic Kimi
+implementation, tests and review using workspace sha2 (desktop dependency
+and lock entry). Desktop project_input::bind_draft computes the digest
+and rejects retry mismatch. See PROJECT_STORAGE_PROPOSAL.md for v1.
+No wire change, runtime wiring, receipt authority or disk work.
+
+Windows VS setup and five commands under Desktop draft limits passed
+with 11 library, 14 draft and 8 Studio tests. Sandbox had three Studio
+Worker failures also seen with cargo test -p sialki-desktop --test studio
+--locked --offline. Full desktop tests and Clippy passed outside sandbox.
+Git warned about line endings.
+
+Final Windows verification supersedes earlier local results. Used the
+VS setup, release builds and SIALKI_TEST paths under Task 8B.1 below.
+Initial task check reached Go without the required CI binary paths.
+After cargo build-kernel-release-windows and the three Go builds below,
+go build ./... from go, task test-go and task check passed with those
+paths set. Final counts were 27 UI tests, 629 Rust tests and seven Go
+packages with tests (cached on repeat). Clippy and vet passed.
+cargo test --locked -p sialki-crdt --no-default-features passed 23.
+task proto produced no unstaged drift. git diff --cached --check passed.
+cargo fmt --check -p sialki-crdt -p sialki-proto -p sialki-desktop
+passed. cargo fmt --all -- --check reported existing differences outside
+the changed packages. Verify hosted CI for the new commit after push.
+Independent Task 8B.1 signoff remains open.
+
+Next pin independent save and clear digest vectors and test mutation of
+each nested receipt field before receipt lookup or writer exclusion.
+Keep evidence private. Check usage first and stop at 5 to 10 percent left.
+
+## Earlier | Draft operation identity (2026-12-31)
+
+Uncommitted above 60400da. Preserve all edits. Adapted generic Kimi
+implementation, tests and review to generated enum values. Desktop
+project_input::decode_draft checks identity shape after bounded decode.
+See PROJECT_STORAGE_PROPOSAL.md for prototype policy. No wire change.
+
+Windows with VS setup below passed the five commands under Desktop draft
+limits. 10 library, 14 draft and 8 Studio tests passed. No workspace
+or hosted run. No runtime wiring, receipt authority or disk storage.
+
+Next define and test isolated canonical digest computation for draft
+save and clear. Bind project, revision presence, action and full payload
+including clear evidence. Keep operation ID, mode and session outside.
+Verify dependency availability first. Preserve private evidence and
+defer receipt lookup and writer exclusion. Stop at 5 to 10 percent left.
+
+## Earlier | Project input bounds (2026-12-31)
+
+Uncommitted above 60400da. Preserve all edits. Kimi supplied generic
+scanner implementation, boundary cases and deep review adapted locally.
+Desktop project_input::decode checks borrowed bytes before Prost.
+See PROJECT_STORAGE_PROPOSAL.md for limits. No contract change.
+
+Windows with VS setup below passed the five commands under Desktop draft
+limits. 9 library, 14 draft and 8 Studio tests passed. Git warned about
+line endings. No workspace or hosted run. No runtime wiring or disk work.
+
+Next define and test operation identity validation for draft save and
+clear after bounded decode in isolation. Review proto rules for new and
+retry operations first. Keep coverage evidence private. Digest binding,
+receipt authority and writer exclusion remain open. Stop at 5 to 10
+percent remaining usage.
+
+## Earlier | Volatile draft sessions (2026-12-31)
+
+Uncommitted above 60400da. Preserve all edits. Kimi provided generic
+implementation, tests and deep review. Adapted with existing getrandom.
+See PROJECT_STORAGE_PROPOSAL.md for DraftSessions. Close preserves
+drafts and floors. Reopen rejects stale reads, saves, clears and closes.
+CommittedDraft borrows the owner privately. Only tests construct it.
+
+Windows with VS setup below passed all five commands under Desktop draft
+limits. 6 library, 14 draft and 8 Studio tests passed. Git reported CRLF
+warnings for default.json and cinema.proto. No workspace or hosted run.
+No wire changes this step, runtime wiring, durable authority or disk work.
+
+Next define and test a bounded ProjectRequest input before protobuf
+decoding in the isolated desktop prototype. Inspect existing Studio
+transport and proto first. Keep evidence private. Operation identity,
+receipts and runtime writer exclusion remain open. Stop at 5 to 10 percent
+remaining usage per latest instruction.
+
+## Earlier | Isolated draft coverage (2026-12-31)
+
+Uncommitted above 60400da. Preserve edits. Kimi provided generic Rust,
+mutation tests and design review adapted locally. Desktop draft_limits
+now hides callback clear. CommittedDraft checks exact evidence per
+PROJECT_STORAGE_PROPOSAL.md. Only tests construct evidence. Two clear
+tests moved to private unit coverage. Added 16 negative cases and success.
+
+Windows with VS setup below passed all five commands under Desktop draft
+limits. 6 library, 13 draft integration and 8 Studio tests passed. No wire
+changes this step, workspace or hosted run, disk authority or runtime wiring.
+
+Next define and test session fencing for volatile draft operations across
+close and reopen of the same project. Inspect proto first. Keep evidence
+construction private. Transport bounds before decoding remain open.
+
+## Earlier | Exact draft clear (2026-12-31)
+
+Uncommitted above 60400da. Preserve all edits. Desktop VolatileDrafts now
+checks exact clear and keeps bounded replay floors. See PROJECT_STORAGE_PROPOSAL.md.
+Kimi supplied generic Rust implementation, tests and design review adapted
+locally. Automatic review rejected one private source delegation. Another
+worker hit its length limit. Use generic exercises without repository data.
+
+Windows passed the five commands under Desktop draft limits with VS setup
+below. 3 library, 15 draft and 8 Studio tests passed. No workspace or hosted
+run. No wire changes this step, runtime integration or persistence.
+
+Next define and test a trusted coverage verifier in isolation. Bind project,
+operation receipt and exact draft contents to authoritative commit evidence.
+Never accept a caller assertion alone. Session fencing and transport bounds
+before decoding remain open.
+
+## Earlier | Recovered draft classification (2026-12-31)
+
+Uncommitted above 60400da. Preserve all edits. Kimi supplied implementation,
+tests and deep review. Desktop draft_limits::classify_recovered validates
+the decoded batch and labels bases against the opened revision. See
+PROJECT_STORAGE_PROPOSAL.md for duplicate, metadata and fallback rules.
+No wire change, runtime integration, disk recovery or workspace or hosted run.
+
+Windows with the VS setup below passed the five commands under Desktop
+draft limits. First 3 library, 12 draft and 8 Studio tests passed. After
+adding boundary coverage all five checks passed with 3 library, 13 draft
+and 8 Studio tests.
+
+Next define and test exact version clear and delayed replay protection
+in VolatileDrafts per proto. Bound retained version history. Transport
+limits before decoding and project identity checks remain open.
+
+## Earlier | Volatile draft freshness (2026-12-31)
+
+Uncommitted above 60400da. Preserve all edits. Kimi supplied implementation,
+tests and deep review. See PROJECT_STORAGE_PROPOSAL.md for the new policy.
+Desktop VolatileDrafts::replace takes the authoritative revision, permits
+exact replay and rejects stale bases or conflicting versions atomically.
+No wire change. No runtime wiring, operation receipts, clear or disk recovery.
+
+Windows passed the five commands under Desktop draft limits with the VS
+setup below. 3 library, 9 draft and 8 Studio tests passed. After strengthening
+the stale base test with a higher version, reran
+`cargo test -p sialki-desktop --test draft_limits --locked --offline`
+and all 9 passed. No workspace or hosted run.
+
+Next add separate semantic validation for recovered_drafts in the isolated
+prototype. Check sizes first, reject duplicates and invalid metadata,
+preserve stale text separately and never silently apply it. Define behavior
+for bases ahead of a fallback revision. Bound transport before integration.
+
+## Earlier | Borrowed draft validation (2026-12-31)
+
+Uncommitted above 60400da. Preserve all edits. Kimi supplied implementation,
+tests and review. Desktop VolatileDrafts validates borrowed records before
+mutation without cloning the store. Three simultaneous violation tests
+verify error priority and unchanged contents. See PROJECT_STORAGE_PROPOSAL.md.
+
+Windows passed the five commands under Desktop draft limits below with
+the documented VS setup. 3 library, 7 draft and 8 Studio tests passed.
+No workspace or hosted run. No runtime integration or disk recovery.
+
+Next inspect the proto and define freshness rules for base_revision and
+draft_version including retries and conflicts before enforcing them in
+the isolated prototype. Bound transport before decoding at integration.
+
+## Earlier | Atomic volatile draft replacement (2026-12-31)
+
+Uncommitted above 60400da. Preserve all edits. Kimi supplied code, tests
+and review. Desktop draft_limits::VolatileDrafts replaces by exact block_id
+in place in a temporary copy, validates and swaps. Tests fill 64 records
+and 1048576 bytes together and compare full state after rejection.
+
+Windows passed the five commands below under Desktop draft limits with
+the same VS setup. 3 library, 4 draft and 8 Studio tests passed. No
+workspace or hosted run. No runtime wiring, freshness or disk recovery.
+
+Next validate a borrowed proposal before mutation to avoid cloning up to
+1 MiB on rejection. Preserve error order and test simultaneous violations.
+Bound transport before decoding when integrating.
+
+## Earlier | Desktop draft limits (2026-12-31)
+
+Uncommitted above 60400da. Preserve all edits. Kimi supplied implementation,
+tests and review. See PROJECT_STORAGE_PROPOSAL.md and desktop draft_limits.
+Tests exercise generated save and recovery messages, UTF8, empty recovery,
+exact limits and rejection one byte or record over. No runtime wiring.
+
+Windows with VS setup below passed on the normal account after three
+Studio WORKER failures in the sandbox. 3 library, 2 draft and 8 Studio
+tests passed. No workspace or hosted run.
+
+```powershell
+cargo fmt -p sialki-desktop
+cargo fmt --check -p sialki-desktop
+cargo test -p sialki-desktop --locked --offline
+cargo clippy -p sialki-desktop --all-targets --locked --offline -- -D warnings
+git diff --check
+```
+
+Next implement and test atomic candidate replacement in a volatile draft
+set. Preserve prior drafts on rejection and avoid counting replaced bytes
+twice. Session freshness, transport bounds and disk recovery remain open.
+
+## Earlier bounded volatile receipts (2026-12-31)
+
+Uncommitted above 60400da. Preserve all edits. Kimi supplied implementation,
+tests and review. Memory retains 4096 publications without eviction.
+The test seeds intermediate receipts and exercises real first and final
+writes, lost final reply, reconciliation, reopen, replay and rejection
+with unchanged snapshots, revision, receipt map and pending fault.
+
+Windows passed cargo fmt -p sialki-crdt then the four commands listed
+under Earlier volatile project storage with the VS setup below. 29 passed,
+zero failed. No workspace or hosted run. No disk persistence or Studio
+integration. Next define draft count and byte limits against the wire
+contract and test boundary rejection. Stale sessions remain open.
+
+## Earlier volatile edit receipts (2026-12-31)
+
+Uncommitted above 60400da. Preserve all local edits. Kimi supplied code,
+tests and focused review. Session now computes the SHA-256 digest from
+the leased project, expected revision and ordered edits. See the encoding
+in PROJECT_STORAGE_PROPOSAL.md. Changed title and insert retries conflict,
+including after reopening and advancing the head.
+
+Windows passed the four commands listed immediately below with the VS
+setup later in this file. Ran cargo fmt -p sialki-crdt first. 28 tests
+passed, zero failed. Only line ending warnings from git diff --check.
+No workspace or hosted run. No disk or command integration.
+
+Receipt retention completed above. Keep draft limits and stale session handling
+open. Check usage before work and at checkpoints. Use the local LiteLLM
+Kimi worker for implementation, tests and review with MaxTokens 4096.
+
+## Earlier volatile project storage (2026-12-31)
+
+Local uncommitted checkpoint above 60400da. Preserve all prior edits
+listed below. Kimi supplied the storage prototype and tests and reviewed
+the integration. See crates/sialki-crdt/src/storage.rs and lib.rs.
+Each Memory instance represents one project. Its exclusive lease guards
+the current and previous snapshots and all operation receipts until drop.
+Session edits an isolated candidate and freezes on uncertain publication.
+Reconciliation reloads the head. No disk guarantees or Studio wiring.
+
+Windows with the VS setup below passed after correcting initialization
+and Fountain newline expectations. 25 tests passed including four new
+storage tests. No workspace or hosted run for this checkpoint.
+
+```powershell
+cargo fmt --check -p sialki-crdt
+cargo test -p sialki-crdt --locked --offline
+cargo clippy -p sialki-crdt --all-targets --locked --offline -- -D warnings
+git diff --check
+```
+
+Digest work completed above. Specify bounded evidence retention,
+draft limits and stale session handling before commands. All disk and
+privacy blockers below remain. Keep the unsaved warning.
+
+## Previous checkpoint | Local project wire contract (2026-12-31)
+
+On main at 60400da4e8c4b36b63d3b160afb4fcb71f90b02c. Local and
+uncommitted. Preserve the previous desktop, CRDT, UI and documentation
+edits below, both CloseGuard files and the storage proposal. Leave
+.claude/ alone. Added project messages in cinema.proto, regenerated
+Rust, Go and TypeScript, formatted the proto crate final newline,
+added crates/sialki-proto/tests/project_wire.rs and documented lifecycle
+invariants in ARCHITECTURE.md. No production storage or UI changes.
+
+Next implement a Rust storage interface with an injectable memory backend
+and tests for exclusive ownership, isolated candidates, precommit failure,
+uncertain publication and reconciliation after a lost reply. Keep it
+outside the renderer. Read PROJECT_STORAGE_PROPOSAL.md. Specify digest
+encoding, evidence retention, draft limits and session validation before
+wiring commands. Wire tests only verify serialization. Disk durability,
+OS locks, crash recovery, autosave, private draft handling, native smoke
+for this revision, full Rust workspace and hosted CI remain open.
+
+Windows verification from root with the VS setup below
+
+```powershell
+task proto
+cargo fmt -p sialki-proto
+cargo fmt --check -p sialki-proto -p sialki-desktop
+cargo clippy -p sialki-proto -p sialki-desktop --all-targets --locked --offline -- -D warnings
+cargo test -p sialki-proto -p sialki-desktop --locked --offline
+git diff --check
+```
+
+Passed including 5 wire and 11 desktop tests. In packages/ui ran
+`npm.cmd run typecheck && npm.cmd test && npm.cmd run build` successfully
+with 27 tests. In go the sandbox denied cache access and tests failed.
+Reran under the Windows account with CGO_ENABLED=0.
+`go vet ./... && go test ./...` passed in go with seven packages
+passing and three without tests. The MCP package took 278.143 seconds.
+
+## Previous checkpoint | Windows Studio manual backups and close protection (2026-12-31)
+
+Local changes on `main` above `60400da4e8c4b36b63d3b160afb4fcb71f90b02c`.
+Preserve the existing edits and untracked files. Include both CloseGuard
+files when staging Studio. No commit, push or release in this session.
+The base revision is already on GitHub and [run 52892179815](https://github.com/SialkiLabs/sialki-cinema-core/actions/runs/52892179815)
+passed Windows, macOS and Ubuntu. That evidence covers only the base.
+Independent Task 8B.1 clearance is still unconfirmed.
+
+In Sync, Save backup writes a new binary `.sckd` file to
+`Sialki Studio Exports` in the user's home folder. The local export
+command accepts `format = sckd` using existing protobuf fields. Clipboard
+export still fills a field only. Choose a backup, then Restore backup
+to replace the session under a fresh peer. Apply block drafts and save
+title fields first. The files are unencrypted and include deleted text.
+Use trusted files only. A digest does not authenticate a writer.
+
+The former CloseGuard prototype is wired into Studio. Rust builds the
+main window hidden, prevents ordinary close requests and shows it after
+construction. The local main capability adds event listen, unlisten and
+window destroy. Keep working preserves the draft. Explicit discard waits
+for active commands. An early request may require another close after
+the UI loads. A failed renderer can leave the window unable to close
+normally. No protection against process termination or system shutdown.
+
+### Verification on Windows
+
+From `packages/ui`, `npm.cmd run typecheck`, `npm.cmd test` and
+`npm.cmd run build` passed. The initial close regressions failed before
+integration. Final result was 27/27 in three files. From the root, use
+the VS environment and single Cargo job described in the Task 8B.1
+Windows commands below.
+
+```powershell
+cargo fmt --check -p sialki-desktop
+cargo clippy -p sialki-desktop --all-targets --locked --offline -- -D warnings
+cargo test -p sialki-desktop --locked --offline
+cargo build -p sialki-desktop --locked --offline
+git diff --check
+```
+
+Formatting and Clippy passed. Two existing export tests failed under the
+sandbox account with WORKER. With the normal account, all 3 library and
+8 integration tests passed. The new test restores history after dropping
+the writer, edits again, checks out older text, rejects stale exports and
+preserves the session on truncated input. Rebuilt after final UI changes.
+
+Interactive smoke used PowerShell UI Automation on a fresh
+`target/debug/sialki-desktop.exe` process with USERPROFILE scoped to a
+new `target/studio-check-*` folder, including Desktop and Documents.
+Send CloseMainWindow only to the titled Studio window. The initial
+visible startup could exit before handlers were installed. With hidden
+construction the immediate close was held. Requested close again, chose
+Keep working, opened Sync, saved the empty session and matched the 213
+byte file against the displayed digest with `Get-FileHash -Algorithm SHA256`.
+Selected that file in the owned Open dialog. Peer stayed unchanged until
+Restore backup, then changed. Close without saving exited 0. Native smoke
+covered an empty document. The Rust test covered nonempty history.
+
+Next define the project lifecycle contract in protobuf and test exclusive
+ownership, isolated commits, draft recovery, disk failure, lost replies
+and restart per [the proposal](PROJECT_STORAGE_PROPOSAL.md). Manual files
+do not provide automatic project persistence. Review protection of private
+history before release. Native macOS and Linux, full workspace checks and
+hosted CI for these edits remain open. Earlier local notes below are history.
+
+## Historical local UI snapshot warning (2026-12-31)
+
+Studio now says the session is not saved and explains that snapshot export
+fills the SCKD field rather than writing a file. The Sync panel directs users
+to copy the envelope to a secure file and distinguishes interchange exports
+from session history. A UI test covers the notice and instructions.
+The block badge now distinguishes unapplied draft changes from the in-memory session; it no longer says "Saved".
+Sync compares the last generated snapshot's captured UI revision with the current view and warns about unapplied drafts or revision mismatch. Edited or non-snapshot envelopes and VECTOR conflicts are treated as unknown. This is advisory, not proof of a current or durable backup.
+After a VECTOR error, Refresh revision is disabled while the block draft is dirty; the UI asks the writer to copy it before discard and keeps refresh available after discard. This does not save the draft. A failed retry keeps the stale alert until an accepted document response; the regression covers retry failure and successful refresh.
+A thrown or rejected operation also invalidates the snapshot's currentness hint; this is conservative and does not resolve an uncertain mutation outcome. Regression: a rejected export warned, then a successful re-export cleared the warning. UI suite passed 23/23 and typecheck exited 0. Direct error responses and post-import validation errors now also invalidate that hint conservatively. The direct non-VECTOR error regression failed before this change and passes after re-export; a nested post-import non-VECTOR case also passes. Latest UI suite passed 23/23 and typecheck exited 0.
+
+Validation on Windows: UI tests passed (19/19); UI typecheck exited 0. Regression exercises VECTOR from both normal commands and post-import validation.
+The focused offline desktop studio suite passed 7/7 before this UI-only change.
+
+This is not durable storage or a close guard. Crash-safe save/reopen, recovery,
+single-writer ownership, failure testing and full release signoff remain open.
+
+A draft local project persistence proposal is in `docs/PROJECT_STORAGE_PROPOSAL.md`; it is not an approved or implemented design. It outlines revision-bound acknowledgements, isolated candidates, single-writer ownership, recovery, unapplied drafts, and platform/failure evidence.
+The CRDT isolated-candidate test checks same-peer snapshot restore, independent edits, and history in memory. On Windows, `cargo test -p sialki-crdt --locked --offline` passed 21/21 plus doc-tests (0). This does not establish filesystem durability or crash recovery.
+
+An experimental `CloseGuard.tsx` and `CloseGuard.test.tsx` are untracked and not wired into the desktop entry point or capabilities. Mock tests cover repeated close requests, listener failure and late cleanup, and modal/destroy failure recovery. On Windows, UI tests passed 23/23 and typecheck exited 0. Native Tauri permissions, lifecycle, and close behavior remain unverified; this is not a working close guard and cannot protect crashes, shutdown, or force quit. A late callback now prevents the default close after unmount in a mock regression; the initial asynchronous listener-registration race remains unresolved. The registration-failure alert now offers manual review of close options; mock tests cover keep/leave. A native event hook is a candidate for the startup race, not implemented or validated. A synchronous ref now blocks duplicate leave and a same-batch keep action while destruction is pending; mock regressions failed before the fixes and passed afterward. Latest UI tests passed 23/23 and typecheck exited 0.
+
+## Historical workspace before manual backups (2026-12-31)
+
+- Worktree is intentionally uncommitted on `main` at `60400da`; do not reset or clean it. Review `git status --short`, tracked diffs, and untracked files before changing anything. The untracked storage proposal and close-guard prototype are part of this handoff.
+- Start with `AGENTS.md` and this section. Preserve the existing UI warning and draft-loss regressions; they are mitigations, not persistence or a release gate.
+- Next priority: validate the storage proposal and define a proto-first project contract, then implement and test a single-writer, revision-bound, recoverable save/reopen path. Include unapplied drafts, failed or uncertain commits, corruption, low disk and competing processes. Do not claim durability until platform crash/failure evidence exists.
+- The close-guard prototype is unfinished and not connected to the app. Resolve startup and listener failure races, scope permissions, and test real native lifecycle before integrating; it cannot protect crashes or force quits.
+- C: had about 14 GB free; check space before builds. No commit, push or deployment was made. Complete release gates remain open.
+
 ## Task 8B.1 | Final local clearance above 5706bed
 
 This section describes the immediate local child of

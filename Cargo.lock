@@ -4683,6 +4683,7 @@ dependencies = [
  "getrandom 0.4.4",
  "prost",
  "serde_json",
+ "sha2 0.11.3",
  "sialki-crdt",
  "sialki-kernel",
  "sialki-proto",

@@ -362,6 +362,312 @@ func (ExportFormat) EnumDescriptor() ([]byte, []int) {
 	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{5}
 }
 
+// Local project lifecycle. See docs/PROJECT_STORAGE_PROPOSAL.md for invariants.
+type ProjectOperationKind int32
+
+const (
+	ProjectOperationKind_PROJECT_OPERATION_KIND_UNSPECIFIED ProjectOperationKind = 0
+	ProjectOperationKind_PROJECT_OPERATION_KIND_NEW         ProjectOperationKind = 1
+	ProjectOperationKind_PROJECT_OPERATION_KIND_RETRY       ProjectOperationKind = 2
+)
+
+// Enum value maps for ProjectOperationKind.
+var (
+	ProjectOperationKind_name = map[int32]string{
+		0: "PROJECT_OPERATION_KIND_UNSPECIFIED",
+		1: "PROJECT_OPERATION_KIND_NEW",
+		2: "PROJECT_OPERATION_KIND_RETRY",
+	}
+	ProjectOperationKind_value = map[string]int32{
+		"PROJECT_OPERATION_KIND_UNSPECIFIED": 0,
+		"PROJECT_OPERATION_KIND_NEW":         1,
+		"PROJECT_OPERATION_KIND_RETRY":       2,
+	}
+)
+
+func (x ProjectOperationKind) Enum() *ProjectOperationKind {
+	p := new(ProjectOperationKind)
+	*p = x
+	return p
+}
+
+func (x ProjectOperationKind) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ProjectOperationKind) Descriptor() protoreflect.EnumDescriptor {
+	return file_sialki_cinema_v1_cinema_proto_enumTypes[6].Descriptor()
+}
+
+func (ProjectOperationKind) Type() protoreflect.EnumType {
+	return &file_sialki_cinema_v1_cinema_proto_enumTypes[6]
+}
+
+func (x ProjectOperationKind) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use ProjectOperationKind.Descriptor instead.
+func (ProjectOperationKind) EnumDescriptor() ([]byte, []int) {
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{6}
+}
+
+type ProjectMutationKind int32
+
+const (
+	ProjectMutationKind_PROJECT_MUTATION_KIND_UNSPECIFIED     ProjectMutationKind = 0
+	ProjectMutationKind_PROJECT_MUTATION_KIND_UPSERT_TITLE    ProjectMutationKind = 1
+	ProjectMutationKind_PROJECT_MUTATION_KIND_INSERT_BLOCK    ProjectMutationKind = 2
+	ProjectMutationKind_PROJECT_MUTATION_KIND_UPDATE_BLOCK    ProjectMutationKind = 3
+	ProjectMutationKind_PROJECT_MUTATION_KIND_DELETE_BLOCK    ProjectMutationKind = 4
+	ProjectMutationKind_PROJECT_MUTATION_KIND_MOVE_BLOCK      ProjectMutationKind = 5
+	ProjectMutationKind_PROJECT_MUTATION_KIND_LOAD_FOUNTAIN   ProjectMutationKind = 6
+	ProjectMutationKind_PROJECT_MUTATION_KIND_IMPORT_SNAPSHOT ProjectMutationKind = 7
+	ProjectMutationKind_PROJECT_MUTATION_KIND_IMPORT_UPDATES  ProjectMutationKind = 8
+)
+
+// Enum value maps for ProjectMutationKind.
+var (
+	ProjectMutationKind_name = map[int32]string{
+		0: "PROJECT_MUTATION_KIND_UNSPECIFIED",
+		1: "PROJECT_MUTATION_KIND_UPSERT_TITLE",
+		2: "PROJECT_MUTATION_KIND_INSERT_BLOCK",
+		3: "PROJECT_MUTATION_KIND_UPDATE_BLOCK",
+		4: "PROJECT_MUTATION_KIND_DELETE_BLOCK",
+		5: "PROJECT_MUTATION_KIND_MOVE_BLOCK",
+		6: "PROJECT_MUTATION_KIND_LOAD_FOUNTAIN",
+		7: "PROJECT_MUTATION_KIND_IMPORT_SNAPSHOT",
+		8: "PROJECT_MUTATION_KIND_IMPORT_UPDATES",
+	}
+	ProjectMutationKind_value = map[string]int32{
+		"PROJECT_MUTATION_KIND_UNSPECIFIED":     0,
+		"PROJECT_MUTATION_KIND_UPSERT_TITLE":    1,
+		"PROJECT_MUTATION_KIND_INSERT_BLOCK":    2,
+		"PROJECT_MUTATION_KIND_UPDATE_BLOCK":    3,
+		"PROJECT_MUTATION_KIND_DELETE_BLOCK":    4,
+		"PROJECT_MUTATION_KIND_MOVE_BLOCK":      5,
+		"PROJECT_MUTATION_KIND_LOAD_FOUNTAIN":   6,
+		"PROJECT_MUTATION_KIND_IMPORT_SNAPSHOT": 7,
+		"PROJECT_MUTATION_KIND_IMPORT_UPDATES":  8,
+	}
+)
+
+func (x ProjectMutationKind) Enum() *ProjectMutationKind {
+	p := new(ProjectMutationKind)
+	*p = x
+	return p
+}
+
+func (x ProjectMutationKind) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ProjectMutationKind) Descriptor() protoreflect.EnumDescriptor {
+	return file_sialki_cinema_v1_cinema_proto_enumTypes[7].Descriptor()
+}
+
+func (ProjectMutationKind) Type() protoreflect.EnumType {
+	return &file_sialki_cinema_v1_cinema_proto_enumTypes[7]
+}
+
+func (x ProjectMutationKind) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use ProjectMutationKind.Descriptor instead.
+func (ProjectMutationKind) EnumDescriptor() ([]byte, []int) {
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{7}
+}
+
+type ProjectStatus int32
+
+const (
+	ProjectStatus_PROJECT_STATUS_UNSPECIFIED       ProjectStatus = 0
+	ProjectStatus_PROJECT_STATUS_OK                ProjectStatus = 1
+	ProjectStatus_PROJECT_STATUS_UNAPPLIED_DRAFT   ProjectStatus = 2
+	ProjectStatus_PROJECT_STATUS_APPLIED_IN_MEMORY ProjectStatus = 3
+	ProjectStatus_PROJECT_STATUS_SAVING            ProjectStatus = 4
+	ProjectStatus_PROJECT_STATUS_DURABLE           ProjectStatus = 5
+	ProjectStatus_PROJECT_STATUS_SAVE_FAILED       ProjectStatus = 6
+	ProjectStatus_PROJECT_STATUS_UNCERTAIN         ProjectStatus = 7
+)
+
+// Enum value maps for ProjectStatus.
+var (
+	ProjectStatus_name = map[int32]string{
+		0: "PROJECT_STATUS_UNSPECIFIED",
+		1: "PROJECT_STATUS_OK",
+		2: "PROJECT_STATUS_UNAPPLIED_DRAFT",
+		3: "PROJECT_STATUS_APPLIED_IN_MEMORY",
+		4: "PROJECT_STATUS_SAVING",
+		5: "PROJECT_STATUS_DURABLE",
+		6: "PROJECT_STATUS_SAVE_FAILED",
+		7: "PROJECT_STATUS_UNCERTAIN",
+	}
+	ProjectStatus_value = map[string]int32{
+		"PROJECT_STATUS_UNSPECIFIED":       0,
+		"PROJECT_STATUS_OK":                1,
+		"PROJECT_STATUS_UNAPPLIED_DRAFT":   2,
+		"PROJECT_STATUS_APPLIED_IN_MEMORY": 3,
+		"PROJECT_STATUS_SAVING":            4,
+		"PROJECT_STATUS_DURABLE":           5,
+		"PROJECT_STATUS_SAVE_FAILED":       6,
+		"PROJECT_STATUS_UNCERTAIN":         7,
+	}
+)
+
+func (x ProjectStatus) Enum() *ProjectStatus {
+	p := new(ProjectStatus)
+	*p = x
+	return p
+}
+
+func (x ProjectStatus) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ProjectStatus) Descriptor() protoreflect.EnumDescriptor {
+	return file_sialki_cinema_v1_cinema_proto_enumTypes[8].Descriptor()
+}
+
+func (ProjectStatus) Type() protoreflect.EnumType {
+	return &file_sialki_cinema_v1_cinema_proto_enumTypes[8]
+}
+
+func (x ProjectStatus) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use ProjectStatus.Descriptor instead.
+func (ProjectStatus) EnumDescriptor() ([]byte, []int) {
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{8}
+}
+
+type ProjectFailureKind int32
+
+const (
+	ProjectFailureKind_PROJECT_FAILURE_KIND_UNSPECIFIED            ProjectFailureKind = 0
+	ProjectFailureKind_PROJECT_FAILURE_KIND_INVALID_REQUEST        ProjectFailureKind = 1
+	ProjectFailureKind_PROJECT_FAILURE_KIND_REVISION_CONFLICT      ProjectFailureKind = 2
+	ProjectFailureKind_PROJECT_FAILURE_KIND_OPERATION_ID_REUSED    ProjectFailureKind = 3
+	ProjectFailureKind_PROJECT_FAILURE_KIND_RETRY_EVIDENCE_EXPIRED ProjectFailureKind = 4
+	ProjectFailureKind_PROJECT_FAILURE_KIND_UNCERTAIN_COMMIT       ProjectFailureKind = 5
+	ProjectFailureKind_PROJECT_FAILURE_KIND_OWNERSHIP_CONFLICT     ProjectFailureKind = 6
+	ProjectFailureKind_PROJECT_FAILURE_KIND_UNVERIFIED_STORAGE     ProjectFailureKind = 7
+	ProjectFailureKind_PROJECT_FAILURE_KIND_CORRUPT_STORAGE        ProjectFailureKind = 8
+	ProjectFailureKind_PROJECT_FAILURE_KIND_DRAFT_CONFLICT         ProjectFailureKind = 9
+	ProjectFailureKind_PROJECT_FAILURE_KIND_IO                     ProjectFailureKind = 10
+)
+
+// Enum value maps for ProjectFailureKind.
+var (
+	ProjectFailureKind_name = map[int32]string{
+		0:  "PROJECT_FAILURE_KIND_UNSPECIFIED",
+		1:  "PROJECT_FAILURE_KIND_INVALID_REQUEST",
+		2:  "PROJECT_FAILURE_KIND_REVISION_CONFLICT",
+		3:  "PROJECT_FAILURE_KIND_OPERATION_ID_REUSED",
+		4:  "PROJECT_FAILURE_KIND_RETRY_EVIDENCE_EXPIRED",
+		5:  "PROJECT_FAILURE_KIND_UNCERTAIN_COMMIT",
+		6:  "PROJECT_FAILURE_KIND_OWNERSHIP_CONFLICT",
+		7:  "PROJECT_FAILURE_KIND_UNVERIFIED_STORAGE",
+		8:  "PROJECT_FAILURE_KIND_CORRUPT_STORAGE",
+		9:  "PROJECT_FAILURE_KIND_DRAFT_CONFLICT",
+		10: "PROJECT_FAILURE_KIND_IO",
+	}
+	ProjectFailureKind_value = map[string]int32{
+		"PROJECT_FAILURE_KIND_UNSPECIFIED":            0,
+		"PROJECT_FAILURE_KIND_INVALID_REQUEST":        1,
+		"PROJECT_FAILURE_KIND_REVISION_CONFLICT":      2,
+		"PROJECT_FAILURE_KIND_OPERATION_ID_REUSED":    3,
+		"PROJECT_FAILURE_KIND_RETRY_EVIDENCE_EXPIRED": 4,
+		"PROJECT_FAILURE_KIND_UNCERTAIN_COMMIT":       5,
+		"PROJECT_FAILURE_KIND_OWNERSHIP_CONFLICT":     6,
+		"PROJECT_FAILURE_KIND_UNVERIFIED_STORAGE":     7,
+		"PROJECT_FAILURE_KIND_CORRUPT_STORAGE":        8,
+		"PROJECT_FAILURE_KIND_DRAFT_CONFLICT":         9,
+		"PROJECT_FAILURE_KIND_IO":                     10,
+	}
+)
+
+func (x ProjectFailureKind) Enum() *ProjectFailureKind {
+	p := new(ProjectFailureKind)
+	*p = x
+	return p
+}
+
+func (x ProjectFailureKind) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ProjectFailureKind) Descriptor() protoreflect.EnumDescriptor {
+	return file_sialki_cinema_v1_cinema_proto_enumTypes[9].Descriptor()
+}
+
+func (ProjectFailureKind) Type() protoreflect.EnumType {
+	return &file_sialki_cinema_v1_cinema_proto_enumTypes[9]
+}
+
+func (x ProjectFailureKind) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use ProjectFailureKind.Descriptor instead.
+func (ProjectFailureKind) EnumDescriptor() ([]byte, []int) {
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{9}
+}
+
+type ProjectRecoveryKind int32
+
+const (
+	ProjectRecoveryKind_PROJECT_RECOVERY_KIND_UNSPECIFIED ProjectRecoveryKind = 0
+	ProjectRecoveryKind_PROJECT_RECOVERY_KIND_COMMIT      ProjectRecoveryKind = 1
+	ProjectRecoveryKind_PROJECT_RECOVERY_KIND_FALLBACK    ProjectRecoveryKind = 2
+	ProjectRecoveryKind_PROJECT_RECOVERY_KIND_NONE        ProjectRecoveryKind = 3
+)
+
+// Enum value maps for ProjectRecoveryKind.
+var (
+	ProjectRecoveryKind_name = map[int32]string{
+		0: "PROJECT_RECOVERY_KIND_UNSPECIFIED",
+		1: "PROJECT_RECOVERY_KIND_COMMIT",
+		2: "PROJECT_RECOVERY_KIND_FALLBACK",
+		3: "PROJECT_RECOVERY_KIND_NONE",
+	}
+	ProjectRecoveryKind_value = map[string]int32{
+		"PROJECT_RECOVERY_KIND_UNSPECIFIED": 0,
+		"PROJECT_RECOVERY_KIND_COMMIT":      1,
+		"PROJECT_RECOVERY_KIND_FALLBACK":    2,
+		"PROJECT_RECOVERY_KIND_NONE":        3,
+	}
+)
+
+func (x ProjectRecoveryKind) Enum() *ProjectRecoveryKind {
+	p := new(ProjectRecoveryKind)
+	*p = x
+	return p
+}
+
+func (x ProjectRecoveryKind) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ProjectRecoveryKind) Descriptor() protoreflect.EnumDescriptor {
+	return file_sialki_cinema_v1_cinema_proto_enumTypes[10].Descriptor()
+}
+
+func (ProjectRecoveryKind) Type() protoreflect.EnumType {
+	return &file_sialki_cinema_v1_cinema_proto_enumTypes[10]
+}
+
+func (x ProjectRecoveryKind) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use ProjectRecoveryKind.Descriptor instead.
+func (ProjectRecoveryKind) EnumDescriptor() ([]byte, []int) {
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{10}
+}
+
 // Seat token claims restricted by capability, Ed25519 signed (SIALPHAW).
 // The token binds one seat to one draft hash for a bounded time window.
 type SeatTokenClaims struct {
@@ -4236,6 +4542,1044 @@ func (x *StudioResponse) GetError() *KernelError {
 	return nil
 }
 
+type ProjectCreateRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	LocationToken string                 `protobuf:"bytes,1,opt,name=location_token,json=locationToken,proto3" json:"location_token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ProjectCreateRequest) Reset() {
+	*x = ProjectCreateRequest{}
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[54]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ProjectCreateRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ProjectCreateRequest) ProtoMessage() {}
+
+func (x *ProjectCreateRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[54]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ProjectCreateRequest.ProtoReflect.Descriptor instead.
+func (*ProjectCreateRequest) Descriptor() ([]byte, []int) {
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{54}
+}
+
+func (x *ProjectCreateRequest) GetLocationToken() string {
+	if x != nil {
+		return x.LocationToken
+	}
+	return ""
+}
+
+type ProjectOpenRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	LocationToken string                 `protobuf:"bytes,1,opt,name=location_token,json=locationToken,proto3" json:"location_token,omitempty"`
+	ReadOnly      bool                   `protobuf:"varint,2,opt,name=read_only,json=readOnly,proto3" json:"read_only,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ProjectOpenRequest) Reset() {
+	*x = ProjectOpenRequest{}
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[55]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ProjectOpenRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ProjectOpenRequest) ProtoMessage() {}
+
+func (x *ProjectOpenRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[55]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ProjectOpenRequest.ProtoReflect.Descriptor instead.
+func (*ProjectOpenRequest) Descriptor() ([]byte, []int) {
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{55}
+}
+
+func (x *ProjectOpenRequest) GetLocationToken() string {
+	if x != nil {
+		return x.LocationToken
+	}
+	return ""
+}
+
+func (x *ProjectOpenRequest) GetReadOnly() bool {
+	if x != nil {
+		return x.ReadOnly
+	}
+	return false
+}
+
+type ProjectCloseRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ProjectCloseRequest) Reset() {
+	*x = ProjectCloseRequest{}
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[56]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ProjectCloseRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ProjectCloseRequest) ProtoMessage() {}
+
+func (x *ProjectCloseRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[56]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ProjectCloseRequest.ProtoReflect.Descriptor instead.
+func (*ProjectCloseRequest) Descriptor() ([]byte, []int) {
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{56}
+}
+
+type ProjectReconcileRequest struct {
+	state                 protoimpl.MessageState `protogen:"open.v1"`
+	TargetOperationId     string                 `protobuf:"bytes,1,opt,name=target_operation_id,json=targetOperationId,proto3" json:"target_operation_id,omitempty"`
+	TargetOperationDigest []byte                 `protobuf:"bytes,2,opt,name=target_operation_digest,json=targetOperationDigest,proto3" json:"target_operation_digest,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
+}
+
+func (x *ProjectReconcileRequest) Reset() {
+	*x = ProjectReconcileRequest{}
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[57]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ProjectReconcileRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ProjectReconcileRequest) ProtoMessage() {}
+
+func (x *ProjectReconcileRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[57]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ProjectReconcileRequest.ProtoReflect.Descriptor instead.
+func (*ProjectReconcileRequest) Descriptor() ([]byte, []int) {
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{57}
+}
+
+func (x *ProjectReconcileRequest) GetTargetOperationId() string {
+	if x != nil {
+		return x.TargetOperationId
+	}
+	return ""
+}
+
+func (x *ProjectReconcileRequest) GetTargetOperationDigest() []byte {
+	if x != nil {
+		return x.TargetOperationDigest
+	}
+	return nil
+}
+
+type ProjectCommitRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	MutationKind  ProjectMutationKind    `protobuf:"varint,1,opt,name=mutation_kind,json=mutationKind,proto3,enum=sialki.cinema.v1.ProjectMutationKind" json:"mutation_kind,omitempty"`
+	Studio        *StudioRequest         `protobuf:"bytes,2,opt,name=studio,proto3" json:"studio,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ProjectCommitRequest) Reset() {
+	*x = ProjectCommitRequest{}
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[58]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ProjectCommitRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ProjectCommitRequest) ProtoMessage() {}
+
+func (x *ProjectCommitRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[58]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ProjectCommitRequest.ProtoReflect.Descriptor instead.
+func (*ProjectCommitRequest) Descriptor() ([]byte, []int) {
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{58}
+}
+
+func (x *ProjectCommitRequest) GetMutationKind() ProjectMutationKind {
+	if x != nil {
+		return x.MutationKind
+	}
+	return ProjectMutationKind_PROJECT_MUTATION_KIND_UNSPECIFIED
+}
+
+func (x *ProjectCommitRequest) GetStudio() *StudioRequest {
+	if x != nil {
+		return x.Studio
+	}
+	return nil
+}
+
+type ProjectDraftSaveRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	BlockId       string                 `protobuf:"bytes,1,opt,name=block_id,json=blockId,proto3" json:"block_id,omitempty"`
+	BaseRevision  *uint64                `protobuf:"varint,2,opt,name=base_revision,json=baseRevision,proto3,oneof" json:"base_revision,omitempty"`
+	DraftVersion  uint64                 `protobuf:"varint,3,opt,name=draft_version,json=draftVersion,proto3" json:"draft_version,omitempty"`
+	Text          string                 `protobuf:"bytes,4,opt,name=text,proto3" json:"text,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ProjectDraftSaveRequest) Reset() {
+	*x = ProjectDraftSaveRequest{}
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[59]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ProjectDraftSaveRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ProjectDraftSaveRequest) ProtoMessage() {}
+
+func (x *ProjectDraftSaveRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[59]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ProjectDraftSaveRequest.ProtoReflect.Descriptor instead.
+func (*ProjectDraftSaveRequest) Descriptor() ([]byte, []int) {
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{59}
+}
+
+func (x *ProjectDraftSaveRequest) GetBlockId() string {
+	if x != nil {
+		return x.BlockId
+	}
+	return ""
+}
+
+func (x *ProjectDraftSaveRequest) GetBaseRevision() uint64 {
+	if x != nil && x.BaseRevision != nil {
+		return *x.BaseRevision
+	}
+	return 0
+}
+
+func (x *ProjectDraftSaveRequest) GetDraftVersion() uint64 {
+	if x != nil {
+		return x.DraftVersion
+	}
+	return 0
+}
+
+func (x *ProjectDraftSaveRequest) GetText() string {
+	if x != nil {
+		return x.Text
+	}
+	return ""
+}
+
+type ProjectDraftClearRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	BlockId       string                 `protobuf:"bytes,1,opt,name=block_id,json=blockId,proto3" json:"block_id,omitempty"`
+	DraftVersion  uint64                 `protobuf:"varint,2,opt,name=draft_version,json=draftVersion,proto3" json:"draft_version,omitempty"`
+	CoveredBy     *ProjectDurableReceipt `protobuf:"bytes,3,opt,name=covered_by,json=coveredBy,proto3" json:"covered_by,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ProjectDraftClearRequest) Reset() {
+	*x = ProjectDraftClearRequest{}
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[60]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ProjectDraftClearRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ProjectDraftClearRequest) ProtoMessage() {}
+
+func (x *ProjectDraftClearRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[60]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ProjectDraftClearRequest.ProtoReflect.Descriptor instead.
+func (*ProjectDraftClearRequest) Descriptor() ([]byte, []int) {
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{60}
+}
+
+func (x *ProjectDraftClearRequest) GetBlockId() string {
+	if x != nil {
+		return x.BlockId
+	}
+	return ""
+}
+
+func (x *ProjectDraftClearRequest) GetDraftVersion() uint64 {
+	if x != nil {
+		return x.DraftVersion
+	}
+	return 0
+}
+
+func (x *ProjectDraftClearRequest) GetCoveredBy() *ProjectDurableReceipt {
+	if x != nil {
+		return x.CoveredBy
+	}
+	return nil
+}
+
+type ProjectRecoverRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	AllowFallback bool                   `protobuf:"varint,1,opt,name=allow_fallback,json=allowFallback,proto3" json:"allow_fallback,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ProjectRecoverRequest) Reset() {
+	*x = ProjectRecoverRequest{}
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[61]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ProjectRecoverRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ProjectRecoverRequest) ProtoMessage() {}
+
+func (x *ProjectRecoverRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[61]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ProjectRecoverRequest.ProtoReflect.Descriptor instead.
+func (*ProjectRecoverRequest) Descriptor() ([]byte, []int) {
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{61}
+}
+
+func (x *ProjectRecoverRequest) GetAllowFallback() bool {
+	if x != nil {
+		return x.AllowFallback
+	}
+	return false
+}
+
+type ProjectDurableReceipt struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	ProjectId       string                 `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	Revision        *uint64                `protobuf:"varint,2,opt,name=revision,proto3,oneof" json:"revision,omitempty"`
+	GenerationId    string                 `protobuf:"bytes,3,opt,name=generation_id,json=generationId,proto3" json:"generation_id,omitempty"`
+	CommitRecordId  string                 `protobuf:"bytes,4,opt,name=commit_record_id,json=commitRecordId,proto3" json:"commit_record_id,omitempty"`
+	OperationId     string                 `protobuf:"bytes,5,opt,name=operation_id,json=operationId,proto3" json:"operation_id,omitempty"`
+	OperationDigest []byte                 `protobuf:"bytes,6,opt,name=operation_digest,json=operationDigest,proto3" json:"operation_digest,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *ProjectDurableReceipt) Reset() {
+	*x = ProjectDurableReceipt{}
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[62]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ProjectDurableReceipt) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ProjectDurableReceipt) ProtoMessage() {}
+
+func (x *ProjectDurableReceipt) ProtoReflect() protoreflect.Message {
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[62]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ProjectDurableReceipt.ProtoReflect.Descriptor instead.
+func (*ProjectDurableReceipt) Descriptor() ([]byte, []int) {
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{62}
+}
+
+func (x *ProjectDurableReceipt) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+func (x *ProjectDurableReceipt) GetRevision() uint64 {
+	if x != nil && x.Revision != nil {
+		return *x.Revision
+	}
+	return 0
+}
+
+func (x *ProjectDurableReceipt) GetGenerationId() string {
+	if x != nil {
+		return x.GenerationId
+	}
+	return ""
+}
+
+func (x *ProjectDurableReceipt) GetCommitRecordId() string {
+	if x != nil {
+		return x.CommitRecordId
+	}
+	return ""
+}
+
+func (x *ProjectDurableReceipt) GetOperationId() string {
+	if x != nil {
+		return x.OperationId
+	}
+	return ""
+}
+
+func (x *ProjectDurableReceipt) GetOperationDigest() []byte {
+	if x != nil {
+		return x.OperationDigest
+	}
+	return nil
+}
+
+type ProjectDraftReceipt struct {
+	state               protoimpl.MessageState `protogen:"open.v1"`
+	BlockId             string                 `protobuf:"bytes,1,opt,name=block_id,json=blockId,proto3" json:"block_id,omitempty"`
+	BaseRevision        *uint64                `protobuf:"varint,2,opt,name=base_revision,json=baseRevision,proto3,oneof" json:"base_revision,omitempty"`
+	DraftVersion        uint64                 `protobuf:"varint,3,opt,name=draft_version,json=draftVersion,proto3" json:"draft_version,omitempty"`
+	JournalGenerationId string                 `protobuf:"bytes,4,opt,name=journal_generation_id,json=journalGenerationId,proto3" json:"journal_generation_id,omitempty"`
+	OperationId         string                 `protobuf:"bytes,5,opt,name=operation_id,json=operationId,proto3" json:"operation_id,omitempty"`
+	OperationDigest     []byte                 `protobuf:"bytes,6,opt,name=operation_digest,json=operationDigest,proto3" json:"operation_digest,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
+}
+
+func (x *ProjectDraftReceipt) Reset() {
+	*x = ProjectDraftReceipt{}
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[63]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ProjectDraftReceipt) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ProjectDraftReceipt) ProtoMessage() {}
+
+func (x *ProjectDraftReceipt) ProtoReflect() protoreflect.Message {
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[63]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ProjectDraftReceipt.ProtoReflect.Descriptor instead.
+func (*ProjectDraftReceipt) Descriptor() ([]byte, []int) {
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{63}
+}
+
+func (x *ProjectDraftReceipt) GetBlockId() string {
+	if x != nil {
+		return x.BlockId
+	}
+	return ""
+}
+
+func (x *ProjectDraftReceipt) GetBaseRevision() uint64 {
+	if x != nil && x.BaseRevision != nil {
+		return *x.BaseRevision
+	}
+	return 0
+}
+
+func (x *ProjectDraftReceipt) GetDraftVersion() uint64 {
+	if x != nil {
+		return x.DraftVersion
+	}
+	return 0
+}
+
+func (x *ProjectDraftReceipt) GetJournalGenerationId() string {
+	if x != nil {
+		return x.JournalGenerationId
+	}
+	return ""
+}
+
+func (x *ProjectDraftReceipt) GetOperationId() string {
+	if x != nil {
+		return x.OperationId
+	}
+	return ""
+}
+
+func (x *ProjectDraftReceipt) GetOperationDigest() []byte {
+	if x != nil {
+		return x.OperationDigest
+	}
+	return nil
+}
+
+type ProjectRecovery struct {
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	Kind              ProjectRecoveryKind    `protobuf:"varint,1,opt,name=kind,proto3,enum=sialki.cinema.v1.ProjectRecoveryKind" json:"kind,omitempty"`
+	PreservedEvidence []string               `protobuf:"bytes,2,rep,name=preserved_evidence,json=preservedEvidence,proto3" json:"preserved_evidence,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *ProjectRecovery) Reset() {
+	*x = ProjectRecovery{}
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[64]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ProjectRecovery) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ProjectRecovery) ProtoMessage() {}
+
+func (x *ProjectRecovery) ProtoReflect() protoreflect.Message {
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[64]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ProjectRecovery.ProtoReflect.Descriptor instead.
+func (*ProjectRecovery) Descriptor() ([]byte, []int) {
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{64}
+}
+
+func (x *ProjectRecovery) GetKind() ProjectRecoveryKind {
+	if x != nil {
+		return x.Kind
+	}
+	return ProjectRecoveryKind_PROJECT_RECOVERY_KIND_UNSPECIFIED
+}
+
+func (x *ProjectRecovery) GetPreservedEvidence() []string {
+	if x != nil {
+		return x.PreservedEvidence
+	}
+	return nil
+}
+
+type ProjectFailure struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Kind          ProjectFailureKind     `protobuf:"varint,1,opt,name=kind,proto3,enum=sialki.cinema.v1.ProjectFailureKind" json:"kind,omitempty"`
+	Message       string                 `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
+	WritesStopped bool                   `protobuf:"varint,3,opt,name=writes_stopped,json=writesStopped,proto3" json:"writes_stopped,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ProjectFailure) Reset() {
+	*x = ProjectFailure{}
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[65]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ProjectFailure) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ProjectFailure) ProtoMessage() {}
+
+func (x *ProjectFailure) ProtoReflect() protoreflect.Message {
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[65]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ProjectFailure.ProtoReflect.Descriptor instead.
+func (*ProjectFailure) Descriptor() ([]byte, []int) {
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{65}
+}
+
+func (x *ProjectFailure) GetKind() ProjectFailureKind {
+	if x != nil {
+		return x.Kind
+	}
+	return ProjectFailureKind_PROJECT_FAILURE_KIND_UNSPECIFIED
+}
+
+func (x *ProjectFailure) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
+func (x *ProjectFailure) GetWritesStopped() bool {
+	if x != nil {
+		return x.WritesStopped
+	}
+	return false
+}
+
+type ProjectRequest struct {
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	OperationId      string                 `protobuf:"bytes,1,opt,name=operation_id,json=operationId,proto3" json:"operation_id,omitempty"`
+	OperationKind    ProjectOperationKind   `protobuf:"varint,2,opt,name=operation_kind,json=operationKind,proto3,enum=sialki.cinema.v1.ProjectOperationKind" json:"operation_kind,omitempty"`
+	OperationDigest  []byte                 `protobuf:"bytes,3,opt,name=operation_digest,json=operationDigest,proto3" json:"operation_digest,omitempty"`
+	ExpectedRevision *uint64                `protobuf:"varint,4,opt,name=expected_revision,json=expectedRevision,proto3,oneof" json:"expected_revision,omitempty"`
+	ProjectId        string                 `protobuf:"bytes,5,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	SessionId        string                 `protobuf:"bytes,6,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	// Types that are valid to be assigned to Lifecycle:
+	//
+	//	*ProjectRequest_Create
+	//	*ProjectRequest_Open
+	//	*ProjectRequest_Close
+	//	*ProjectRequest_Reconcile
+	//	*ProjectRequest_Commit
+	//	*ProjectRequest_DraftSave
+	//	*ProjectRequest_DraftClear
+	//	*ProjectRequest_Recover
+	Lifecycle     isProjectRequest_Lifecycle `protobuf_oneof:"lifecycle"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ProjectRequest) Reset() {
+	*x = ProjectRequest{}
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[66]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ProjectRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ProjectRequest) ProtoMessage() {}
+
+func (x *ProjectRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[66]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ProjectRequest.ProtoReflect.Descriptor instead.
+func (*ProjectRequest) Descriptor() ([]byte, []int) {
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{66}
+}
+
+func (x *ProjectRequest) GetOperationId() string {
+	if x != nil {
+		return x.OperationId
+	}
+	return ""
+}
+
+func (x *ProjectRequest) GetOperationKind() ProjectOperationKind {
+	if x != nil {
+		return x.OperationKind
+	}
+	return ProjectOperationKind_PROJECT_OPERATION_KIND_UNSPECIFIED
+}
+
+func (x *ProjectRequest) GetOperationDigest() []byte {
+	if x != nil {
+		return x.OperationDigest
+	}
+	return nil
+}
+
+func (x *ProjectRequest) GetExpectedRevision() uint64 {
+	if x != nil && x.ExpectedRevision != nil {
+		return *x.ExpectedRevision
+	}
+	return 0
+}
+
+func (x *ProjectRequest) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+func (x *ProjectRequest) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *ProjectRequest) GetLifecycle() isProjectRequest_Lifecycle {
+	if x != nil {
+		return x.Lifecycle
+	}
+	return nil
+}
+
+func (x *ProjectRequest) GetCreate() *ProjectCreateRequest {
+	if x != nil {
+		if x, ok := x.Lifecycle.(*ProjectRequest_Create); ok {
+			return x.Create
+		}
+	}
+	return nil
+}
+
+func (x *ProjectRequest) GetOpen() *ProjectOpenRequest {
+	if x != nil {
+		if x, ok := x.Lifecycle.(*ProjectRequest_Open); ok {
+			return x.Open
+		}
+	}
+	return nil
+}
+
+func (x *ProjectRequest) GetClose() *ProjectCloseRequest {
+	if x != nil {
+		if x, ok := x.Lifecycle.(*ProjectRequest_Close); ok {
+			return x.Close
+		}
+	}
+	return nil
+}
+
+func (x *ProjectRequest) GetReconcile() *ProjectReconcileRequest {
+	if x != nil {
+		if x, ok := x.Lifecycle.(*ProjectRequest_Reconcile); ok {
+			return x.Reconcile
+		}
+	}
+	return nil
+}
+
+func (x *ProjectRequest) GetCommit() *ProjectCommitRequest {
+	if x != nil {
+		if x, ok := x.Lifecycle.(*ProjectRequest_Commit); ok {
+			return x.Commit
+		}
+	}
+	return nil
+}
+
+func (x *ProjectRequest) GetDraftSave() *ProjectDraftSaveRequest {
+	if x != nil {
+		if x, ok := x.Lifecycle.(*ProjectRequest_DraftSave); ok {
+			return x.DraftSave
+		}
+	}
+	return nil
+}
+
+func (x *ProjectRequest) GetDraftClear() *ProjectDraftClearRequest {
+	if x != nil {
+		if x, ok := x.Lifecycle.(*ProjectRequest_DraftClear); ok {
+			return x.DraftClear
+		}
+	}
+	return nil
+}
+
+func (x *ProjectRequest) GetRecover() *ProjectRecoverRequest {
+	if x != nil {
+		if x, ok := x.Lifecycle.(*ProjectRequest_Recover); ok {
+			return x.Recover
+		}
+	}
+	return nil
+}
+
+type isProjectRequest_Lifecycle interface {
+	isProjectRequest_Lifecycle()
+}
+
+type ProjectRequest_Create struct {
+	Create *ProjectCreateRequest `protobuf:"bytes,10,opt,name=create,proto3,oneof"`
+}
+
+type ProjectRequest_Open struct {
+	Open *ProjectOpenRequest `protobuf:"bytes,11,opt,name=open,proto3,oneof"`
+}
+
+type ProjectRequest_Close struct {
+	Close *ProjectCloseRequest `protobuf:"bytes,12,opt,name=close,proto3,oneof"`
+}
+
+type ProjectRequest_Reconcile struct {
+	Reconcile *ProjectReconcileRequest `protobuf:"bytes,13,opt,name=reconcile,proto3,oneof"`
+}
+
+type ProjectRequest_Commit struct {
+	Commit *ProjectCommitRequest `protobuf:"bytes,14,opt,name=commit,proto3,oneof"`
+}
+
+type ProjectRequest_DraftSave struct {
+	DraftSave *ProjectDraftSaveRequest `protobuf:"bytes,15,opt,name=draft_save,json=draftSave,proto3,oneof"`
+}
+
+type ProjectRequest_DraftClear struct {
+	DraftClear *ProjectDraftClearRequest `protobuf:"bytes,16,opt,name=draft_clear,json=draftClear,proto3,oneof"`
+}
+
+type ProjectRequest_Recover struct {
+	Recover *ProjectRecoverRequest `protobuf:"bytes,17,opt,name=recover,proto3,oneof"`
+}
+
+func (*ProjectRequest_Create) isProjectRequest_Lifecycle() {}
+
+func (*ProjectRequest_Open) isProjectRequest_Lifecycle() {}
+
+func (*ProjectRequest_Close) isProjectRequest_Lifecycle() {}
+
+func (*ProjectRequest_Reconcile) isProjectRequest_Lifecycle() {}
+
+func (*ProjectRequest_Commit) isProjectRequest_Lifecycle() {}
+
+func (*ProjectRequest_DraftSave) isProjectRequest_Lifecycle() {}
+
+func (*ProjectRequest_DraftClear) isProjectRequest_Lifecycle() {}
+
+func (*ProjectRequest_Recover) isProjectRequest_Lifecycle() {}
+
+type ProjectResponse struct {
+	state           protoimpl.MessageState     `protogen:"open.v1"`
+	Status          ProjectStatus              `protobuf:"varint,1,opt,name=status,proto3,enum=sialki.cinema.v1.ProjectStatus" json:"status,omitempty"`
+	Revision        *uint64                    `protobuf:"varint,2,opt,name=revision,proto3,oneof" json:"revision,omitempty"`
+	DurableReceipt  *ProjectDurableReceipt     `protobuf:"bytes,3,opt,name=durable_receipt,json=durableReceipt,proto3" json:"durable_receipt,omitempty"`
+	DraftReceipt    *ProjectDraftReceipt       `protobuf:"bytes,4,opt,name=draft_receipt,json=draftReceipt,proto3" json:"draft_receipt,omitempty"`
+	Recovery        *ProjectRecovery           `protobuf:"bytes,5,opt,name=recovery,proto3" json:"recovery,omitempty"`
+	Failure         *ProjectFailure            `protobuf:"bytes,6,opt,name=failure,proto3" json:"failure,omitempty"`
+	ProjectId       string                     `protobuf:"bytes,7,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	SessionId       string                     `protobuf:"bytes,8,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	Document        *StudioDocument            `protobuf:"bytes,9,opt,name=document,proto3" json:"document,omitempty"`
+	RecoveredDrafts []*ProjectDraftSaveRequest `protobuf:"bytes,10,rep,name=recovered_drafts,json=recoveredDrafts,proto3" json:"recovered_drafts,omitempty"`
+	OperationId     string                     `protobuf:"bytes,11,opt,name=operation_id,json=operationId,proto3" json:"operation_id,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *ProjectResponse) Reset() {
+	*x = ProjectResponse{}
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[67]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ProjectResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ProjectResponse) ProtoMessage() {}
+
+func (x *ProjectResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_sialki_cinema_v1_cinema_proto_msgTypes[67]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ProjectResponse.ProtoReflect.Descriptor instead.
+func (*ProjectResponse) Descriptor() ([]byte, []int) {
+	return file_sialki_cinema_v1_cinema_proto_rawDescGZIP(), []int{67}
+}
+
+func (x *ProjectResponse) GetStatus() ProjectStatus {
+	if x != nil {
+		return x.Status
+	}
+	return ProjectStatus_PROJECT_STATUS_UNSPECIFIED
+}
+
+func (x *ProjectResponse) GetRevision() uint64 {
+	if x != nil && x.Revision != nil {
+		return *x.Revision
+	}
+	return 0
+}
+
+func (x *ProjectResponse) GetDurableReceipt() *ProjectDurableReceipt {
+	if x != nil {
+		return x.DurableReceipt
+	}
+	return nil
+}
+
+func (x *ProjectResponse) GetDraftReceipt() *ProjectDraftReceipt {
+	if x != nil {
+		return x.DraftReceipt
+	}
+	return nil
+}
+
+func (x *ProjectResponse) GetRecovery() *ProjectRecovery {
+	if x != nil {
+		return x.Recovery
+	}
+	return nil
+}
+
+func (x *ProjectResponse) GetFailure() *ProjectFailure {
+	if x != nil {
+		return x.Failure
+	}
+	return nil
+}
+
+func (x *ProjectResponse) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+func (x *ProjectResponse) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *ProjectResponse) GetDocument() *StudioDocument {
+	if x != nil {
+		return x.Document
+	}
+	return nil
+}
+
+func (x *ProjectResponse) GetRecoveredDrafts() []*ProjectDraftSaveRequest {
+	if x != nil {
+		return x.RecoveredDrafts
+	}
+	return nil
+}
+
+func (x *ProjectResponse) GetOperationId() string {
+	if x != nil {
+		return x.OperationId
+	}
+	return ""
+}
+
 var File_sialki_cinema_v1_cinema_proto protoreflect.FileDescriptor
 
 const file_sialki_cinema_v1_cinema_proto_rawDesc = "" +
@@ -4563,7 +5907,94 @@ const file_sialki_cinema_v1_cinema_proto_rawDesc = "" +
 	"\n" +
 	"saved_name\x18\t \x01(\tR\tsavedName\x123\n" +
 	"\x05error\x18\n" +
-	" \x01(\v2\x1d.sialki.cinema.v1.KernelErrorR\x05errorJ\x04\b\x05\x10\x06R\x0fartifact_base64*\x9c\x01\n" +
+	" \x01(\v2\x1d.sialki.cinema.v1.KernelErrorR\x05errorJ\x04\b\x05\x10\x06R\x0fartifact_base64\"=\n" +
+	"\x14ProjectCreateRequest\x12%\n" +
+	"\x0elocation_token\x18\x01 \x01(\tR\rlocationToken\"X\n" +
+	"\x12ProjectOpenRequest\x12%\n" +
+	"\x0elocation_token\x18\x01 \x01(\tR\rlocationToken\x12\x1b\n" +
+	"\tread_only\x18\x02 \x01(\bR\breadOnly\"\x15\n" +
+	"\x13ProjectCloseRequest\"\x81\x01\n" +
+	"\x17ProjectReconcileRequest\x12.\n" +
+	"\x13target_operation_id\x18\x01 \x01(\tR\x11targetOperationId\x126\n" +
+	"\x17target_operation_digest\x18\x02 \x01(\fR\x15targetOperationDigest\"\x9b\x01\n" +
+	"\x14ProjectCommitRequest\x12J\n" +
+	"\rmutation_kind\x18\x01 \x01(\x0e2%.sialki.cinema.v1.ProjectMutationKindR\fmutationKind\x127\n" +
+	"\x06studio\x18\x02 \x01(\v2\x1f.sialki.cinema.v1.StudioRequestR\x06studio\"\xa9\x01\n" +
+	"\x17ProjectDraftSaveRequest\x12\x19\n" +
+	"\bblock_id\x18\x01 \x01(\tR\ablockId\x12(\n" +
+	"\rbase_revision\x18\x02 \x01(\x04H\x00R\fbaseRevision\x88\x01\x01\x12#\n" +
+	"\rdraft_version\x18\x03 \x01(\x04R\fdraftVersion\x12\x12\n" +
+	"\x04text\x18\x04 \x01(\tR\x04textB\x10\n" +
+	"\x0e_base_revision\"\xa2\x01\n" +
+	"\x18ProjectDraftClearRequest\x12\x19\n" +
+	"\bblock_id\x18\x01 \x01(\tR\ablockId\x12#\n" +
+	"\rdraft_version\x18\x02 \x01(\x04R\fdraftVersion\x12F\n" +
+	"\n" +
+	"covered_by\x18\x03 \x01(\v2'.sialki.cinema.v1.ProjectDurableReceiptR\tcoveredBy\">\n" +
+	"\x15ProjectRecoverRequest\x12%\n" +
+	"\x0eallow_fallback\x18\x01 \x01(\bR\rallowFallback\"\x81\x02\n" +
+	"\x15ProjectDurableReceipt\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x01 \x01(\tR\tprojectId\x12\x1f\n" +
+	"\brevision\x18\x02 \x01(\x04H\x00R\brevision\x88\x01\x01\x12#\n" +
+	"\rgeneration_id\x18\x03 \x01(\tR\fgenerationId\x12(\n" +
+	"\x10commit_record_id\x18\x04 \x01(\tR\x0ecommitRecordId\x12!\n" +
+	"\foperation_id\x18\x05 \x01(\tR\voperationId\x12)\n" +
+	"\x10operation_digest\x18\x06 \x01(\fR\x0foperationDigestB\v\n" +
+	"\t_revision\"\x93\x02\n" +
+	"\x13ProjectDraftReceipt\x12\x19\n" +
+	"\bblock_id\x18\x01 \x01(\tR\ablockId\x12(\n" +
+	"\rbase_revision\x18\x02 \x01(\x04H\x00R\fbaseRevision\x88\x01\x01\x12#\n" +
+	"\rdraft_version\x18\x03 \x01(\x04R\fdraftVersion\x122\n" +
+	"\x15journal_generation_id\x18\x04 \x01(\tR\x13journalGenerationId\x12!\n" +
+	"\foperation_id\x18\x05 \x01(\tR\voperationId\x12)\n" +
+	"\x10operation_digest\x18\x06 \x01(\fR\x0foperationDigestB\x10\n" +
+	"\x0e_base_revision\"{\n" +
+	"\x0fProjectRecovery\x129\n" +
+	"\x04kind\x18\x01 \x01(\x0e2%.sialki.cinema.v1.ProjectRecoveryKindR\x04kind\x12-\n" +
+	"\x12preserved_evidence\x18\x02 \x03(\tR\x11preservedEvidence\"\x8b\x01\n" +
+	"\x0eProjectFailure\x128\n" +
+	"\x04kind\x18\x01 \x01(\x0e2$.sialki.cinema.v1.ProjectFailureKindR\x04kind\x12\x18\n" +
+	"\amessage\x18\x02 \x01(\tR\amessage\x12%\n" +
+	"\x0ewrites_stopped\x18\x03 \x01(\bR\rwritesStopped\"\xea\x06\n" +
+	"\x0eProjectRequest\x12!\n" +
+	"\foperation_id\x18\x01 \x01(\tR\voperationId\x12M\n" +
+	"\x0eoperation_kind\x18\x02 \x01(\x0e2&.sialki.cinema.v1.ProjectOperationKindR\roperationKind\x12)\n" +
+	"\x10operation_digest\x18\x03 \x01(\fR\x0foperationDigest\x120\n" +
+	"\x11expected_revision\x18\x04 \x01(\x04H\x01R\x10expectedRevision\x88\x01\x01\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x05 \x01(\tR\tprojectId\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x06 \x01(\tR\tsessionId\x12@\n" +
+	"\x06create\x18\n" +
+	" \x01(\v2&.sialki.cinema.v1.ProjectCreateRequestH\x00R\x06create\x12:\n" +
+	"\x04open\x18\v \x01(\v2$.sialki.cinema.v1.ProjectOpenRequestH\x00R\x04open\x12=\n" +
+	"\x05close\x18\f \x01(\v2%.sialki.cinema.v1.ProjectCloseRequestH\x00R\x05close\x12I\n" +
+	"\treconcile\x18\r \x01(\v2).sialki.cinema.v1.ProjectReconcileRequestH\x00R\treconcile\x12@\n" +
+	"\x06commit\x18\x0e \x01(\v2&.sialki.cinema.v1.ProjectCommitRequestH\x00R\x06commit\x12J\n" +
+	"\n" +
+	"draft_save\x18\x0f \x01(\v2).sialki.cinema.v1.ProjectDraftSaveRequestH\x00R\tdraftSave\x12M\n" +
+	"\vdraft_clear\x18\x10 \x01(\v2*.sialki.cinema.v1.ProjectDraftClearRequestH\x00R\n" +
+	"draftClear\x12C\n" +
+	"\arecover\x18\x11 \x01(\v2'.sialki.cinema.v1.ProjectRecoverRequestH\x00R\arecoverB\v\n" +
+	"\tlifecycleB\x14\n" +
+	"\x12_expected_revision\"\x86\x05\n" +
+	"\x0fProjectResponse\x127\n" +
+	"\x06status\x18\x01 \x01(\x0e2\x1f.sialki.cinema.v1.ProjectStatusR\x06status\x12\x1f\n" +
+	"\brevision\x18\x02 \x01(\x04H\x00R\brevision\x88\x01\x01\x12P\n" +
+	"\x0fdurable_receipt\x18\x03 \x01(\v2'.sialki.cinema.v1.ProjectDurableReceiptR\x0edurableReceipt\x12J\n" +
+	"\rdraft_receipt\x18\x04 \x01(\v2%.sialki.cinema.v1.ProjectDraftReceiptR\fdraftReceipt\x12=\n" +
+	"\brecovery\x18\x05 \x01(\v2!.sialki.cinema.v1.ProjectRecoveryR\brecovery\x12:\n" +
+	"\afailure\x18\x06 \x01(\v2 .sialki.cinema.v1.ProjectFailureR\afailure\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\a \x01(\tR\tprojectId\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\b \x01(\tR\tsessionId\x12<\n" +
+	"\bdocument\x18\t \x01(\v2 .sialki.cinema.v1.StudioDocumentR\bdocument\x12T\n" +
+	"\x10recovered_drafts\x18\n" +
+	" \x03(\v2).sialki.cinema.v1.ProjectDraftSaveRequestR\x0frecoveredDrafts\x12!\n" +
+	"\foperation_id\x18\v \x01(\tR\voperationIdB\v\n" +
+	"\t_revision*\x9c\x01\n" +
 	"\bSeatRole\x12\x19\n" +
 	"\x15SEAT_ROLE_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fSEAT_ROLE_CHAIR\x10\x01\x12\x1d\n" +
@@ -4597,7 +6028,48 @@ const file_sialki_cinema_v1_cinema_proto_rawDesc = "" +
 	"\x16EXPORT_FORMAT_FOUNTAIN\x10\x01\x12\x15\n" +
 	"\x11EXPORT_FORMAT_FDX\x10\x02\x12\x15\n" +
 	"\x11EXPORT_FORMAT_PDF\x10\x03\x12\x16\n" +
-	"\x12EXPORT_FORMAT_OTIO\x10\x042\xe9\x05\n" +
+	"\x12EXPORT_FORMAT_OTIO\x10\x04*\x80\x01\n" +
+	"\x14ProjectOperationKind\x12&\n" +
+	"\"PROJECT_OPERATION_KIND_UNSPECIFIED\x10\x00\x12\x1e\n" +
+	"\x1aPROJECT_OPERATION_KIND_NEW\x10\x01\x12 \n" +
+	"\x1cPROJECT_OPERATION_KIND_RETRY\x10\x02*\x80\x03\n" +
+	"\x13ProjectMutationKind\x12%\n" +
+	"!PROJECT_MUTATION_KIND_UNSPECIFIED\x10\x00\x12&\n" +
+	"\"PROJECT_MUTATION_KIND_UPSERT_TITLE\x10\x01\x12&\n" +
+	"\"PROJECT_MUTATION_KIND_INSERT_BLOCK\x10\x02\x12&\n" +
+	"\"PROJECT_MUTATION_KIND_UPDATE_BLOCK\x10\x03\x12&\n" +
+	"\"PROJECT_MUTATION_KIND_DELETE_BLOCK\x10\x04\x12$\n" +
+	" PROJECT_MUTATION_KIND_MOVE_BLOCK\x10\x05\x12'\n" +
+	"#PROJECT_MUTATION_KIND_LOAD_FOUNTAIN\x10\x06\x12)\n" +
+	"%PROJECT_MUTATION_KIND_IMPORT_SNAPSHOT\x10\a\x12(\n" +
+	"$PROJECT_MUTATION_KIND_IMPORT_UPDATES\x10\b*\x85\x02\n" +
+	"\rProjectStatus\x12\x1e\n" +
+	"\x1aPROJECT_STATUS_UNSPECIFIED\x10\x00\x12\x15\n" +
+	"\x11PROJECT_STATUS_OK\x10\x01\x12\"\n" +
+	"\x1ePROJECT_STATUS_UNAPPLIED_DRAFT\x10\x02\x12$\n" +
+	" PROJECT_STATUS_APPLIED_IN_MEMORY\x10\x03\x12\x19\n" +
+	"\x15PROJECT_STATUS_SAVING\x10\x04\x12\x1a\n" +
+	"\x16PROJECT_STATUS_DURABLE\x10\x05\x12\x1e\n" +
+	"\x1aPROJECT_STATUS_SAVE_FAILED\x10\x06\x12\x1c\n" +
+	"\x18PROJECT_STATUS_UNCERTAIN\x10\a*\xe4\x03\n" +
+	"\x12ProjectFailureKind\x12$\n" +
+	" PROJECT_FAILURE_KIND_UNSPECIFIED\x10\x00\x12(\n" +
+	"$PROJECT_FAILURE_KIND_INVALID_REQUEST\x10\x01\x12*\n" +
+	"&PROJECT_FAILURE_KIND_REVISION_CONFLICT\x10\x02\x12,\n" +
+	"(PROJECT_FAILURE_KIND_OPERATION_ID_REUSED\x10\x03\x12/\n" +
+	"+PROJECT_FAILURE_KIND_RETRY_EVIDENCE_EXPIRED\x10\x04\x12)\n" +
+	"%PROJECT_FAILURE_KIND_UNCERTAIN_COMMIT\x10\x05\x12+\n" +
+	"'PROJECT_FAILURE_KIND_OWNERSHIP_CONFLICT\x10\x06\x12+\n" +
+	"'PROJECT_FAILURE_KIND_UNVERIFIED_STORAGE\x10\a\x12(\n" +
+	"$PROJECT_FAILURE_KIND_CORRUPT_STORAGE\x10\b\x12'\n" +
+	"#PROJECT_FAILURE_KIND_DRAFT_CONFLICT\x10\t\x12\x1b\n" +
+	"\x17PROJECT_FAILURE_KIND_IO\x10\n" +
+	"*\xa2\x01\n" +
+	"\x13ProjectRecoveryKind\x12%\n" +
+	"!PROJECT_RECOVERY_KIND_UNSPECIFIED\x10\x00\x12 \n" +
+	"\x1cPROJECT_RECOVERY_KIND_COMMIT\x10\x01\x12\"\n" +
+	"\x1ePROJECT_RECOVERY_KIND_FALLBACK\x10\x02\x12\x1e\n" +
+	"\x1aPROJECT_RECOVERY_KIND_NONE\x10\x032\xe9\x05\n" +
 	"\rKernelService\x12Z\n" +
 	"\vSubmitDraft\x12$.sialki.cinema.v1.SubmitDraftRequest\x1a%.sialki.cinema.v1.SubmitDraftResponse\x12l\n" +
 	"\x11SubmitBlindReview\x12*.sialki.cinema.v1.SubmitBlindReviewRequest\x1a+.sialki.cinema.v1.SubmitBlindReviewResponse\x12K\n" +
@@ -4621,8 +6093,8 @@ func file_sialki_cinema_v1_cinema_proto_rawDescGZIP() []byte {
 	return file_sialki_cinema_v1_cinema_proto_rawDescData
 }
 
-var file_sialki_cinema_v1_cinema_proto_enumTypes = make([]protoimpl.EnumInfo, 6)
-var file_sialki_cinema_v1_cinema_proto_msgTypes = make([]protoimpl.MessageInfo, 55)
+var file_sialki_cinema_v1_cinema_proto_enumTypes = make([]protoimpl.EnumInfo, 11)
+var file_sialki_cinema_v1_cinema_proto_msgTypes = make([]protoimpl.MessageInfo, 69)
 var file_sialki_cinema_v1_cinema_proto_goTypes = []any{
 	(SeatRole)(0),                      // 0: sialki.cinema.v1.SeatRole
 	(PrivacyMode)(0),                   // 1: sialki.cinema.v1.PrivacyMode
@@ -4630,150 +6102,190 @@ var file_sialki_cinema_v1_cinema_proto_goTypes = []any{
 	(CheckStatus)(0),                   // 3: sialki.cinema.v1.CheckStatus
 	(DraftFormat)(0),                   // 4: sialki.cinema.v1.DraftFormat
 	(ExportFormat)(0),                  // 5: sialki.cinema.v1.ExportFormat
-	(*SeatTokenClaims)(nil),            // 6: sialki.cinema.v1.SeatTokenClaims
-	(*GateViolation)(nil),              // 7: sialki.cinema.v1.GateViolation
-	(*GateReport)(nil),                 // 8: sialki.cinema.v1.GateReport
-	(*BlindPacket)(nil),                // 9: sialki.cinema.v1.BlindPacket
-	(*SubmitDraftRequest)(nil),         // 10: sialki.cinema.v1.SubmitDraftRequest
-	(*SubmitDraftResponse)(nil),        // 11: sialki.cinema.v1.SubmitDraftResponse
-	(*SubmitBlindReviewRequest)(nil),   // 12: sialki.cinema.v1.SubmitBlindReviewRequest
-	(*SubmitBlindReviewResponse)(nil),  // 13: sialki.cinema.v1.SubmitBlindReviewResponse
-	(*ExportRequest)(nil),              // 14: sialki.cinema.v1.ExportRequest
-	(*ExportResponse)(nil),             // 15: sialki.cinema.v1.ExportResponse
-	(*RunGatesRequest)(nil),            // 16: sialki.cinema.v1.RunGatesRequest
-	(*RunGatesResponse)(nil),           // 17: sialki.cinema.v1.RunGatesResponse
-	(*IssueSeatTokenRequest)(nil),      // 18: sialki.cinema.v1.IssueSeatTokenRequest
-	(*IssueSeatTokenResponse)(nil),     // 19: sialki.cinema.v1.IssueSeatTokenResponse
-	(*AppendJournalRequest)(nil),       // 20: sialki.cinema.v1.AppendJournalRequest
-	(*AppendJournalResponse)(nil),      // 21: sialki.cinema.v1.AppendJournalResponse
-	(*QueryLedgerRequest)(nil),         // 22: sialki.cinema.v1.QueryLedgerRequest
-	(*LedgerHit)(nil),                  // 23: sialki.cinema.v1.LedgerHit
-	(*QueryLedgerResponse)(nil),        // 24: sialki.cinema.v1.QueryLedgerResponse
-	(*KernelClientHello)(nil),          // 25: sialki.cinema.v1.KernelClientHello
-	(*KernelServerHello)(nil),          // 26: sialki.cinema.v1.KernelServerHello
-	(*KernelClientProof)(nil),          // 27: sialki.cinema.v1.KernelClientProof
-	(*KernelRequest)(nil),              // 28: sialki.cinema.v1.KernelRequest
-	(*KernelResponse)(nil),             // 29: sialki.cinema.v1.KernelResponse
-	(*KernelError)(nil),                // 30: sialki.cinema.v1.KernelError
-	(*ProjectInitRequest)(nil),         // 31: sialki.cinema.v1.ProjectInitRequest
-	(*ProjectInitResult)(nil),          // 32: sialki.cinema.v1.ProjectInitResult
-	(*ModeListRequest)(nil),            // 33: sialki.cinema.v1.ModeListRequest
-	(*ModeListResult)(nil),             // 34: sialki.cinema.v1.ModeListResult
-	(*PacketMintRequest)(nil),          // 35: sialki.cinema.v1.PacketMintRequest
-	(*PacketMintResult)(nil),           // 36: sialki.cinema.v1.PacketMintResult
-	(*PacketReadRequest)(nil),          // 37: sialki.cinema.v1.PacketReadRequest
-	(*PacketReadResult)(nil),           // 38: sialki.cinema.v1.PacketReadResult
-	(*PacketDeliveryReceipt)(nil),      // 39: sialki.cinema.v1.PacketDeliveryReceipt
-	(*HostConfinementClaims)(nil),      // 40: sialki.cinema.v1.HostConfinementClaims
-	(*HostConfinementAttestation)(nil), // 41: sialki.cinema.v1.HostConfinementAttestation
-	(*GateValidateRequest)(nil),        // 42: sialki.cinema.v1.GateValidateRequest
-	(*LedgerCheckRequest)(nil),         // 43: sialki.cinema.v1.LedgerCheckRequest
-	(*LedgerCheckResult)(nil),          // 44: sialki.cinema.v1.LedgerCheckResult
-	(*BlindFindingRequest)(nil),        // 45: sialki.cinema.v1.BlindFindingRequest
-	(*ProvenanceExportRequest)(nil),    // 46: sialki.cinema.v1.ProvenanceExportRequest
-	(*ProvenanceExportResult)(nil),     // 47: sialki.cinema.v1.ProvenanceExportResult
-	(*SessionCloseRequest)(nil),        // 48: sialki.cinema.v1.SessionCloseRequest
-	(*SessionCloseResult)(nil),         // 49: sialki.cinema.v1.SessionCloseResult
-	(*SeatIssueRequest)(nil),           // 50: sialki.cinema.v1.SeatIssueRequest
-	(*SeatRevokeRequest)(nil),          // 51: sialki.cinema.v1.SeatRevokeRequest
-	(*SeatRevokeResult)(nil),           // 52: sialki.cinema.v1.SeatRevokeResult
-	(*PingRequest)(nil),                // 53: sialki.cinema.v1.PingRequest
-	(*PingResult)(nil),                 // 54: sialki.cinema.v1.PingResult
-	(*StudioPoint)(nil),                // 55: sialki.cinema.v1.StudioPoint
-	(*StudioBlock)(nil),                // 56: sialki.cinema.v1.StudioBlock
-	(*StudioDocument)(nil),             // 57: sialki.cinema.v1.StudioDocument
-	(*StudioRequest)(nil),              // 58: sialki.cinema.v1.StudioRequest
-	(*StudioResponse)(nil),             // 59: sialki.cinema.v1.StudioResponse
-	nil,                                // 60: sialki.cinema.v1.StudioDocument.TitlesEntry
+	(ProjectOperationKind)(0),          // 6: sialki.cinema.v1.ProjectOperationKind
+	(ProjectMutationKind)(0),           // 7: sialki.cinema.v1.ProjectMutationKind
+	(ProjectStatus)(0),                 // 8: sialki.cinema.v1.ProjectStatus
+	(ProjectFailureKind)(0),            // 9: sialki.cinema.v1.ProjectFailureKind
+	(ProjectRecoveryKind)(0),           // 10: sialki.cinema.v1.ProjectRecoveryKind
+	(*SeatTokenClaims)(nil),            // 11: sialki.cinema.v1.SeatTokenClaims
+	(*GateViolation)(nil),              // 12: sialki.cinema.v1.GateViolation
+	(*GateReport)(nil),                 // 13: sialki.cinema.v1.GateReport
+	(*BlindPacket)(nil),                // 14: sialki.cinema.v1.BlindPacket
+	(*SubmitDraftRequest)(nil),         // 15: sialki.cinema.v1.SubmitDraftRequest
+	(*SubmitDraftResponse)(nil),        // 16: sialki.cinema.v1.SubmitDraftResponse
+	(*SubmitBlindReviewRequest)(nil),   // 17: sialki.cinema.v1.SubmitBlindReviewRequest
+	(*SubmitBlindReviewResponse)(nil),  // 18: sialki.cinema.v1.SubmitBlindReviewResponse
+	(*ExportRequest)(nil),              // 19: sialki.cinema.v1.ExportRequest
+	(*ExportResponse)(nil),             // 20: sialki.cinema.v1.ExportResponse
+	(*RunGatesRequest)(nil),            // 21: sialki.cinema.v1.RunGatesRequest
+	(*RunGatesResponse)(nil),           // 22: sialki.cinema.v1.RunGatesResponse
+	(*IssueSeatTokenRequest)(nil),      // 23: sialki.cinema.v1.IssueSeatTokenRequest
+	(*IssueSeatTokenResponse)(nil),     // 24: sialki.cinema.v1.IssueSeatTokenResponse
+	(*AppendJournalRequest)(nil),       // 25: sialki.cinema.v1.AppendJournalRequest
+	(*AppendJournalResponse)(nil),      // 26: sialki.cinema.v1.AppendJournalResponse
+	(*QueryLedgerRequest)(nil),         // 27: sialki.cinema.v1.QueryLedgerRequest
+	(*LedgerHit)(nil),                  // 28: sialki.cinema.v1.LedgerHit
+	(*QueryLedgerResponse)(nil),        // 29: sialki.cinema.v1.QueryLedgerResponse
+	(*KernelClientHello)(nil),          // 30: sialki.cinema.v1.KernelClientHello
+	(*KernelServerHello)(nil),          // 31: sialki.cinema.v1.KernelServerHello
+	(*KernelClientProof)(nil),          // 32: sialki.cinema.v1.KernelClientProof
+	(*KernelRequest)(nil),              // 33: sialki.cinema.v1.KernelRequest
+	(*KernelResponse)(nil),             // 34: sialki.cinema.v1.KernelResponse
+	(*KernelError)(nil),                // 35: sialki.cinema.v1.KernelError
+	(*ProjectInitRequest)(nil),         // 36: sialki.cinema.v1.ProjectInitRequest
+	(*ProjectInitResult)(nil),          // 37: sialki.cinema.v1.ProjectInitResult
+	(*ModeListRequest)(nil),            // 38: sialki.cinema.v1.ModeListRequest
+	(*ModeListResult)(nil),             // 39: sialki.cinema.v1.ModeListResult
+	(*PacketMintRequest)(nil),          // 40: sialki.cinema.v1.PacketMintRequest
+	(*PacketMintResult)(nil),           // 41: sialki.cinema.v1.PacketMintResult
+	(*PacketReadRequest)(nil),          // 42: sialki.cinema.v1.PacketReadRequest
+	(*PacketReadResult)(nil),           // 43: sialki.cinema.v1.PacketReadResult
+	(*PacketDeliveryReceipt)(nil),      // 44: sialki.cinema.v1.PacketDeliveryReceipt
+	(*HostConfinementClaims)(nil),      // 45: sialki.cinema.v1.HostConfinementClaims
+	(*HostConfinementAttestation)(nil), // 46: sialki.cinema.v1.HostConfinementAttestation
+	(*GateValidateRequest)(nil),        // 47: sialki.cinema.v1.GateValidateRequest
+	(*LedgerCheckRequest)(nil),         // 48: sialki.cinema.v1.LedgerCheckRequest
+	(*LedgerCheckResult)(nil),          // 49: sialki.cinema.v1.LedgerCheckResult
+	(*BlindFindingRequest)(nil),        // 50: sialki.cinema.v1.BlindFindingRequest
+	(*ProvenanceExportRequest)(nil),    // 51: sialki.cinema.v1.ProvenanceExportRequest
+	(*ProvenanceExportResult)(nil),     // 52: sialki.cinema.v1.ProvenanceExportResult
+	(*SessionCloseRequest)(nil),        // 53: sialki.cinema.v1.SessionCloseRequest
+	(*SessionCloseResult)(nil),         // 54: sialki.cinema.v1.SessionCloseResult
+	(*SeatIssueRequest)(nil),           // 55: sialki.cinema.v1.SeatIssueRequest
+	(*SeatRevokeRequest)(nil),          // 56: sialki.cinema.v1.SeatRevokeRequest
+	(*SeatRevokeResult)(nil),           // 57: sialki.cinema.v1.SeatRevokeResult
+	(*PingRequest)(nil),                // 58: sialki.cinema.v1.PingRequest
+	(*PingResult)(nil),                 // 59: sialki.cinema.v1.PingResult
+	(*StudioPoint)(nil),                // 60: sialki.cinema.v1.StudioPoint
+	(*StudioBlock)(nil),                // 61: sialki.cinema.v1.StudioBlock
+	(*StudioDocument)(nil),             // 62: sialki.cinema.v1.StudioDocument
+	(*StudioRequest)(nil),              // 63: sialki.cinema.v1.StudioRequest
+	(*StudioResponse)(nil),             // 64: sialki.cinema.v1.StudioResponse
+	(*ProjectCreateRequest)(nil),       // 65: sialki.cinema.v1.ProjectCreateRequest
+	(*ProjectOpenRequest)(nil),         // 66: sialki.cinema.v1.ProjectOpenRequest
+	(*ProjectCloseRequest)(nil),        // 67: sialki.cinema.v1.ProjectCloseRequest
+	(*ProjectReconcileRequest)(nil),    // 68: sialki.cinema.v1.ProjectReconcileRequest
+	(*ProjectCommitRequest)(nil),       // 69: sialki.cinema.v1.ProjectCommitRequest
+	(*ProjectDraftSaveRequest)(nil),    // 70: sialki.cinema.v1.ProjectDraftSaveRequest
+	(*ProjectDraftClearRequest)(nil),   // 71: sialki.cinema.v1.ProjectDraftClearRequest
+	(*ProjectRecoverRequest)(nil),      // 72: sialki.cinema.v1.ProjectRecoverRequest
+	(*ProjectDurableReceipt)(nil),      // 73: sialki.cinema.v1.ProjectDurableReceipt
+	(*ProjectDraftReceipt)(nil),        // 74: sialki.cinema.v1.ProjectDraftReceipt
+	(*ProjectRecovery)(nil),            // 75: sialki.cinema.v1.ProjectRecovery
+	(*ProjectFailure)(nil),             // 76: sialki.cinema.v1.ProjectFailure
+	(*ProjectRequest)(nil),             // 77: sialki.cinema.v1.ProjectRequest
+	(*ProjectResponse)(nil),            // 78: sialki.cinema.v1.ProjectResponse
+	nil,                                // 79: sialki.cinema.v1.StudioDocument.TitlesEntry
 }
 var file_sialki_cinema_v1_cinema_proto_depIdxs = []int32{
 	0,  // 0: sialki.cinema.v1.SeatTokenClaims.seat_role:type_name -> sialki.cinema.v1.SeatRole
 	1,  // 1: sialki.cinema.v1.SeatTokenClaims.privacy_mode:type_name -> sialki.cinema.v1.PrivacyMode
 	3,  // 2: sialki.cinema.v1.GateViolation.status:type_name -> sialki.cinema.v1.CheckStatus
 	2,  // 3: sialki.cinema.v1.GateReport.exit_code:type_name -> sialki.cinema.v1.GateExitCode
-	7,  // 4: sialki.cinema.v1.GateReport.checks:type_name -> sialki.cinema.v1.GateViolation
-	6,  // 5: sialki.cinema.v1.BlindPacket.seat_token:type_name -> sialki.cinema.v1.SeatTokenClaims
+	12, // 4: sialki.cinema.v1.GateReport.checks:type_name -> sialki.cinema.v1.GateViolation
+	11, // 5: sialki.cinema.v1.BlindPacket.seat_token:type_name -> sialki.cinema.v1.SeatTokenClaims
 	4,  // 6: sialki.cinema.v1.SubmitDraftRequest.format:type_name -> sialki.cinema.v1.DraftFormat
 	1,  // 7: sialki.cinema.v1.SubmitDraftRequest.privacy_mode:type_name -> sialki.cinema.v1.PrivacyMode
-	8,  // 8: sialki.cinema.v1.SubmitDraftResponse.gate_report:type_name -> sialki.cinema.v1.GateReport
-	9,  // 9: sialki.cinema.v1.SubmitBlindReviewRequest.packet:type_name -> sialki.cinema.v1.BlindPacket
+	13, // 8: sialki.cinema.v1.SubmitDraftResponse.gate_report:type_name -> sialki.cinema.v1.GateReport
+	14, // 9: sialki.cinema.v1.SubmitBlindReviewRequest.packet:type_name -> sialki.cinema.v1.BlindPacket
 	5,  // 10: sialki.cinema.v1.ExportRequest.format:type_name -> sialki.cinema.v1.ExportFormat
 	1,  // 11: sialki.cinema.v1.ExportRequest.privacy_mode:type_name -> sialki.cinema.v1.PrivacyMode
-	8,  // 12: sialki.cinema.v1.RunGatesResponse.gate_report:type_name -> sialki.cinema.v1.GateReport
+	13, // 12: sialki.cinema.v1.RunGatesResponse.gate_report:type_name -> sialki.cinema.v1.GateReport
 	0,  // 13: sialki.cinema.v1.IssueSeatTokenRequest.seat_role:type_name -> sialki.cinema.v1.SeatRole
 	1,  // 14: sialki.cinema.v1.IssueSeatTokenRequest.privacy_mode:type_name -> sialki.cinema.v1.PrivacyMode
-	6,  // 15: sialki.cinema.v1.IssueSeatTokenResponse.claims:type_name -> sialki.cinema.v1.SeatTokenClaims
-	23, // 16: sialki.cinema.v1.QueryLedgerResponse.hits:type_name -> sialki.cinema.v1.LedgerHit
-	6,  // 17: sialki.cinema.v1.KernelRequest.seat_token:type_name -> sialki.cinema.v1.SeatTokenClaims
-	31, // 18: sialki.cinema.v1.KernelRequest.project_init:type_name -> sialki.cinema.v1.ProjectInitRequest
-	33, // 19: sialki.cinema.v1.KernelRequest.mode_list:type_name -> sialki.cinema.v1.ModeListRequest
-	22, // 20: sialki.cinema.v1.KernelRequest.canon_query:type_name -> sialki.cinema.v1.QueryLedgerRequest
-	35, // 21: sialki.cinema.v1.KernelRequest.packet_mint:type_name -> sialki.cinema.v1.PacketMintRequest
-	37, // 22: sialki.cinema.v1.KernelRequest.packet_read:type_name -> sialki.cinema.v1.PacketReadRequest
-	10, // 23: sialki.cinema.v1.KernelRequest.draft_submit:type_name -> sialki.cinema.v1.SubmitDraftRequest
-	42, // 24: sialki.cinema.v1.KernelRequest.gate_validate:type_name -> sialki.cinema.v1.GateValidateRequest
-	43, // 25: sialki.cinema.v1.KernelRequest.ledger_check:type_name -> sialki.cinema.v1.LedgerCheckRequest
-	45, // 26: sialki.cinema.v1.KernelRequest.blind_review_submit:type_name -> sialki.cinema.v1.BlindFindingRequest
-	14, // 27: sialki.cinema.v1.KernelRequest.export_interchange:type_name -> sialki.cinema.v1.ExportRequest
-	46, // 28: sialki.cinema.v1.KernelRequest.provenance_export:type_name -> sialki.cinema.v1.ProvenanceExportRequest
-	48, // 29: sialki.cinema.v1.KernelRequest.session_close:type_name -> sialki.cinema.v1.SessionCloseRequest
-	50, // 30: sialki.cinema.v1.KernelRequest.seat_issue:type_name -> sialki.cinema.v1.SeatIssueRequest
-	51, // 31: sialki.cinema.v1.KernelRequest.seat_revoke:type_name -> sialki.cinema.v1.SeatRevokeRequest
-	53, // 32: sialki.cinema.v1.KernelRequest.ping:type_name -> sialki.cinema.v1.PingRequest
-	30, // 33: sialki.cinema.v1.KernelResponse.error:type_name -> sialki.cinema.v1.KernelError
-	32, // 34: sialki.cinema.v1.KernelResponse.project_init:type_name -> sialki.cinema.v1.ProjectInitResult
-	34, // 35: sialki.cinema.v1.KernelResponse.mode_list:type_name -> sialki.cinema.v1.ModeListResult
-	24, // 36: sialki.cinema.v1.KernelResponse.canon_query:type_name -> sialki.cinema.v1.QueryLedgerResponse
-	36, // 37: sialki.cinema.v1.KernelResponse.packet_mint:type_name -> sialki.cinema.v1.PacketMintResult
-	38, // 38: sialki.cinema.v1.KernelResponse.packet_read:type_name -> sialki.cinema.v1.PacketReadResult
-	11, // 39: sialki.cinema.v1.KernelResponse.draft_submit:type_name -> sialki.cinema.v1.SubmitDraftResponse
-	17, // 40: sialki.cinema.v1.KernelResponse.gate_validate:type_name -> sialki.cinema.v1.RunGatesResponse
-	44, // 41: sialki.cinema.v1.KernelResponse.ledger_check:type_name -> sialki.cinema.v1.LedgerCheckResult
-	13, // 42: sialki.cinema.v1.KernelResponse.blind_review_submit:type_name -> sialki.cinema.v1.SubmitBlindReviewResponse
-	15, // 43: sialki.cinema.v1.KernelResponse.export_interchange:type_name -> sialki.cinema.v1.ExportResponse
-	47, // 44: sialki.cinema.v1.KernelResponse.provenance_export:type_name -> sialki.cinema.v1.ProvenanceExportResult
-	49, // 45: sialki.cinema.v1.KernelResponse.session_close:type_name -> sialki.cinema.v1.SessionCloseResult
-	19, // 46: sialki.cinema.v1.KernelResponse.seat_issue:type_name -> sialki.cinema.v1.IssueSeatTokenResponse
-	52, // 47: sialki.cinema.v1.KernelResponse.seat_revoke:type_name -> sialki.cinema.v1.SeatRevokeResult
-	54, // 48: sialki.cinema.v1.KernelResponse.ping:type_name -> sialki.cinema.v1.PingResult
+	11, // 15: sialki.cinema.v1.IssueSeatTokenResponse.claims:type_name -> sialki.cinema.v1.SeatTokenClaims
+	28, // 16: sialki.cinema.v1.QueryLedgerResponse.hits:type_name -> sialki.cinema.v1.LedgerHit
+	11, // 17: sialki.cinema.v1.KernelRequest.seat_token:type_name -> sialki.cinema.v1.SeatTokenClaims
+	36, // 18: sialki.cinema.v1.KernelRequest.project_init:type_name -> sialki.cinema.v1.ProjectInitRequest
+	38, // 19: sialki.cinema.v1.KernelRequest.mode_list:type_name -> sialki.cinema.v1.ModeListRequest
+	27, // 20: sialki.cinema.v1.KernelRequest.canon_query:type_name -> sialki.cinema.v1.QueryLedgerRequest
+	40, // 21: sialki.cinema.v1.KernelRequest.packet_mint:type_name -> sialki.cinema.v1.PacketMintRequest
+	42, // 22: sialki.cinema.v1.KernelRequest.packet_read:type_name -> sialki.cinema.v1.PacketReadRequest
+	15, // 23: sialki.cinema.v1.KernelRequest.draft_submit:type_name -> sialki.cinema.v1.SubmitDraftRequest
+	47, // 24: sialki.cinema.v1.KernelRequest.gate_validate:type_name -> sialki.cinema.v1.GateValidateRequest
+	48, // 25: sialki.cinema.v1.KernelRequest.ledger_check:type_name -> sialki.cinema.v1.LedgerCheckRequest
+	50, // 26: sialki.cinema.v1.KernelRequest.blind_review_submit:type_name -> sialki.cinema.v1.BlindFindingRequest
+	19, // 27: sialki.cinema.v1.KernelRequest.export_interchange:type_name -> sialki.cinema.v1.ExportRequest
+	51, // 28: sialki.cinema.v1.KernelRequest.provenance_export:type_name -> sialki.cinema.v1.ProvenanceExportRequest
+	53, // 29: sialki.cinema.v1.KernelRequest.session_close:type_name -> sialki.cinema.v1.SessionCloseRequest
+	55, // 30: sialki.cinema.v1.KernelRequest.seat_issue:type_name -> sialki.cinema.v1.SeatIssueRequest
+	56, // 31: sialki.cinema.v1.KernelRequest.seat_revoke:type_name -> sialki.cinema.v1.SeatRevokeRequest
+	58, // 32: sialki.cinema.v1.KernelRequest.ping:type_name -> sialki.cinema.v1.PingRequest
+	35, // 33: sialki.cinema.v1.KernelResponse.error:type_name -> sialki.cinema.v1.KernelError
+	37, // 34: sialki.cinema.v1.KernelResponse.project_init:type_name -> sialki.cinema.v1.ProjectInitResult
+	39, // 35: sialki.cinema.v1.KernelResponse.mode_list:type_name -> sialki.cinema.v1.ModeListResult
+	29, // 36: sialki.cinema.v1.KernelResponse.canon_query:type_name -> sialki.cinema.v1.QueryLedgerResponse
+	41, // 37: sialki.cinema.v1.KernelResponse.packet_mint:type_name -> sialki.cinema.v1.PacketMintResult
+	43, // 38: sialki.cinema.v1.KernelResponse.packet_read:type_name -> sialki.cinema.v1.PacketReadResult
+	16, // 39: sialki.cinema.v1.KernelResponse.draft_submit:type_name -> sialki.cinema.v1.SubmitDraftResponse
+	22, // 40: sialki.cinema.v1.KernelResponse.gate_validate:type_name -> sialki.cinema.v1.RunGatesResponse
+	49, // 41: sialki.cinema.v1.KernelResponse.ledger_check:type_name -> sialki.cinema.v1.LedgerCheckResult
+	18, // 42: sialki.cinema.v1.KernelResponse.blind_review_submit:type_name -> sialki.cinema.v1.SubmitBlindReviewResponse
+	20, // 43: sialki.cinema.v1.KernelResponse.export_interchange:type_name -> sialki.cinema.v1.ExportResponse
+	52, // 44: sialki.cinema.v1.KernelResponse.provenance_export:type_name -> sialki.cinema.v1.ProvenanceExportResult
+	54, // 45: sialki.cinema.v1.KernelResponse.session_close:type_name -> sialki.cinema.v1.SessionCloseResult
+	24, // 46: sialki.cinema.v1.KernelResponse.seat_issue:type_name -> sialki.cinema.v1.IssueSeatTokenResponse
+	57, // 47: sialki.cinema.v1.KernelResponse.seat_revoke:type_name -> sialki.cinema.v1.SeatRevokeResult
+	59, // 48: sialki.cinema.v1.KernelResponse.ping:type_name -> sialki.cinema.v1.PingResult
 	1,  // 49: sialki.cinema.v1.ProjectInitRequest.privacy_mode:type_name -> sialki.cinema.v1.PrivacyMode
 	1,  // 50: sialki.cinema.v1.ProjectInitResult.privacy_mode:type_name -> sialki.cinema.v1.PrivacyMode
 	1,  // 51: sialki.cinema.v1.ModeListResult.modes:type_name -> sialki.cinema.v1.PrivacyMode
-	39, // 52: sialki.cinema.v1.PacketReadResult.delivery:type_name -> sialki.cinema.v1.PacketDeliveryReceipt
-	39, // 53: sialki.cinema.v1.HostConfinementClaims.delivery:type_name -> sialki.cinema.v1.PacketDeliveryReceipt
-	40, // 54: sialki.cinema.v1.HostConfinementAttestation.claims:type_name -> sialki.cinema.v1.HostConfinementClaims
-	8,  // 55: sialki.cinema.v1.LedgerCheckResult.gate_report:type_name -> sialki.cinema.v1.GateReport
-	41, // 56: sialki.cinema.v1.BlindFindingRequest.attestation:type_name -> sialki.cinema.v1.HostConfinementAttestation
+	44, // 52: sialki.cinema.v1.PacketReadResult.delivery:type_name -> sialki.cinema.v1.PacketDeliveryReceipt
+	44, // 53: sialki.cinema.v1.HostConfinementClaims.delivery:type_name -> sialki.cinema.v1.PacketDeliveryReceipt
+	45, // 54: sialki.cinema.v1.HostConfinementAttestation.claims:type_name -> sialki.cinema.v1.HostConfinementClaims
+	13, // 55: sialki.cinema.v1.LedgerCheckResult.gate_report:type_name -> sialki.cinema.v1.GateReport
+	46, // 56: sialki.cinema.v1.BlindFindingRequest.attestation:type_name -> sialki.cinema.v1.HostConfinementAttestation
 	0,  // 57: sialki.cinema.v1.SeatIssueRequest.seat_role:type_name -> sialki.cinema.v1.SeatRole
-	60, // 58: sialki.cinema.v1.StudioDocument.titles:type_name -> sialki.cinema.v1.StudioDocument.TitlesEntry
-	56, // 59: sialki.cinema.v1.StudioDocument.blocks:type_name -> sialki.cinema.v1.StudioBlock
+	79, // 58: sialki.cinema.v1.StudioDocument.titles:type_name -> sialki.cinema.v1.StudioDocument.TitlesEntry
+	61, // 59: sialki.cinema.v1.StudioDocument.blocks:type_name -> sialki.cinema.v1.StudioBlock
 	1,  // 60: sialki.cinema.v1.StudioDocument.privacy:type_name -> sialki.cinema.v1.PrivacyMode
-	55, // 61: sialki.cinema.v1.StudioRequest.points:type_name -> sialki.cinema.v1.StudioPoint
-	57, // 62: sialki.cinema.v1.StudioResponse.document:type_name -> sialki.cinema.v1.StudioDocument
-	8,  // 63: sialki.cinema.v1.StudioResponse.report:type_name -> sialki.cinema.v1.GateReport
-	55, // 64: sialki.cinema.v1.StudioResponse.points:type_name -> sialki.cinema.v1.StudioPoint
-	30, // 65: sialki.cinema.v1.StudioResponse.error:type_name -> sialki.cinema.v1.KernelError
-	10, // 66: sialki.cinema.v1.KernelService.SubmitDraft:input_type -> sialki.cinema.v1.SubmitDraftRequest
-	12, // 67: sialki.cinema.v1.KernelService.SubmitBlindReview:input_type -> sialki.cinema.v1.SubmitBlindReviewRequest
-	14, // 68: sialki.cinema.v1.KernelService.Export:input_type -> sialki.cinema.v1.ExportRequest
-	16, // 69: sialki.cinema.v1.KernelService.RunGates:input_type -> sialki.cinema.v1.RunGatesRequest
-	18, // 70: sialki.cinema.v1.KernelService.IssueSeatToken:input_type -> sialki.cinema.v1.IssueSeatTokenRequest
-	20, // 71: sialki.cinema.v1.KernelService.AppendJournal:input_type -> sialki.cinema.v1.AppendJournalRequest
-	22, // 72: sialki.cinema.v1.KernelService.QueryLedger:input_type -> sialki.cinema.v1.QueryLedgerRequest
-	28, // 73: sialki.cinema.v1.KernelService.Kernel:input_type -> sialki.cinema.v1.KernelRequest
-	11, // 74: sialki.cinema.v1.KernelService.SubmitDraft:output_type -> sialki.cinema.v1.SubmitDraftResponse
-	13, // 75: sialki.cinema.v1.KernelService.SubmitBlindReview:output_type -> sialki.cinema.v1.SubmitBlindReviewResponse
-	15, // 76: sialki.cinema.v1.KernelService.Export:output_type -> sialki.cinema.v1.ExportResponse
-	17, // 77: sialki.cinema.v1.KernelService.RunGates:output_type -> sialki.cinema.v1.RunGatesResponse
-	19, // 78: sialki.cinema.v1.KernelService.IssueSeatToken:output_type -> sialki.cinema.v1.IssueSeatTokenResponse
-	21, // 79: sialki.cinema.v1.KernelService.AppendJournal:output_type -> sialki.cinema.v1.AppendJournalResponse
-	24, // 80: sialki.cinema.v1.KernelService.QueryLedger:output_type -> sialki.cinema.v1.QueryLedgerResponse
-	29, // 81: sialki.cinema.v1.KernelService.Kernel:output_type -> sialki.cinema.v1.KernelResponse
-	74, // [74:82] is the sub-list for method output_type
-	66, // [66:74] is the sub-list for method input_type
-	66, // [66:66] is the sub-list for extension type_name
-	66, // [66:66] is the sub-list for extension extendee
-	0,  // [0:66] is the sub-list for field type_name
+	60, // 61: sialki.cinema.v1.StudioRequest.points:type_name -> sialki.cinema.v1.StudioPoint
+	62, // 62: sialki.cinema.v1.StudioResponse.document:type_name -> sialki.cinema.v1.StudioDocument
+	13, // 63: sialki.cinema.v1.StudioResponse.report:type_name -> sialki.cinema.v1.GateReport
+	60, // 64: sialki.cinema.v1.StudioResponse.points:type_name -> sialki.cinema.v1.StudioPoint
+	35, // 65: sialki.cinema.v1.StudioResponse.error:type_name -> sialki.cinema.v1.KernelError
+	7,  // 66: sialki.cinema.v1.ProjectCommitRequest.mutation_kind:type_name -> sialki.cinema.v1.ProjectMutationKind
+	63, // 67: sialki.cinema.v1.ProjectCommitRequest.studio:type_name -> sialki.cinema.v1.StudioRequest
+	73, // 68: sialki.cinema.v1.ProjectDraftClearRequest.covered_by:type_name -> sialki.cinema.v1.ProjectDurableReceipt
+	10, // 69: sialki.cinema.v1.ProjectRecovery.kind:type_name -> sialki.cinema.v1.ProjectRecoveryKind
+	9,  // 70: sialki.cinema.v1.ProjectFailure.kind:type_name -> sialki.cinema.v1.ProjectFailureKind
+	6,  // 71: sialki.cinema.v1.ProjectRequest.operation_kind:type_name -> sialki.cinema.v1.ProjectOperationKind
+	65, // 72: sialki.cinema.v1.ProjectRequest.create:type_name -> sialki.cinema.v1.ProjectCreateRequest
+	66, // 73: sialki.cinema.v1.ProjectRequest.open:type_name -> sialki.cinema.v1.ProjectOpenRequest
+	67, // 74: sialki.cinema.v1.ProjectRequest.close:type_name -> sialki.cinema.v1.ProjectCloseRequest
+	68, // 75: sialki.cinema.v1.ProjectRequest.reconcile:type_name -> sialki.cinema.v1.ProjectReconcileRequest
+	69, // 76: sialki.cinema.v1.ProjectRequest.commit:type_name -> sialki.cinema.v1.ProjectCommitRequest
+	70, // 77: sialki.cinema.v1.ProjectRequest.draft_save:type_name -> sialki.cinema.v1.ProjectDraftSaveRequest
+	71, // 78: sialki.cinema.v1.ProjectRequest.draft_clear:type_name -> sialki.cinema.v1.ProjectDraftClearRequest
+	72, // 79: sialki.cinema.v1.ProjectRequest.recover:type_name -> sialki.cinema.v1.ProjectRecoverRequest
+	8,  // 80: sialki.cinema.v1.ProjectResponse.status:type_name -> sialki.cinema.v1.ProjectStatus
+	73, // 81: sialki.cinema.v1.ProjectResponse.durable_receipt:type_name -> sialki.cinema.v1.ProjectDurableReceipt
+	74, // 82: sialki.cinema.v1.ProjectResponse.draft_receipt:type_name -> sialki.cinema.v1.ProjectDraftReceipt
+	75, // 83: sialki.cinema.v1.ProjectResponse.recovery:type_name -> sialki.cinema.v1.ProjectRecovery
+	76, // 84: sialki.cinema.v1.ProjectResponse.failure:type_name -> sialki.cinema.v1.ProjectFailure
+	62, // 85: sialki.cinema.v1.ProjectResponse.document:type_name -> sialki.cinema.v1.StudioDocument
+	70, // 86: sialki.cinema.v1.ProjectResponse.recovered_drafts:type_name -> sialki.cinema.v1.ProjectDraftSaveRequest
+	15, // 87: sialki.cinema.v1.KernelService.SubmitDraft:input_type -> sialki.cinema.v1.SubmitDraftRequest
+	17, // 88: sialki.cinema.v1.KernelService.SubmitBlindReview:input_type -> sialki.cinema.v1.SubmitBlindReviewRequest
+	19, // 89: sialki.cinema.v1.KernelService.Export:input_type -> sialki.cinema.v1.ExportRequest
+	21, // 90: sialki.cinema.v1.KernelService.RunGates:input_type -> sialki.cinema.v1.RunGatesRequest
+	23, // 91: sialki.cinema.v1.KernelService.IssueSeatToken:input_type -> sialki.cinema.v1.IssueSeatTokenRequest
+	25, // 92: sialki.cinema.v1.KernelService.AppendJournal:input_type -> sialki.cinema.v1.AppendJournalRequest
+	27, // 93: sialki.cinema.v1.KernelService.QueryLedger:input_type -> sialki.cinema.v1.QueryLedgerRequest
+	33, // 94: sialki.cinema.v1.KernelService.Kernel:input_type -> sialki.cinema.v1.KernelRequest
+	16, // 95: sialki.cinema.v1.KernelService.SubmitDraft:output_type -> sialki.cinema.v1.SubmitDraftResponse
+	18, // 96: sialki.cinema.v1.KernelService.SubmitBlindReview:output_type -> sialki.cinema.v1.SubmitBlindReviewResponse
+	20, // 97: sialki.cinema.v1.KernelService.Export:output_type -> sialki.cinema.v1.ExportResponse
+	22, // 98: sialki.cinema.v1.KernelService.RunGates:output_type -> sialki.cinema.v1.RunGatesResponse
+	24, // 99: sialki.cinema.v1.KernelService.IssueSeatToken:output_type -> sialki.cinema.v1.IssueSeatTokenResponse
+	26, // 100: sialki.cinema.v1.KernelService.AppendJournal:output_type -> sialki.cinema.v1.AppendJournalResponse
+	29, // 101: sialki.cinema.v1.KernelService.QueryLedger:output_type -> sialki.cinema.v1.QueryLedgerResponse
+	34, // 102: sialki.cinema.v1.KernelService.Kernel:output_type -> sialki.cinema.v1.KernelResponse
+	95, // [95:103] is the sub-list for method output_type
+	87, // [87:95] is the sub-list for method input_type
+	87, // [87:87] is the sub-list for extension type_name
+	87, // [87:87] is the sub-list for extension extendee
+	0,  // [0:87] is the sub-list for field type_name
 }
 
 func init() { file_sialki_cinema_v1_cinema_proto_init() }
@@ -4816,13 +6328,27 @@ func file_sialki_cinema_v1_cinema_proto_init() {
 		(*KernelResponse_SeatRevoke)(nil),
 		(*KernelResponse_Ping)(nil),
 	}
+	file_sialki_cinema_v1_cinema_proto_msgTypes[59].OneofWrappers = []any{}
+	file_sialki_cinema_v1_cinema_proto_msgTypes[62].OneofWrappers = []any{}
+	file_sialki_cinema_v1_cinema_proto_msgTypes[63].OneofWrappers = []any{}
+	file_sialki_cinema_v1_cinema_proto_msgTypes[66].OneofWrappers = []any{
+		(*ProjectRequest_Create)(nil),
+		(*ProjectRequest_Open)(nil),
+		(*ProjectRequest_Close)(nil),
+		(*ProjectRequest_Reconcile)(nil),
+		(*ProjectRequest_Commit)(nil),
+		(*ProjectRequest_DraftSave)(nil),
+		(*ProjectRequest_DraftClear)(nil),
+		(*ProjectRequest_Recover)(nil),
+	}
+	file_sialki_cinema_v1_cinema_proto_msgTypes[67].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_sialki_cinema_v1_cinema_proto_rawDesc), len(file_sialki_cinema_v1_cinema_proto_rawDesc)),
-			NumEnums:      6,
-			NumMessages:   55,
+			NumEnums:      11,
+			NumMessages:   69,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
