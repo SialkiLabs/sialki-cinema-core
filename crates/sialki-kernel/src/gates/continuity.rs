@@ -8,7 +8,7 @@ use crate::gates::ranges::{
     as_rule, closed_bible, ev, finding, finish, resolve_bible_bounded, scene_positions,
 };
 use crate::gates::report::{Finding, Status};
-use crate::gates::rights::{check_rights_clearance_in_graph, RightsRequest};
+use crate::gates::rights::RightsRequest;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -102,14 +102,7 @@ pub(super) fn check_anchor_bounded(
             vec![],
         )];
     };
-    as_rule(
-        rule,
-        state
-            .with_revocation_closure(context, |closure, charge| {
-                check_rights_clearance_in_graph(right, &request, context, closure, charge)
-            })
-            .unwrap_or_else(|limit| vec![limit]),
-    )
+    as_rule(rule, state.rights(Some(right), &request, context))
 }
 
 pub fn check_continuity(bible: Option<&Value>, context: Option<&DecisionContext>) -> Vec<Finding> {

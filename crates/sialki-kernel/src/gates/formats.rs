@@ -1,6 +1,7 @@
 //! Clean room I-15 discriminated format truth.
 
 use super::evaluation::Evaluation;
+use super::ranges::SpanScope;
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
@@ -252,6 +253,15 @@ pub(super) fn format_truth_bounded(
     context: Option<&DecisionContext>,
     work: &mut Evaluation,
 ) -> Vec<Finding> {
+    format_truth_scoped(bible, context, work, None)
+}
+
+pub(super) fn format_truth_scoped(
+    bible: Option<&Value>,
+    context: Option<&DecisionContext>,
+    work: &mut Evaluation,
+    bible_key: Option<&[String]>,
+) -> Vec<Finding> {
     if bible.is_some_and(|value| !work.meter(value)) {
         return work.limit("I-15");
     }
@@ -262,6 +272,7 @@ pub(super) fn format_truth_bounded(
         return errors;
     }
     let bible = bible.unwrap();
+    let mut spans = SpanScope::with_revision(bible, bible_key);
     let mut findings: Vec<Finding> = Vec::new();
     let actual = resolve_bible_bounded(bible, context, work);
     let subject = actual.as_ref().and_then(revision_pointer);
@@ -323,7 +334,7 @@ pub(super) fn format_truth_bounded(
                 ));
             }
             for identity in support.union(&contradict) {
-                findings.extend(source_bounded(work, identity, bible, context, rule));
+                findings.extend(source_bounded(work, identity, &mut spans, context, rule));
             }
             if support.iter().any(|identity| {
                 evidence_rows
@@ -525,7 +536,7 @@ pub(super) fn format_truth_bounded(
             let mut refs: Vec<String> = work.ids(&row["evidence_refs"]).into_iter().collect();
             refs.extend(work.ids(&participant["transcript_evidence_ids"]));
             for reference in refs {
-                findings.extend(source_bounded(work, &reference, bible, context, rule));
+                findings.extend(source_bounded(work, &reference, &mut spans, context, rule));
             }
             match context {
                 None => findings.push(finding(
@@ -606,7 +617,7 @@ pub(super) fn format_truth_bounded(
                 ));
             }
             for reference in work.ids(&row["source_evidence_ids"]) {
-                findings.extend(source_bounded(work, &reference, bible, context, rule));
+                findings.extend(source_bounded(work, &reference, &mut spans, context, rule));
             }
             findings.push(finding(rule, Status::Blocked, "Transcript edit meaning needs typed source-segment/edit crosswalk; AV text/timecode alone cannot prove preservation", vec![str_of(row, "cue_id")]));
         }
@@ -929,7 +940,7 @@ pub(super) fn format_truth_bounded(
         }
         for claim in array(commercial, "claims") {
             for identity in work.ids(&claim["evidence_ids"]) {
-                findings.extend(source_bounded(work, &identity, bible, context, rule));
+                findings.extend(source_bounded(work, &identity, &mut spans, context, rule));
             }
             findings.extend(gate(
                 work,

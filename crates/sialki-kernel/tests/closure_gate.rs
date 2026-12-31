@@ -110,3 +110,67 @@ fn tombstones_apply_only_at_the_snapshot_and_to_their_authority() {
         }
     }
 }
+
+fn nested_rights(voice: bool, future: bool) -> serde_json::Value {
+    let (key, approval, kind, subject) = if voice {
+        ("build", "APR-VOICE", "voice",json!("$build"))
+    } else {
+        ("anchor", "APR-CLEAR", "original_authorship",json!("$anchor"))
+    };
+    let mut d = suspension(approval, future);
+    d[key] = json!({});
+    d["overrides"][key]["rights_refs"] = json!(["RGT-01"]);
+    let mut gate = common::approval_record(approval, "rights_consent_clearance", &subject, &["rights_use"]);
+    gate["scope"]["artifact_ids"] = json!([format!("ART-{}", key.to_uppercase())]);
+    d["records"]["clear"] = gate;
+    let mut auth = d["records"]["auth"].clone();
+    auth["subject"] = subject.clone();
+    auth["evidence_id"] = json!("EVD-AUTH");
+    d["records"]["proof"] = auth;
+    let mut right = common::right_record("RGT-01", kind, &subject);
+    if voice {
+        d["context"]["requested_medium"] = json!("audio");
+        right["consent_status"] = json!("VERIFIED_ACTIVE");
+        right["scope"]["media"] = json!(["audio"]);
+        d["consent"] = right.clone();
+        let mut profile = d["records"]["profile"].clone();
+        profile["subject"] = subject;
+        profile["evidence_id"] = json!("EVD-MEDIA");
+        d["records"]["media"] = profile;
+        d["bible"]["audio_certifications"] = json!([{
+            "record_type":"audio_certification","schema_version":"1.1.0","project_id":"PRJ-TEST",
+            "certification_id":"CRT-01","media_revision":"$build","stem_layout":"STEREO_2_0",
+            "integrated_lufs":-14,"true_peak_dbtp":-1,"voice_build_id":"ART-BUILD",
+            "voice_rights_ref":{"rights_record_id":"RGT-01","right_kind":"voice","record_revision":"$consent"},
+            "delivery_profile_evidence_id":"EVD-MEDIA","status":"PASSED","certified_at":common::WHEN,"certified_by":common::human()
+        }]);
+    } else {
+        d["bible"]["animatic_keyframes"] = json!([{
+            "panel_id":"PNL-01","timecode":{"start_frame":0,"duration":d["bible"]["storyboards"][0]["duration"],"drop_frame":false},
+            "function_tag":"establish","beat":"Entry","framing_lens":"Wide",
+            "subject_anchor":{"anchor_id":"ANC-01","role":"keyframe","revision":"$anchor","rights_record_id":"RGT-01"},
+            "secondary_subject_anchors":[],"depth_layers":{"foreground":"Door","midground":"Sam","background":"Room"},
+            "implied_camera":"Static","light_palette":"Day","emotion_via_object":"Door","motion_as_still":"Step",
+            "caption_label":"Entry","sound":"Steps","production_note":"Test"
+        }]);
+    }
+    d["records"]["right"] = right;
+    d
+}
+
+#[test]
+fn suspended_anchor_clearance_blocks_standalone_closure() {
+    single_rule(&timing(nested_rights(false,false)), "I-16", Status::Blocked, "suspended");
+}
+
+#[test]
+fn suspended_voice_clearance_blocks_standalone_closure() {
+    single_rule(&timing(nested_rights(true,false)), "I-16", Status::Blocked, "suspended");
+}
+
+#[test]
+fn future_nested_suspensions_preserve_closure() {
+    for voice in [false,true] {
+        single_rule(&timing(nested_rights(voice,true)), "I-16", Status::Pass, "verified");
+    }
+}

@@ -33,10 +33,17 @@ pub fn write(root: &Path, trust: &Path, project: &str, draft: &str, value: Value
     };
     for (key, kind, life, refs) in [
         ("script", "script", "LOCKED", json!(["APR-LOCK"])),
+        ("anchor", "canon_asset", "DRAFT", json!(["APR-CLEAR"])),
+        ("build", "canon_asset", "DRAFT", json!(["APR-VOICE"])),
+        ("consent", "rights_record", "DRAFT", json!([])),
         ("bible", "production_bible", "DRAFT", json!([])),
         ("card", "budget", "APPROVED", json!(["APR-COST"])),
         ("plan", "schedule", "DRAFT", json!([])),
+        ("extra", "breakdown", "DRAFT", json!([])),
     ] {
+        if key != "script" && data.get(key).is_none() {
+            continue;
+        }
         let mut env = data["envelope"].clone();
         let name = key.to_ascii_uppercase();
         let (path, raw) = if key == "script" {
@@ -45,6 +52,11 @@ pub fn write(root: &Path, trust: &Path, project: &str, draft: &str, value: Value
                 env["content_path"].as_str().unwrap().to_string(),
                 data["source"].as_str().unwrap().as_bytes().to_vec(),
             )
+        } else if key == "build" {
+            env["artifact_id"] = json!("ART-BUILD");
+            env["media_type"] = json!("audio/wav");
+            let wav = b"RIFF(\0\0\0WAVEfmt \x10\0\0\0\x01\0\x02\0\x80\xbb\0\0\0\xee\x02\0\x04\0\x10\0data\x04\0\0\0\0\0\0\0";
+            ("build.wav".to_string(), wav.to_vec())
         } else {
             env["artifact_id"] = json!(format!("ART-{name}"));
             (

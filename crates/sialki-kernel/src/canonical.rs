@@ -1,6 +1,7 @@
 //! RFC 8785 JSON Canonicalization Scheme.
 
-use serde::Deserialize;
+mod ijson;
+pub use ijson::parse_ijson;
 use serde_json::Value;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -10,92 +11,8 @@ pub enum CanonError {
     NestingLimit,
 }
 
-pub fn parse_ijson(text: &str) -> Result<Value, String> {
-    let mut de = serde_json::Deserializer::from_str(text);
-    let value = IjsonValue::deserialize(&mut de).map_err(|e| e.to_string())?;
-    de.end().map_err(|e| e.to_string())?;
-    Ok(value.0)
-}
-
 const SAFE_INT_MAX: i64 = 9007199254740991;
 const MAX_NESTING: u32 = 256;
-
-struct IjsonValue(Value);
-
-impl<'de> serde::Deserialize<'de> for IjsonValue {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        deserializer.deserialize_any(IjsonVisitor).map(IjsonValue)
-    }
-}
-
-struct IjsonVisitor;
-
-impl<'de> serde::de::Visitor<'de> for IjsonVisitor {
-    type Value = Value;
-
-    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        f.write_str("an I-JSON value")
-    }
-
-    fn visit_bool<E: serde::de::Error>(self, v: bool) -> Result<Value, E> {
-        Ok(Value::Bool(v))
-    }
-
-    fn visit_i64<E: serde::de::Error>(self, v: i64) -> Result<Value, E> {
-        if !(-SAFE_INT_MAX..=SAFE_INT_MAX).contains(&v) {
-            return Err(E::custom("Unsafe integer outside IEEE 754 safe range"));
-        }
-        Ok(Value::Number(v.into()))
-    }
-
-    fn visit_u64<E: serde::de::Error>(self, v: u64) -> Result<Value, E> {
-        if v > SAFE_INT_MAX as u64 {
-            return Err(E::custom("Unsafe integer outside IEEE 754 safe range"));
-        }
-        Ok(Value::Number(v.into()))
-    }
-
-    fn visit_f64<E: serde::de::Error>(self, v: f64) -> Result<Value, E> {
-        let n = serde_json::Number::from_f64(v)
-            .ok_or_else(|| E::custom("Non finite number"))?;
-        Ok(Value::Number(n))
-    }
-
-    fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Value, E> {
-        Ok(Value::String(v.to_string()))
-    }
-
-    fn visit_unit<E: serde::de::Error>(self) -> Result<Value, E> {
-        Ok(Value::Null)
-    }
-
-    fn visit_none<E: serde::de::Error>(self) -> Result<Value, E> {
-        Ok(Value::Null)
-    }
-
-    fn visit_some<D: serde::Deserializer<'de>>(self, d: D) -> Result<Value, D::Error> {
-        IjsonValue::deserialize(d).map(|v| v.0)
-    }
-
-    fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Value, A::Error> {
-        let mut items = Vec::new();
-        while let Some(item) = seq.next_element::<IjsonValue>()? {
-            items.push(item.0);
-        }
-        Ok(Value::Array(items))
-    }
-
-    fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<Value, A::Error> {
-        let mut out = serde_json::Map::new();
-        while let Some((key, value)) = map.next_entry::<String, IjsonValue>()? {
-            if out.contains_key(&key) {
-                return Err(serde::de::Error::custom("Duplicate JSON key"));
-            }
-            out.insert(key, value.0);
-        }
-        Ok(Value::Object(out))
-    }
-}
 
 /// ECMAScript Number::toString for a finite f64, per RFC 8785 section 3.2.2.3.
 pub fn serialize_number(v: f64) -> Result<String, CanonError> {

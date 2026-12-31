@@ -852,29 +852,48 @@ approval and evidence lookups. Bible, timing, sidecar and voice helpers use
 the caller's counter. A raw pass covers linear array reads. Repeated source
 and ID lookups charge additional work. I-01 retains its separate 250,000
 node traversal and authentication limit. Narrative reachability and masking
-retain their own limits. Exhaustion of `Evaluation` yields `BLOCKED` with
-process exit 3. A partial revocation closure or invalidation snapshot is
-never published.
+retain their own limits. Each source span and each cache lookup charges the
+same counter. An unbound candidate builds its declared scene set once per
+walk. Bible readiness supplies its resolved Bible revision key to ranges,
+causality and format truth so those walks reuse only a completed set for that
+exact revision. Source paths are indexed once per evaluation. Source line and
+form feed counts are cached by exact script revision. No partial scene, path,
+line or pagination result is published. Exhaustion of `Evaluation` yields
+`BLOCKED` with process exit 3. A partial revocation closure or invalidation
+snapshot is never published.
 
 The snapshot applies journal changes and suspensions through `decision_at`,
 including the boundary, and accounts for issued tombstones. Future reports
 are skipped. Each invocation can build one lazy invalidation snapshot and
 one lazy revocation closure. The standalone gates check the exact script
-lock and bound Bible. Planning also checks the plan and independent rate
-card, including its cost approval. A missing effective authority blocks
-certification. Unrelated stale revisions do not require a whole graph
-verdict. I-03 still checks the entire graph.
+lock and bound Bible. Anchor rights, generation releases, recorded voice
+rights and their attached clearance approvals use the same snapshot. Every
+nested authority checks its exact subject and attached approval IDs for
+effective suspension, staleness, revalidation and tombstones. Planning also
+checks the plan and independent rate card, including its cost approval. A
+missing effective authority blocks certification. Unrelated stale revisions
+do not require a whole graph verdict. I-03 still checks the entire graph.
 
-Indexed and contained JSON share normalization of exact integral numbers.
-The safe range is `[-9007199254740991, 9007199254740991]`. Unsafe integral
-input fails admission. `exact_i64` rejects fractions, nonnumbers and unsafe
-values at extraction. Capacity, quantity, pricing and timing never treat
-failed extraction as zero. Timing uses supplied cadence samples, unique
-generation and output resolution, checked rational arithmetic and explicit
-UTC failures. `PROD-03` requires a kernel `DAY` ID and contiguous chronological
-groups. A malformed day string can receive an isolated schedule diagnosis
-only after checking the rest of the shape. The original ID always determines
-the schedule result.
+Indexed and contained JSON are parsed by a bounded pure Rust parser that
+rejects duplicate keys and classifies each raw number lexeme before any
+floating point conversion. Mathematically integral tokens, including `11.0`
+and exponent forms, materialize directly as safe `i64` values. The safe range
+is `[-9007199254740991, 9007199254740991]`. Unsafe integral input fails
+admission. A nonintegral token must produce a finite `f64` that remains
+nonintegral, so a fraction cannot collapse into an integer through rounding.
+`exact_i64` accepts only safe integer `i64` values from programmatic `Value`
+inputs. Capacity, quantity, pricing and timing never treat failed extraction
+as zero or convert an integral float. Sidecar, ranges and narrative helpers
+use the admitted normalized `content_record_shared` value for contained JSON.
+Raw bytes remain authoritative for SHA-256 content verification and screenplay
+parsing.
+
+Timing uses supplied cadence samples, unique generation and output resolution,
+checked rational arithmetic and explicit UTC failures. `PROD-03` requires a
+kernel `DAY` ID and contiguous chronological groups. Candidate selection
+admits only bodies that pass the full `ProductionPlan` schema and bind to the
+exact script revision. Malformed carriers do not compete with a valid plan.
+With zero valid plans, missing baseline precedence returns `BLOCKED`.
 
 ## MCP Contract With 12 Tools
 

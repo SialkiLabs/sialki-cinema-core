@@ -1684,6 +1684,7 @@ fn live_pass_report(
 
 #[derive(Default)]
 struct VoiceContextOptions {
+    decimal_dimensions: bool,
     wrong_script_id: bool,
     wrong_format_extension: Option<&'static str>,
     altered_script_bytes: bool,
@@ -1916,7 +1917,13 @@ fn write_voice_context(
         ),
     );
 
-    let bible_raw = canonicalize(&bible_body).unwrap().into_bytes();
+    let mut bible_raw = canonicalize(&bible_body).unwrap();
+    if options.decimal_dimensions {
+        let field = r#""dimensions_m":[3,3,3]"#;
+        assert!(bible_raw.contains(field));
+        bible_raw = bible_raw.replace(field, r#""dimensions_m":[3.0,1.5,3]"#);
+    }
+    let bible_raw = bible_raw.into_bytes();
     write_bytes("ART-BIBLE.json", &bible_raw);
     let bible_deps = json!([{"edge": "REFERENCES", "target": visual_ref, "invalidation_policy": "REVALIDATE_REFERENCE"}]);
     let mut bible_env = live_envelope(
@@ -2586,6 +2593,22 @@ fn voice_gate_rejects_wrong_ledger_duplicate_ledgers_and_missing_review() {
         assert_eq!(check.message, expected_message, "{label}: {report:?}");
         assert_no_voice_report_leakage(&report);
     }
+}
+
+#[test]
+fn voice_gate_resolves_locked_bible_with_decimal_dimensions() {
+    let source = service_voice_script();
+    let (fixture, mut service, _session) = setup();
+    let (draft, _) = submit_for_export(&mut service, DraftFormat::Fountain, source.clone());
+    write_voice_context(&fixture, &draft, "fountain", &source, VoiceContextOptions {
+        decimal_dimensions:true, review_wrongs:Some((0,0)), ..Default::default()
+    });
+    let report = validate_gate(&mut service, &draft, "voice-01", None).unwrap();
+    assert_eq!(report.process_exit_code, 0, "{report:?}");
+    assert_eq!(report.checks.len(), 1);
+    assert_eq!(report.checks[0].rule_id, "VOICE-01");
+    assert_eq!(report.checks[0].status, CheckStatus::Pass as i32);
+    assert_no_voice_report_leakage(&report);
 }
 
 #[test]

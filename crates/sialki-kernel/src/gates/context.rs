@@ -151,8 +151,7 @@ fn json_object(raw: &[u8]) -> Result<Value, String> {
             decodes.push(sha256_bytes(raw));
         }
     });
-    let mut value = parse_ijson(text)?;
-    normalize_integers(&mut value).map_err(|_| "Unsafe integral number".to_string())?;
+    let value = parse_ijson(text)?;
     if !value.is_object() {
         return Err("Indexed records must be JSON objects".to_string());
     }
@@ -175,26 +174,7 @@ fn cached_contained_json<'a>(
 
 pub(super) fn exact_i64(value: &Value) -> Option<i64> {
     const LIMIT: i64 = 9_007_199_254_740_991;
-    if let Some(i) = value.as_i64() {
-        return (-LIMIT..=LIMIT).contains(&i).then_some(i);
-    }
-    let f = value.as_f64()?;
-    (f.is_finite() && f.fract() == 0.0 && f.abs() <= LIMIT as f64).then_some(f as i64)
-}
-
-fn normalize_integers(value: &mut Value) -> Result<(), AdmitError> {
-    match value {
-        Value::Number(number) if number.is_f64() => {
-            let float = number.as_f64().ok_or(AdmitError::Invalid)?;
-            if float.fract() == 0.0 {
-                *value = exact_i64(value).ok_or(AdmitError::Invalid)?.into();
-            }
-        }
-        Value::Array(values) => values.iter_mut().try_for_each(normalize_integers)?,
-        Value::Object(fields) => fields.values_mut().try_for_each(normalize_integers)?,
-        _ => {}
-    }
-    Ok(())
+    value.as_i64().filter(|i| (-LIMIT..=LIMIT).contains(i))
 }
 
 #[derive(Debug, Clone)]
@@ -806,10 +786,27 @@ mod tests {
     }
 
     #[test]
+    fn raw_numbers_are_classified_before_rounding() {
+        let decode = |token: &str| json_object(format!(r#"{{"move_min":{token}}}"#).as_bytes());
+        for token in ["10.0000000000000001", "-10.0000000000000001", "1e20",
+            "9007199254740992.0", "1e-9999", "1e999999999999999999999", "90071992547409911e-1"] {
+            assert!(decode(token).is_err(), "{token}");
+        }
+        for token in ["11", "11.0", "11.000", "1.1e1", "1100e-2", "0.011E+3"] {
+            assert_eq!(decode(token).unwrap(), json!({"move_min":11}));
+        }
+        assert_eq!(decode("-0.0").unwrap()["move_min"].as_i64(), Some(0));
+        assert_eq!(decode("900719925474099100e-2").unwrap()["move_min"].as_i64(), Some(9_007_199_254_740_991));
+        let value = json_object(br#"{"dimensions_m":[1.5],"label":"10.0000000000000001"}"#).unwrap();
+        assert_eq!(value["dimensions_m"][0], json!(1.5));
+        assert_eq!(exact_i64(&value["dimensions_m"][0]), None);
+    }
+
+    #[test]
     fn exact_integer_boundaries_reject_fractional_and_unsafe_values() {
         for n in [-9_007_199_254_740_991i64, -11, 0, 11, 9_007_199_254_740_991] {
             assert_eq!(exact_i64(&json!(n)), Some(n));
-            assert_eq!(exact_i64(&json!(n as f64)), Some(n));
+            assert_eq!(exact_i64(&json!(n as f64)), None);
         }
         for n in [
             json!(9_007_199_254_740_992i64),

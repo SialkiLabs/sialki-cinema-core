@@ -1,6 +1,7 @@
 //! I-12 scoped chronology, prior state closure and noninvented source claims.
 
 use super::evaluation::Evaluation;
+use super::ranges::SpanScope;
 use crate::gates::context::DecisionContext;
 use crate::gates::identity::revision_pointer;
 use crate::gates::ranges::{
@@ -25,16 +26,23 @@ pub fn check_source_evidence(
     context: Option<&DecisionContext>,
     rule: &str,
 ) -> Vec<Finding> {
-    source_bounded(&mut Evaluation::new(), identity, bible, context, rule)
+    source_bounded(
+        &mut Evaluation::new(),
+        identity,
+        &mut SpanScope::new(bible),
+        context,
+        rule,
+    )
 }
 
 pub(super) fn source_bounded(
     work: &mut Evaluation,
     identity: &str,
-    bible: &Value,
+    spans: &mut SpanScope<'_>,
     context: Option<&DecisionContext>,
     rule: &str,
 ) -> Vec<Finding> {
+    let bible = spans.bible;
     let empty = Vec::new();
     let documentary = &bible["documentary"];
     if !work.reserve(documentary["evidence"].as_array().map_or(0, Vec::len)) {
@@ -124,7 +132,7 @@ pub(super) fn source_bounded(
             ev(&[identity]),
         )];
     }
-    let mut findings = span_bounded(&row["span"], bible, Some(context), rule, work);
+    let mut findings = span_bounded(&row["span"], spans, Some(context), rule, work);
     let right = context.record_ref(str_of(&row["rights_record_id"]));
     if let Some(right) = &right {
         if right.get("subject") != Some(source_revision) {
@@ -165,6 +173,15 @@ pub(super) fn causality_bounded(
     context: Option<&DecisionContext>,
     work: &mut Evaluation,
 ) -> Vec<Finding> {
+    causality_scoped(bible, context, work, None)
+}
+
+pub(super) fn causality_scoped(
+    bible: Option<&Value>,
+    context: Option<&DecisionContext>,
+    work: &mut Evaluation,
+    bible_key: Option<&[String]>,
+) -> Vec<Finding> {
     if bible.is_some_and(|value| !work.meter(value)) {
         return work.limit("I-12");
     }
@@ -175,6 +192,7 @@ pub(super) fn causality_bounded(
         return errors;
     }
     let bible = bible.unwrap();
+    let mut spans = SpanScope::with_revision(bible, bible_key);
     let empty = Vec::new();
     let (positions, position_findings) = scene_positions(bible);
     let mut findings = as_rule(rule, position_findings);
@@ -255,7 +273,13 @@ pub(super) fn causality_bounded(
         adjacency.get_mut(&source).unwrap().push(target.clone());
         *degree.get_mut(&target).unwrap() += 1;
         for identity in edge["evidence_ids"].as_array().unwrap_or(&empty) {
-            findings.extend(source_bounded(work, str_of(identity), bible, context, rule));
+            findings.extend(source_bounded(
+                work,
+                str_of(identity),
+                &mut spans,
+                context,
+                rule,
+            ));
         }
     }
     let mut ready: VecDeque<String> = degree
@@ -329,7 +353,13 @@ pub(super) fn causality_bounded(
                     ));
                 }
                 for identity in evidence_ids {
-                    findings.extend(source_bounded(work, str_of(identity), bible, context, rule));
+                    findings.extend(source_bounded(
+                        work,
+                        str_of(identity),
+                        &mut spans,
+                        context,
+                        rule,
+                    ));
                 }
             }
             if str_of(&bible["format"]).starts_with("documentary_")
@@ -440,7 +470,13 @@ pub(super) fn causality_bounded(
                 ));
             }
             for identity in transition["evidence_ids"].as_array().unwrap_or(&empty) {
-                findings.extend(source_bounded(work, str_of(identity), bible, context, rule));
+                findings.extend(source_bounded(
+                    work,
+                    str_of(identity),
+                    &mut spans,
+                    context,
+                    rule,
+                ));
             }
             state.insert(key, after.to_string());
         }
@@ -467,7 +503,13 @@ pub(super) fn causality_bounded(
                 ));
             }
             for identity in evidence_ids {
-                findings.extend(source_bounded(work, str_of(identity), bible, context, rule));
+                findings.extend(source_bounded(
+                    work,
+                    str_of(identity),
+                    &mut spans,
+                    context,
+                    rule,
+                ));
             }
         }
     }

@@ -8,7 +8,8 @@
 
 use super::context::exact_i64;
 use super::evaluation::Evaluation;
-use crate::canonical::{canonicalize, parse_ijson};
+use crate::canonical::canonicalize;
+use std::sync::Arc;
 use crate::gates::bible::bible_readiness_bounded;
 use crate::gates::context::DecisionContext;
 use crate::gates::fdx::ingest_fdx;
@@ -290,7 +291,7 @@ pub fn locked_bible(
     reference: &Value,
     script: &Value,
 ) -> Result<Value, EvidenceError> {
-    locked_bible_bounded(&mut Evaluation::new(), context, project, reference, script)
+    locked_bible_bounded(&mut Evaluation::new(), context, project, reference, script).map(Arc::unwrap_or_clone)
 }
 pub(super) fn locked_bible_bounded(
     work: &mut Evaluation,
@@ -298,8 +299,8 @@ pub(super) fn locked_bible_bounded(
     project: &str,
     reference: &Value,
     script: &Value,
-) -> Result<Value, EvidenceError> {
-    let (_, raw) = revision_bounded(
+) -> Result<Arc<Value>, EvidenceError> {
+    revision_bounded(
         work,
         Some(context),
         project,
@@ -307,9 +308,8 @@ pub(super) fn locked_bible_bounded(
         "production_bible",
         None,
     )?;
-    let text = std::str::from_utf8(raw)
-        .map_err(|_| EvidenceError::InvalidValue("Bible bytes are not UTF-8".to_string()))?;
-    let bible = parse_ijson(text).map_err(EvidenceError::InvalidValue)?;
+    let bible = context.content_record_shared(reference)
+        .ok_or_else(|| EvidenceError::InvalidValue("Invalid Bible JSON".into()))?;
     if !bible.is_object() || !bible["characters"].is_array() {
         return Err(EvidenceError::blocked(
             "Bible has no evaluable character register",

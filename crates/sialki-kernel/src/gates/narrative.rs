@@ -10,7 +10,7 @@
 use super::context::exact_i64;
 use super::evaluation::Evaluation;
 use super::voice_rng::VoiceRandom;
-use crate::canonical::{parse_ijson, sha256_canonical};
+use crate::canonical::sha256_canonical;
 use crate::gates::context::DecisionContext;
 use crate::gates::identity::revision_pointer;
 use crate::gates::report::Status as GateStatus;
@@ -1033,7 +1033,7 @@ fn evaluate_exception(
             "Exception does not uniquely target a locked beat in this contract",
         ));
     }
-    let (_, raw) = revision_bounded(
+    revision_bounded(
         work,
         Some(context),
         str_of(&data["project_id"]),
@@ -1041,9 +1041,8 @@ fn evaluate_exception(
         "change_request",
         None,
     )?;
-    let text = std::str::from_utf8(raw)
-        .map_err(|_| EvidenceError::InvalidValue("Disposition bytes are not UTF-8".to_string()))?;
-    let record = parse_ijson(text).map_err(EvidenceError::InvalidValue)?;
+    let record = context.content_record_shared(&entry["disposition_ref"])
+        .ok_or_else(|| EvidenceError::InvalidValue("Invalid disposition JSON".into()))?;
     if !work.meter(&record) {
         return Err(EvidenceError::blocked("Disposition work budget exceeded"));
     }
@@ -1072,7 +1071,7 @@ fn evaluate_exception(
             "Disposition replacement count contradicts its action",
         ));
     }
-    Ok(record)
+    Ok(std::sync::Arc::unwrap_or_clone(record))
 }
 
 fn beats(
@@ -2079,7 +2078,7 @@ fn narrative_inner(
     let loaded = (|| -> Result<LoadedNarrative<'_>, EvidenceError> {
         let project = str_of(&data["project_id"]);
         let source = ScriptSpans::read_bounded(work, context, project, &data["script"])?;
-        let (contract_envelope, raw) = revision_bounded(
+        let (contract_envelope, _) = revision_bounded(
             work,
             context,
             project,
@@ -2100,9 +2099,8 @@ fn narrative_inner(
                 )
             })
             .collect();
-        let text = std::str::from_utf8(raw)
-            .map_err(|_| EvidenceError::InvalidValue("Contract bytes are not UTF-8".to_string()))?;
-        let contract = parse_ijson(text).map_err(EvidenceError::InvalidValue)?;
+        let contract = context.content_record_shared(&data["contract"])
+            .ok_or_else(|| EvidenceError::InvalidValue("Invalid contract JSON".into()))?;
         if !work.meter(&contract) {
             return Err(EvidenceError::blocked("Contract work budget exceeded"));
         }

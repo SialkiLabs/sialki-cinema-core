@@ -20,27 +20,6 @@ pub(super) fn valid(value: &Value, def: &str) -> bool {
     KernelSchemas::shared().is_valid(value, "production-plan", Some(def))
 }
 
-// A malformed day can violate the generic schema ID before the schedule rule runs.
-// Check the remaining shape for diagnostics only. Always evaluate the original ID.
-fn invalid_day_only(plan: &Value, state: &mut Evaluation) -> bool {
-    if !rows(plan, "slots")
-        .iter()
-        .any(|row| row["day_id"].is_string() && !valid_day(text(&row["day_id"])))
-        || !state.meter(plan)
-    {
-        return false;
-    }
-    let mut diagnostic = plan.clone();
-    if let Some(slots) = diagnostic["slots"].as_array_mut() {
-        for row in slots {
-            if row["day_id"].is_string() && !valid_day(text(&row["day_id"])) {
-                row["day_id"] = Value::from("DAY-invalid");
-            }
-        }
-    }
-    valid(&diagnostic, "ProductionPlan")
-}
-
 fn valid_day(day: &str) -> bool {
     day.starts_with("DAY-") && validate_id_prefix(day)
 }
@@ -104,9 +83,7 @@ fn candidate(
             .is_none_or(|s| s["format"] != env["format"])
             || body["script"] != *script
             || body["project_id"] != script["project_id"]
-            || !(valid(&body, "ProductionPlan")
-                || invalid_day_only(&body, state)
-                || (body.get("rate_card").is_some() && invalid_numbers(&body).is_some()))
+            || !valid(&body, "ProductionPlan")
         {
             continue;
         }

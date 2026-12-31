@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::Value;
 
 use crate::canonical::canonicalize;
-use crate::gates::approvals::{check_human_approval_in_graph, check_human_authentication_borrowed};
+use crate::gates::approvals::check_human_authentication_borrowed;
 use crate::gates::context::{decision_time, exact_i64, DecisionContext};
 use crate::gates::continuity::check_anchor_bounded;
 use crate::gates::identity::revision_pointer;
@@ -19,7 +19,7 @@ use crate::gates::ranges::{
 };
 use crate::gates::rational::Rational;
 use crate::gates::report::{Finding, Status};
-use crate::gates::rights::{check_rights_clearance_in_graph, RightsRequest};
+use crate::gates::rights::RightsRequest;
 
 pub const STORYBOARD_REQUIRED_FIELDS: &[&str] = &[
     "shot_id",
@@ -450,6 +450,9 @@ fn drift_audit(
     let output_bytes = context.and_then(|c| c.content_bytes(&manifest["generation_output_ref"]));
     match (context, output, output_bytes) {
         (Some(context), Some(output), Some(_)) => {
+            if !state.current(context, &manifest["generation_output_ref"]) {
+                findings.push(finding(rule, Status::Blocked, "Drift output is not current", vec![]));
+            }
             if output["kind"].as_str() != Some("generation_output")
                 || output["project_id"] != manifest["project_id"]
             {
@@ -733,6 +736,9 @@ fn audio_certification(
     let right = context.record_ref(str_of(voice_ref, "rights_record_id").as_str());
     match (&rights_envelope, &rights_content, &right) {
         (Some(rights_envelope), Some(rights_content), Some(right)) => {
+            if !state.current(context, &voice_ref["record_revision"]) {
+                findings.push(finding(rule, Status::Blocked, "Voice rights revision is not current", vec![]));
+            }
             if rights_envelope["kind"].as_str() != Some("rights_record")
                 || rights_content.as_ref() != *right
                 || right["right_kind"].as_str() != Some("voice")
@@ -752,6 +758,10 @@ fn audio_certification(
             "Actual voice rights record revision/content is unresolved",
             vec![],
         )),
+    }
+    if right.is_none_or(|r| r["subject"] != certification["media_revision"])
+        && !state.current(context, &certification["media_revision"]) {
+        findings.push(finding(rule, Status::Blocked, "Certified media revision is not current", vec![]));
     }
     let build = context.record_ref(str_of(certification, "voice_build_id").as_str());
     match &build {
@@ -803,11 +813,7 @@ fn audio_certification(
         let request = scope_request(&str_of(certification, "project_id"), "audio", Some(context));
         findings.extend(as_rule(
             rule,
-            state
-                .with_revocation_closure(context, |closure, charge| {
-                    check_rights_clearance_in_graph(right, &request, context, closure, charge)
-                })
-                .unwrap_or_else(|_| limit()),
+            state.rights(Some(right), &request, context),
         ));
     }
     finish(rule, findings, "Actual recorded audio meter attestation meets exact delivery profile and independently authenticated active voice build rights")
@@ -993,18 +999,7 @@ fn generation_request(
                 let subject = revision_pointer(actual);
                 findings.extend(as_rule(
                     rule,
-                    state
-                        .with_revocation_closure(context, |closure, charge| {
-                            check_human_approval_in_graph(
-                                Some(gate),
-                                subject.as_ref(),
-                                Some("generate"),
-                                context,
-                                closure,
-                                charge,
-                            )
-                        })
-                        .unwrap_or_else(|_| limit()),
+                    state.approval_for(context, gate, subject.as_ref(), Some("generate")),
                 ));
             }
         }
@@ -1048,6 +1043,9 @@ fn generation_request(
             .and_then(|p| context.content_bytes(&p));
         match (output, output_bytes) {
             (Some(output), Some(_)) => {
+                if revision_pointer(output).is_none_or(|pin| !state.current(context, &pin)) {
+                    findings.push(finding(rule, Status::Blocked, "Returned clip is not current", vec![]));
+                }
                 if output["project_id"] != request["project_id"]
                     || output["format"] != bible["format"]
                 {

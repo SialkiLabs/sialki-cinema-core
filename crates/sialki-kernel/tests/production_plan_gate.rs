@@ -272,7 +272,11 @@ fn day_ids_require_the_full_kernel_grammar() {
     for day in ["DAY-", "DAY- 1", "DAY-bad!", "SCN-01", "DAY-.", "DAY-a.b"] {
         let mut d = template();
         d["plan"]["slots"][0]["day_id"] = json!(day);
-        assert_plan(d, Some(("PROD-03", Status::Fail)));
+        if matches!(day, "DAY- 1" | "DAY-bad!") {
+            single_rule(&plan(d), "PROD-01", Status::Blocked, "unique valid");
+        } else {
+            assert_plan(d, Some(("PROD-03", Status::Fail)));
+        }
     }
 }
 
@@ -287,6 +291,21 @@ fn integral_capacity_cannot_disappear() {
         let mut d = template();
         d["plan"]["slots"][0]["move_min"] = movement;
         let rows = plan(d);
-        single_rule(&rows, "PROD-03", Status::Fail, "integer");
+        single_rule(&rows, "PROD-01", Status::Blocked, "unique valid");
     }
+}
+
+#[test]
+fn malformed_carrier_does_not_compete_with_a_valid_plan() {
+    let mut d = template();
+    d["extra"] = d["plan"].clone();
+    d["extra"]["slots"][0]["move_min"] = json!(10.5);
+    assert_plan(d, None);
+}
+
+#[test]
+fn malformed_carrier_alone_blocks_for_missing_plan() {
+    let mut d = template();
+    d["plan"]["slots"][0]["move_min"] = json!(10.5);
+    single_rule(&plan(d), "PROD-01", Status::Blocked, "unique valid");
 }

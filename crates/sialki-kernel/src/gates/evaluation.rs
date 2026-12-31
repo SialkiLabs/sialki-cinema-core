@@ -9,7 +9,7 @@ use super::revocation::{build_closure, check_revision_revocation_with_closure, R
 use super::rights::{check_rights_clearance_in_graph, RightsRequest};
 use crate::canonical::sha256_bytes;
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 pub(super) const MAX_STEPS: usize = 50_000;
@@ -17,6 +17,9 @@ pub(super) const MAX_STEPS: usize = 50_000;
 #[derive(Default)]
 pub(crate) struct Evaluation {
     scoped: bool,
+    pub(super) scene_ids: BTreeMap<Vec<String>, Arc<BTreeSet<String>>>,
+    source_paths: Option<BTreeMap<String, Option<usize>>>,
+    pub(super) source_bounds: BTreeMap<Vec<String>, Option<SourceBounds>>,
     invalidations: Option<Arc<InvalidationState>>,
     pub(super) captured_digests: Option<BTreeSet<String>>,
     pub(super) revocation_closure: Option<RevocationClosure>,
@@ -24,6 +27,12 @@ pub(crate) struct Evaluation {
     pub(super) steps: usize,
     pub(super) step_budget: usize,
     pub(crate) budget_exceeded: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct SourceBounds {
+    pub lines: usize,
+    pub page_breaks: usize,
 }
 
 fn budget_finding(steps: usize) -> Finding {
@@ -61,6 +70,70 @@ impl Evaluation {
     }
     pub(crate) fn charge(&mut self) -> Result<(), Finding> {
         charge_budget(&mut self.steps, &mut self.budget_exceeded, self.step_budget)
+    }
+
+    pub(super) fn source_at<'a>(
+        &mut self,
+        c: &'a DecisionContext,
+        path: &str,
+    ) -> Result<Option<&'a Value>, Finding> {
+        self.charge()?;
+        let records = c.indexed_records_slice();
+        if self.source_paths.is_none() {
+            let mut paths = BTreeMap::new();
+            for (index, (_, record)) in records.iter().enumerate() {
+                self.charge()?;
+                if let Some(name) = record["content_path"].as_str() {
+                    paths
+                        .entry(name.to_owned())
+                        .and_modify(|id| *id = None)
+                        .or_insert(Some(index));
+                }
+            }
+            self.source_paths = Some(paths);
+        }
+        Ok(self
+            .source_paths
+            .as_ref()
+            .and_then(|paths| paths.get(path))
+            .copied()
+            .flatten()
+            .map(|index| &records[index].1))
+    }
+
+    pub(super) fn source_bounds(
+        &mut self,
+        key: Vec<String>,
+        raw: &[u8],
+    ) -> Result<Option<SourceBounds>, Finding> {
+        self.charge()?;
+        if let Some(bounds) = self.source_bounds.get(&key) {
+            return Ok(*bounds);
+        }
+        // Charge the UTF validation pass even for a single very long line.
+        if !self.reserve(raw.len().div_ceil(4096)) {
+            return Err(budget_finding(self.steps));
+        }
+        let bounds = if let Ok(text) = std::str::from_utf8(raw) {
+            let mut bounds = SourceBounds {
+                lines: 0,
+                page_breaks: 0,
+            };
+            for line in text
+                .strip_prefix('\u{feff}')
+                .unwrap_or(text)
+                .split_terminator('\n')
+            {
+                self.charge()?;
+                bounds.lines += 1;
+                bounds.page_breaks += line.matches('\u{c}').count();
+            }
+            Some(bounds)
+        } else {
+            None
+        };
+        self.source_bounds.insert(key, bounds);
+        Ok(bounds)
     }
 
     pub(super) fn invalidations(
@@ -323,6 +396,16 @@ impl Evaluation {
         record: &Value,
         pin: Option<&Value>,
     ) -> Vec<Finding> {
+        self.approval_for(c, record, pin, None)
+    }
+
+    pub(super) fn approval_for(
+        &mut self,
+        c: &DecisionContext,
+        record: &Value,
+        pin: Option<&Value>,
+        operation: Option<&str>,
+    ) -> Vec<Finding> {
         if !self.fresh(c, &record["subject"]) {
             return vec![finding(
                 "I-04",
@@ -332,7 +415,7 @@ impl Evaluation {
             )];
         }
         self.with_revocation_closure(c, |closure, charge| {
-            check_human_approval_in_graph(Some(record), pin, None, c, closure, charge)
+            check_human_approval_in_graph(Some(record), pin, operation, c, closure, charge)
         })
         .unwrap_or_else(|limit| vec![limit])
     }
@@ -351,6 +434,16 @@ impl Evaluation {
                 vec![],
             )];
         };
+        // Clearance approvals must be attached to this exact subject. Check all
+        // attached IDs against the snapshot before the nested approval scan.
+        if record.get("subject").is_some_and(|pin| !self.fresh(c, pin)) {
+            return vec![finding(
+                "I-05",
+                Status::Blocked,
+                "Rights authority is stale or suspended",
+                vec![],
+            )];
+        }
         self.with_revocation_closure(c, |closure, charge| {
             check_rights_clearance_in_graph(record, request, c, closure, charge)
         })
@@ -531,5 +624,67 @@ mod tests {
         assert_eq!(rows[0].rule, "I-13");
         assert_eq!(rows[0].status, Status::Blocked);
         assert!(rows[0].message.contains("budget"));
+    }
+
+    #[test]
+    fn source_indexes_charge_once_and_preserve_ambiguous_paths() {
+        let c = DecisionContext::from_test_parts(
+            serde_json::json!({"graph_complete":true}),
+            String::new(),
+            vec![
+                (
+                    "first".into(),
+                    serde_json::json!({"content_path":"script.txt"}),
+                ),
+                (
+                    "duplicate".into(),
+                    serde_json::json!({"content_path":"script.txt"}),
+                ),
+                (
+                    "other".into(),
+                    serde_json::json!({"content_path":"other.txt"}),
+                ),
+            ],
+            vec![],
+            true,
+            Default::default(),
+        );
+        let mut work = Evaluation::new();
+        assert!(work.source_at(&c, "script.txt").unwrap().is_none());
+        assert_eq!(work.steps, 4);
+        assert!(work.source_at(&c, "script.txt").unwrap().is_none());
+        assert_eq!(work.steps, 5);
+        let other = work.source_at(&c, "other.txt").unwrap().unwrap();
+        assert_eq!(other["content_path"], "other.txt");
+        assert_eq!(work.steps, 6);
+
+        let mut limited = Evaluation::with_budget(2);
+        assert!(limited.source_at(&c, "script.txt").is_err());
+        assert!(limited.source_paths.is_none());
+    }
+
+    #[test]
+    fn source_bounds_charge_once_and_never_publish_partial_scans() {
+        let key = vec!["script".to_string()];
+        let raw = b"one\ntwo\n";
+        let mut work = Evaluation::new();
+        let bounds = work.source_bounds(key.clone(), raw).unwrap().unwrap();
+        assert_eq!((bounds.lines, bounds.page_breaks), (2, 0));
+        assert_eq!(work.steps, 4);
+        assert_eq!(work.source_bounds(key.clone(), raw).unwrap(), Some(bounds));
+        assert_eq!(work.steps, 5);
+
+        let invalid = vec!["invalid".to_string()];
+        assert_eq!(work.source_bounds(invalid.clone(), b"\xff").unwrap(), None);
+        assert_eq!(work.steps, 7);
+        assert_eq!(work.source_bounds(invalid, b"\xff").unwrap(), None);
+        assert_eq!(work.steps, 8);
+
+        let mut limited = Evaluation::with_budget(2);
+        assert!(limited.source_bounds(key.clone(), raw).is_err());
+        assert!(!limited.source_bounds.contains_key(&key));
+        let mut reserved = Evaluation::with_budget(0);
+        assert!(reserved.source_bounds(key.clone(), raw).is_err());
+        assert!(!reserved.source_bounds.contains_key(&key));
     }
 }

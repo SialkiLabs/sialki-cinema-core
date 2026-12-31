@@ -104,7 +104,7 @@ fn integral_prices_and_quantities_match_across_records() {
         if path.starts_with("/card") {
             assert_plan(d, Some(("COST-01", Status::Fail)));
         } else {
-            single_rule(&plan(d), "COST-01", Status::Fail, "integer");
+            single_rule(&plan(d), "PROD-01", Status::Blocked, "unique valid");
         }
     }
 }

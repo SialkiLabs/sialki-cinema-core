@@ -3,6 +3,177 @@
 Cold resume entry point. Read [AGENTS.md](../AGENTS.md) (six laws) and
 [ARCHITECTURE.md](ARCHITECTURE.md) first.
 
+## Task 8B.1 | Final local clearance above 5706bed
+
+This section describes the immediate local child of
+`5706bedb09e4972fe3d893750fa5dc111c4c5087` on `main`. Identify it with
+`git log -1 --format=%H -- docs/HANDOFF.md` at this checkout. Its subject is
+`Complete Task 8B.1 clearance remediation`.
+
+The owner supplied [run 52872211538](https://github.com/SialkiLabs/sialki-cinema-core/actions/runs/52872211538)
+for the parent. On attempt 1, `macos-latest` job `163680214517` was cancelled
+with `steps: []` during hosted runner acquisition. Attempt 2 passed 3/3:
+`macos-latest` job `163688967594` in 11m55s, `ubuntu-latest` job
+`163688970229` in 7m01s and `windows-latest` job `163689011141` in 15m44s.
+Astra reported **15 CLOSED, 5 OPEN, 0 reopened and 2 regressions** (`R-01`
+and `R-02`). That result does not grant signoff on this local revision.
+
+### Seven remediated items
+
+| Finding | Remediation |
+|---|---|
+| H-01 | Parse raw JSON number lexemes before any `f64` conversion. Materialize exact safe integers, reject unsafe integers and collapsed fractions, reject duplicate keys, and bound parser depth and nodes. `exact_i64` accepts only safe integer `i64` values. |
+| H-02 | Apply the shared invalidation snapshot to nested anchor, generation and recorded voice authorities and their attached approvals. Effective suspensions block, future reports are ignored, and unrelated stale revisions remain outside standalone closure. |
+| M-01 | Cache declared scene sets by exact Bible revision and source bounds by exact script revision. Index source paths once, charge every span and lookup, and never publish partial results. Bible readiness passes the resolved key to ranges, causality and format truth. |
+| R-01 | Use the admitted normalized `content_record_shared` value for contained Bible, contract and disposition JSON. Preserve raw bytes for content digest verification and source parsing. A raw Bible containing `3.0` and `1.5` passes standalone voice validation. |
+| R-02 | Require full `ProductionPlan` schema validation for candidate selection. Malformed carriers do not cause false ambiguity, and zero valid plans returns `BLOCKED` with missing baseline precedence. |
+| L-01 | Reconcile the architecture, ADR, hosted chronology, test inventory and local verification record. |
+| I-01 | Require 3/3 hosted green runners. Permit bounded `--failed` reruns only for runner acquisition cancellations with `steps: []` and zero failed execution steps. |
+
+The adversarial review covered the raw parser, every nested approval and rights
+path, candidate selection, normalized content resolution, all span callers,
+cache key isolation, exact charges and fixed cap behavior. The interrupted
+range code resolved and metered Bible bodies again for each new span scope.
+The final code removes that resolver from span lookup. Standalone spans use a
+local scene set, while Bible readiness supplies an exact revision key for
+shared completed sets. A new range accounting test initially expected eight
+steps instead of the observed nine. Its expectation was corrected to the
+documented charges before the final workspace run. No existing test was
+removed.
+
+### New tests above 5706bed
+
+Eight library tests:
+
+- `canonical::ijson::tests::strict_json_structure_and_number_grammar`
+- `gates::context::tests::raw_numbers_are_classified_before_rounding`
+- `gates::evaluation::tests::source_indexes_charge_once_and_preserve_ambiguous_paths`
+- `gates::evaluation::tests::source_bounds_charge_once_and_never_publish_partial_scans`
+- `gates::ranges::tests::repeated_spans_reuse_scene_and_source_indexes`
+- `gates::ranges::tests::revision_keyed_scene_sets_isolate_and_share_complete_entries`
+- `gates::ranges::tests::fixed_caps_do_not_publish_partial_scene_or_source_scans`
+- `service::tests::voice_gate_resolves_locked_bible_with_decimal_dimensions`
+
+Five integration tests:
+
+- `suspended_anchor_clearance_blocks_standalone_closure`
+- `suspended_voice_clearance_blocks_standalone_closure`
+- `future_nested_suspensions_preserve_closure`
+- `malformed_carrier_does_not_compete_with_a_valid_plan`
+- `malformed_carrier_alone_blocks_for_missing_plan`
+
+The existing `day_ids_require_the_full_kernel_grammar`,
+`integral_capacity_cannot_disappear` and
+`integral_prices_and_quantities_match_across_records` tests now distinguish
+schema invalid candidates from valid plans with isolated rule failures.
+
+### Windows verification commands
+
+Run these PowerShell commands from the repository root. The completed runs
+used VS 2022 Build Tools, one Cargo build job after a parallel rustc build
+exhausted memory, and unsandboxed test execution. Stop if a command fails.
+
+```powershell
+$ErrorActionPreference='Stop'
+if(Get-Process -Name sialki-desktop -ErrorAction SilentlyContinue){throw 'desktop running'}
+$env:PATH="C:\Program Files (x86)\Microsoft Visual Studio\Installer;$env:PATH"
+$vsEnv=cmd.exe /d /c 'call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat" >nul && set'
+if($LASTEXITCODE){throw 'vcvars64'}
+foreach($line in $vsEnv){if($line -match '^([^=]+)=(.*)$'){[Environment]::SetEnvironmentVariable($Matches[1],$Matches[2],'Process')}}
+$env:CARGO_INCREMENTAL='0'; $env:CI='true'; $env:CGO_ENABLED='0'; $env:CARGO_BUILD_JOBS='1'
+cargo clippy --workspace --all-targets --locked -- -D warnings
+if($LASTEXITCODE){throw 'clippy'}
+cargo test --workspace --locked
+if($LASTEXITCODE){throw 'workspace'}
+cargo test --locked -p sialki-crdt --no-default-features
+if($LASTEXITCODE){throw 'crdt'}
+cargo build-kernel-release-windows
+if($LASTEXITCODE){throw 'kernel'}
+$repo=(Get-Location).Path
+$env:SIALKI_TEST_KERNEL="$repo\target\x86_64-pc-windows-msvc\release\sialki-kerneld.exe"
+$env:SIALKI_TEST_CLI="$repo\target\release\sialki.exe"
+$env:SIALKI_TEST_GATEWAY="$repo\target\release\sialki-mcp.exe"
+$env:SIALKI_TEST_RELEASE_GATEWAY=$env:SIALKI_TEST_GATEWAY
+$env:SIALKI_TEST_CLOUD="$repo\target\release\sialki-cloud.exe"
+Set-Location go
+go build -trimpath -o $env:SIALKI_TEST_CLI ./cmd/sialki
+if($LASTEXITCODE){throw 'cli'}
+go build -trimpath -o $env:SIALKI_TEST_GATEWAY ./cmd/sialki-mcp
+if($LASTEXITCODE){throw 'gateway'}
+go build -trimpath -o $env:SIALKI_TEST_CLOUD ./cmd/sialki-cloud
+if($LASTEXITCODE){throw 'cloud'}
+go vet ./...
+if($LASTEXITCODE){throw 'vet'}
+go build ./...
+if($LASTEXITCODE){throw 'build'}
+$deps=@(go list -deps -f '{{if .CgoFiles}}{{.ImportPath}}{{end}}' ./...)
+if($LASTEXITCODE -or $deps.Count){throw 'CGO dependencies'}
+"CGO_DEPS=[$deps]"
+go test -count=1 -v ./...
+if($LASTEXITCODE){throw 'Go tests'}
+Set-Location $repo
+$protected=@('proto/','Cargo.toml','Cargo.lock','.cargo/audit.toml','vendor/','testdata/','crates/sialki-kernel/src/gates/report.rs','crates/sialki-kernel/src/gates/fdx.rs','.github/workflows/ci.yml','apps/desktop/','packages/ui/','go/cmd/sialki-mcp/packaging_test.go')
+$quarantine=@('crates/sialki-kernel/src/journal.rs','crates/sialki-kernel/src/service.rs','crates/sialki-kernel/src/service/blind.rs','crates/sialki-kernel/tests/bible_timing.rs','go/',':(exclude,glob)go/**/*_test.go')
+foreach($base in @('1479ac486efe60d9f3dcee7859d4710b4336ceb7','d6b0d3f52712099b1144b15454a02b7572b659a4')) {git diff --exit-code $base -- $protected; if($LASTEXITCODE){throw 'protected'}; "protected $base exit 0"}
+git diff --exit-code 1479ac4 -- $quarantine
+if($LASTEXITCODE){throw 'quarantine'}
+'quarantine exit 0'
+git diff --check
+if($LASTEXITCODE){throw 'diff'}
+git diff --cached --check
+if($LASTEXITCODE){throw 'cached'}
+$gates='approvals bible causality closure continuity cost evaluation formats graph identity narrative production_plan ranges revocation rights sidecar timing'.Split(' ') | ForEach-Object {"crates/sialki-kernel/src/gates/$_.rs"}
+$gates+='crates/sialki-kernel/src/service/operations.rs'
+$own=rg -n '\.(data|records|record|resolve_revision|trusted_evidence|content_record)\(' $gates
+$own
+if($LASTEXITCODE -gt 1 -or ($own | Where-Object {$_ -notmatch 'self\.record\('})){throw 'owning'}
+$rust=@(git diff --name-only 5706bed -- '*.rs') + @(git ls-files --others --exclude-standard '*.rs')
+rg -n '\.as_[iu]64\(\)\.unwrap_or|\.filter_map\(Value::as_str\)|\.iter_errors\(' $rust
+if($LASTEXITCODE -ne 1){throw 'forbidden patterns'}
+git diff -U0 5706bed | Select-String '^\+.*[\u2013\u2014]|^\+\s*//.*\w-\w'
+git diff -U0 5706bed -- docs | Select-String '^\+[^+].*\w-\w'
+```
+
+### Observed Rust results
+
+Clippy passed with warnings denied. The first parallel workspace build failed
+inside rustc with memory allocation errors before producing test results. The
+remaining Rust gates ran with `CARGO_BUILD_JOBS=1`. The completed workspace
+run passed **592 tests across 48 suites**, with 0 failed, 0 ignored, 0
+measured and 0 filtered out. This includes 128 kernel library tests, 24
+`journal_chain` tests, 37 `identity_gate` tests, 37 `graph_gate` tests, 11
+`closure_gate` tests, 9 `cost_gate` tests, 15 `production_plan_gate` tests
+and 7 `task_8b_bounds` tests. Every new regression listed above passed. CRDT
+without default features passed 14 tests across 2 suites with the same zero
+failure, ignore, measurement and filter counts.
+
+The Windows kernel release build passed in 10m13s. All three pure Go release
+builds passed. Go vet and build passed, and the dependency query returned
+`CGO_DEPS=[]`. The uncached Go run passed **70 top level tests and 81
+subtests across 7 packages**, with 0 failures, 0 skips and no cached results.
+Three additional packages had no test files. `TestMCPProcesses` passed in
+13.16s, `TestTask8BProcesses` in 2.91s and
+`TestVoiceLeakageDistinguishesDigestSubstringsFromDialogue` passed. All four
+`TestReleaseBinaryDependencies` subtests passed for `sialki-kerneld`,
+`sialki-mcp`, `sialki` and `sialki-cloud`.
+
+The 12 protected paths returned exit 0 with empty diffs against both required
+bases. The four quarantined Rust files and all production Go files were
+unchanged against `1479ac4`. No test was removed. The 18 gate and service
+consumers have zero owning context calls apart from `Service::record`. The 18
+changed Rust files have zero direct `.as_i64().unwrap_or`,
+`.as_u64().unwrap_or`, `.filter_map(Value::as_str)` or `.iter_errors(`
+matches. The added line scan found no prohibited dashes or unnecessary prose
+hyphens. Git whitespace checks passed.
+
+### Remaining work
+
+Owner push, hosted three OS CI including Go race, and a fresh independent
+read only signoff are pending. No push or workflow trigger was requested or
+performed. No oracle access occurred. Keep Dispatch deferred to Task 8B.2 and
+journal semantic admission to Task 8C. Review this local commit before
+publication.
+
 ## Task 8B.1 | Local signoff remediation
 
 This section describes the immediate local child of

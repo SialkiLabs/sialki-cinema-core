@@ -5,19 +5,17 @@ use std::collections::BTreeSet;
 
 use serde_json::Value;
 
-use crate::gates::causality::causality_bounded;
+use crate::gates::causality::causality_scoped;
 use crate::gates::context::DecisionContext;
 use crate::gates::continuity::continuity_bounded;
-use crate::gates::formats::format_truth_bounded;
-use crate::gates::identity::revision_pointer;
+use crate::gates::formats::format_truth_scoped;
+use crate::gates::identity::{revision_key, revision_pointer};
 use crate::gates::ranges::{
-    as_rule, closed_bible, finding, finish, ranges_bounded, resolve_bible_bounded,
+    as_rule, closed_bible, finding, finish, ranges_scoped, resolve_bible_bounded,
 };
 use crate::gates::report::{Finding, Status};
 use crate::gates::rights::RightsRequest;
 use crate::gates::timing::timing_bounded;
-
-type GateCheck = fn(Option<&Value>, Option<&DecisionContext>, &mut Evaluation) -> Vec<Finding>;
 
 const PHYSICAL_DEPARTMENTS: &[&str] = &[
     "production",
@@ -96,24 +94,42 @@ pub(super) fn bible_readiness_bounded(
             vec![str_of(bible, "status")],
         )];
     }
+    let actual = resolve_bible_bounded(bible, context, work);
+    let bible_key = actual.as_ref().and_then(revision_key);
+    let key = bible_key.as_deref();
     let mut findings: Vec<Finding> = Vec::new();
-    let checks: [GateCheck; 4] = [
-        ranges_bounded,
-        causality_bounded,
-        continuity_bounded,
-        format_truth_bounded,
-    ];
-    for check in checks {
-        findings.extend(as_rule(rule, check(Some(bible), context, work)));
-        if work.budget_exceeded {
-            return work.limit(rule);
-        }
+    findings.extend(as_rule(
+        rule,
+        ranges_scoped(Some(bible), context, work, key),
+    ));
+    if work.budget_exceeded {
+        return work.limit(rule);
+    }
+    findings.extend(as_rule(
+        rule,
+        causality_scoped(Some(bible), context, work, key),
+    ));
+    if work.budget_exceeded {
+        return work.limit(rule);
+    }
+    findings.extend(as_rule(
+        rule,
+        continuity_bounded(Some(bible), context, work),
+    ));
+    if work.budget_exceeded {
+        return work.limit(rule);
+    }
+    findings.extend(as_rule(
+        rule,
+        format_truth_scoped(Some(bible), context, work, key),
+    ));
+    if work.budget_exceeded {
+        return work.limit(rule);
     }
     findings.extend(as_rule(
         rule,
         timing_bounded(Some(bible), context, work, None),
     ));
-    let actual = resolve_bible_bounded(bible, context, work);
     let (actual, context) = match (actual, context) {
         (Some(actual), Some(context)) => (actual, context),
         _ => {
