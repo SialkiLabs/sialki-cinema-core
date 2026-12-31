@@ -53,8 +53,31 @@ pub fn assert_plan(data: Value, bad: Option<(&str, Status)>) {
         );
     }
 }
-pub fn single(rows: Vec<Finding>, status: Status, message: &str) {
+pub fn single_rule(rows: &[Finding], rule: &str, status: Status, message: &str) {
     assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].rule, rule);
     assert_eq!(rows[0].status, status, "{rows:?}");
     assert!(rows[0].message.contains(message), "{rows:?}");
+}
+
+pub fn suspension(id: &str, future: bool) -> Value {
+    use serde_json::json;
+    let mut d = template();
+    let at = if future {
+        "2026-11-22T00:00:01Z"
+    } else {
+        "2026-11-22T00:00:00Z"
+    };
+    d["records"]["journal"] = json!({
+        "schema_version":"1.1.0","project_id":"PRJ-TEST","journal_id":"JRN-01",
+        "sequence":1,"previous_event_sha256":null,"event_sha256":"a".repeat(64),
+        "workflow_state":"INTAKE","workflow_transitions":[],"work_items":[],"transitions":[],
+        "invalidation_reports":[{
+            "impact_id":"IMP-01","changed_revision":"$other","successor_revision":null,
+            "cause":"APPROVAL_EXPIRY","at":at,"stale_revisions":[],
+            "suspended_approval_ids":[id],"blocked_work_item_ids":[],"blocked_export_ids":[],
+            "rights_tombstone_id":null,"revalidation_required":true
+        }]
+    });
+    d
 }

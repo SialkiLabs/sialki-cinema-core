@@ -2944,6 +2944,19 @@ mod task_8b {
         );
     }
     #[test]
+    fn live_voice_selection_blocks_before_oversized_ledger_validation() {
+        let (f, mut service, _, draft, _) = start();
+        let mut d = scenario::template();
+        d["plan"]["extra"] = json!(vec![false; 50_001]);
+        install(&f, &draft, d);
+        let r = validate_gate(&mut service, &draft, "voice-01", None).unwrap();
+        assert_eq!(r.process_exit_code, 3);
+        assert_eq!(r.checks.len(), 1);
+        assert_eq!(r.checks[0].rule_id, "VOICE-01");
+        assert!(r.checks[0].message.contains("work budget"));
+    }
+
+    #[test]
     fn live_aliases_pass_for_controller_and_four_seats() {
         let (f, mut service, session, draft, digest) = start();
         install(&f, &draft, scenario::template());

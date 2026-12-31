@@ -1,7 +1,7 @@
 //! Physical planning against the exact screenplay, Bible and independent budget.
-use super::context::{decision_time, DecisionContext, DecisionTime};
+use super::context::{decision_time, exact_i64, DecisionContext, DecisionTime};
 use super::evaluation::Evaluation;
-use super::identity::revision_pointer;
+use super::identity::{revision_pointer, validate_id_prefix};
 use super::ranges::finding;
 use super::report::{Finding, Status};
 use super::schemas::KernelSchemas;
@@ -16,13 +16,58 @@ pub(super) fn rows<'a>(body: &'a Value, key: &str) -> &'a [Value] {
 pub(super) fn text(value: &Value) -> &str {
     value.as_str().unwrap_or("")
 }
-pub(super) fn number(value: &Value) -> i64 {
-    value.as_i64().unwrap_or(0)
-}
 pub(super) fn valid(value: &Value, def: &str) -> bool {
-    KernelSchemas::shared()
-        .validate_bounded(value, "production-plan", Some(def), 1)
-        .is_empty()
+    KernelSchemas::shared().is_valid(value, "production-plan", Some(def))
+}
+
+// A malformed day can violate the generic schema ID before the schedule rule runs.
+// Check the remaining shape for diagnostics only. Always evaluate the original ID.
+fn invalid_day_only(plan: &Value, state: &mut Evaluation) -> bool {
+    if !rows(plan, "slots")
+        .iter()
+        .any(|row| row["day_id"].is_string() && !valid_day(text(&row["day_id"])))
+        || !state.meter(plan)
+    {
+        return false;
+    }
+    let mut diagnostic = plan.clone();
+    if let Some(slots) = diagnostic["slots"].as_array_mut() {
+        for row in slots {
+            if row["day_id"].is_string() && !valid_day(text(&row["day_id"])) {
+                row["day_id"] = Value::from("DAY-invalid");
+            }
+        }
+    }
+    valid(&diagnostic, "ProductionPlan")
+}
+
+fn valid_day(day: &str) -> bool {
+    day.starts_with("DAY-") && validate_id_prefix(day)
+}
+
+fn invalid_numbers(plan: &Value) -> Option<&'static str> {
+    for (array, fields, rule) in [
+        ("shots", &["setup_min", "shoot_min"][..], "PROD-03"),
+        ("slots", &["move_min", "start_min", "end_min"], "PROD-03"),
+        ("availability", &["start_min", "end_min"], "PROD-04"),
+        ("requirements", &["qty"], "COST-01"),
+        (
+            "costs",
+            &["quantity", "unit_price_minor", "total_minor"],
+            "COST-01",
+        ),
+    ] {
+        if rows(plan, array).iter().any(|row| {
+            fields
+                .iter()
+                .any(|k| row.get(*k).is_some_and(|v| exact_i64(v).is_none()))
+        }) {
+            return Some(rule);
+        }
+    }
+    plan.get("cap_minor")
+        .is_some_and(|n| exact_i64(n).is_none())
+        .then_some("COST-01")
 }
 fn blocked(message: &str) -> Vec<Finding> {
     vec![finding("PROD-01", Status::Blocked, message, vec![])]
@@ -59,7 +104,9 @@ fn candidate(
             .is_none_or(|s| s["format"] != env["format"])
             || body["script"] != *script
             || body["project_id"] != script["project_id"]
-            || !valid(&body, "ProductionPlan")
+            || !(valid(&body, "ProductionPlan")
+                || invalid_day_only(&body, state)
+                || (body.get("rate_card").is_some() && invalid_numbers(&body).is_some()))
         {
             continue;
         }
@@ -72,8 +119,14 @@ fn candidate(
 }
 
 pub fn check_production_plan(script: &Value, c: &DecisionContext) -> Vec<Finding> {
-    let mut state = Evaluation::new();
-    let report = evaluate(script, c, &mut state);
+    production_bounded(script, c, &mut Evaluation::new())
+}
+pub(crate) fn production_bounded(
+    script: &Value,
+    c: &DecisionContext,
+    state: &mut Evaluation,
+) -> Vec<Finding> {
+    let report = evaluate(script, c, state);
     if state.budget_exceeded {
         return blocked("Production evaluation exceeded its work budget");
     }
@@ -87,6 +140,9 @@ fn evaluate(script: &Value, c: &DecisionContext, state: &mut Evaluation) -> Vec<
     let Some((pin, plan)) = candidate(c, script, state) else {
         return blocked("A unique valid production plan is required");
     };
+    if let Some(rule) = invalid_numbers(&plan) {
+        return vec![result(rule, false, "Expected an exact safe integer")];
+    }
     let bible_pin = &plan["bible"];
     let Some(bible) = c.content_record_shared(bible_pin) else {
         return blocked("Missing Bible");
@@ -103,11 +159,9 @@ fn evaluate(script: &Value, c: &DecisionContext, state: &mut Evaluation) -> Vec<
         || bible["project_id"] != script["project_id"]
         || bible["format"] != env["format"]
         || bible["track_policy"]["physical"] != "IN_SCOPE"
-        || !KernelSchemas::shared()
-            .validate_bounded(&bible, "production-bible", None, 1)
-            .is_empty()
+        || !KernelSchemas::shared().is_valid(&bible, "production-bible", None)
     {
-        return blocked("A locked physical Bible for the script is required");
+        return blocked("A current plan and locked physical Bible for the script are required");
     }
     if ["requirements", "shots", "slots", "costs", "availability"]
         .iter()
@@ -116,7 +170,10 @@ fn evaluate(script: &Value, c: &DecisionContext, state: &mut Evaluation) -> Vec<
     {
         return blocked("Production baseline is empty");
     }
-    let Ok(spans) = ScriptSpans::parse(env, c.content_bytes(script).unwrap(), script) else {
+    let Some(source) = c.content_bytes(script) else {
+        return blocked("Missing script bytes");
+    };
+    let Ok(spans) = ScriptSpans::parse(env, source, script) else {
         return blocked("Pinned screenplay cannot be parsed");
     };
     let mut scenes = BTreeMap::new();
@@ -138,8 +195,12 @@ fn evaluate(script: &Value, c: &DecisionContext, state: &mut Evaluation) -> Vec<
         scenes.get(text(&row["scene_id"])).is_some_and(|source| {
             source["scene_id"] == row["scene_id"]
                 && source["path"] == env["content_path"]
-                && number(&source["start_line"]) <= number(&span["first_line"])
-                && number(&source["end_line"]) >= number(&span["last_line"])
+                && exact_i64(&source["start_line"])
+                    .zip(exact_i64(&span["first_line"]))
+                    .is_some_and(|(a, b)| a <= b)
+                && exact_i64(&source["end_line"])
+                    .zip(exact_i64(&span["last_line"]))
+                    .is_some_and(|(a, b)| a >= b)
                 && spans.resolve_ref(span).is_ok()
         })
     };
@@ -188,8 +249,8 @@ fn evaluate(script: &Value, c: &DecisionContext, state: &mut Evaluation) -> Vec<
 }
 
 fn interval(row: &Value, epoch: DecisionTime) -> Option<(i64, i64)> {
-    let start = number(&row["start_min"]);
-    let end = number(&row["end_min"]);
+    let start = exact_i64(&row["start_min"])?;
+    let end = exact_i64(&row["end_min"])?;
     epoch.offset_minutes(start)?;
     epoch.offset_minutes(end)?;
     (start < end).then_some((start, end))
@@ -215,7 +276,7 @@ fn check_slots(
             return false;
         };
         let slot_day = text(&slot["day_id"]);
-        if !slot_day.starts_with("DAY-") || !ids.insert(text(&slot["id"])) {
+        if !valid_day(slot_day) || !ids.insert(text(&slot["id"])) {
             return false;
         }
         if slot_day != day {
@@ -228,7 +289,10 @@ fn check_slots(
             return false;
         }
         previous_end = Some(end);
-        let mut needed = i128::from(number(&slot["move_min"]));
+        let Some(movement) = exact_i64(&slot["move_min"]) else {
+            return false;
+        };
+        let mut needed = i128::from(movement);
         for shot in rows(slot, "shot_ids") {
             if state.charge().is_err() {
                 return false;
@@ -239,7 +303,12 @@ fn check_slots(
             if row["scene_id"] != slot["scene_id"] || !allocated.insert(text(shot)) {
                 return false;
             }
-            needed += i128::from(number(&row["setup_min"])) + i128::from(number(&row["shoot_min"]));
+            let (Some(setup), Some(shoot)) =
+                (exact_i64(&row["setup_min"]), exact_i64(&row["shoot_min"]))
+            else {
+                return false;
+            };
+            needed += i128::from(setup) + i128::from(shoot);
         }
         if needed > i128::from(end - start) {
             return false;
@@ -336,8 +405,8 @@ mod tests {
     fn days_group_without_lexicographic_order() {
         let epoch = decision_time("2026-11-22T00:00:00Z").ok();
         let mut plan = serde_json::json!({"slots": [
-            {"id": "slot.1", "day_id": "DAY-10", "start_min": -10, "end_min": 0},
-            {"id": "slot.2", "day_id": "DAY-2", "start_min": 0, "end_min": 10}
+            {"id": "slot.1", "move_min": 0, "day_id": "DAY-10", "start_min": -10, "end_min": 0},
+            {"id": "slot.2", "move_min": 0, "day_id": "DAY-2", "start_min": 0, "end_min": 10}
         ]});
         assert!(check_slots(
             &plan,
@@ -350,7 +419,7 @@ mod tests {
             .as_array_mut()
             .unwrap()
             .push(serde_json::json!({
-                "id": "slot.3", "day_id": "DAY-10", "start_min": 10, "end_min": 20
+                "id": "slot.3", "move_min": 0, "day_id": "DAY-10", "start_min": 10, "end_min": 20
             }));
         assert!(!check_slots(
             &plan,

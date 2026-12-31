@@ -1,12 +1,13 @@
 //! I-12 scoped chronology, prior state closure and noninvented source claims.
 
+use super::evaluation::Evaluation;
 use crate::gates::context::DecisionContext;
 use crate::gates::identity::revision_pointer;
 use crate::gates::ranges::{
-    as_rule, check_span_source, closed_bible, ev, finding, finish, scene_positions,
+    as_rule, closed_bible, ev, finding, finish, scene_positions, span_bounded,
 };
 use crate::gates::report::{Finding, Status};
-use crate::gates::rights::{check_rights_clearance, RightsRequest};
+use crate::gates::rights::RightsRequest;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -16,9 +17,7 @@ fn str_of(value: &Value) -> &str {
     value.as_str().unwrap_or("")
 }
 
-fn as_i64(value: &Value) -> i64 {
-    value.as_i64().unwrap_or(0)
-}
+use super::context::exact_i64;
 
 pub fn check_source_evidence(
     identity: &str,
@@ -26,12 +25,21 @@ pub fn check_source_evidence(
     context: Option<&DecisionContext>,
     rule: &str,
 ) -> Vec<Finding> {
+    source_bounded(&mut Evaluation::new(), identity, bible, context, rule)
+}
+
+pub(super) fn source_bounded(
+    work: &mut Evaluation,
+    identity: &str,
+    bible: &Value,
+    context: Option<&DecisionContext>,
+    rule: &str,
+) -> Vec<Finding> {
     let empty = Vec::new();
-    let documentary = if bible["documentary"].is_null() {
-        Value::Object(Default::default())
-    } else {
-        bible["documentary"].clone()
-    };
+    let documentary = &bible["documentary"];
+    if !work.reserve(documentary["evidence"].as_array().map_or(0, Vec::len)) {
+        return work.limit(rule);
+    }
     let rows: Vec<&Value> = documentary["evidence"]
         .as_array()
         .unwrap_or(&empty)
@@ -79,11 +87,11 @@ pub fn check_source_evidence(
         let request = borrowing_request(bible, context);
         let mut findings = Vec::new();
         for reference in source["rights_refs"].as_array().unwrap_or(&empty) {
+            if work.charge().is_err() {
+                return work.limit(rule);
+            }
             let record = context.record_ref(str_of(reference));
-            findings.extend(as_rule(
-                rule,
-                check_rights_clearance(record, &request, Some(context)),
-            ));
+            findings.extend(as_rule(rule, work.rights(record, &request, context)));
         }
         return findings;
     }
@@ -116,7 +124,7 @@ pub fn check_source_evidence(
             ev(&[identity]),
         )];
     }
-    let mut findings = check_span_source(&row["span"], bible, Some(context), rule);
+    let mut findings = span_bounded(&row["span"], bible, Some(context), rule, work);
     let right = context.record_ref(str_of(&row["rights_record_id"]));
     if let Some(right) = &right {
         if right.get("subject") != Some(source_revision) {
@@ -129,10 +137,7 @@ pub fn check_source_evidence(
         }
     }
     let request = borrowing_request(bible, context);
-    findings.extend(as_rule(
-        rule,
-        check_rights_clearance(right, &request, Some(context)),
-    ));
+    findings.extend(as_rule(rule, work.rights(right, &request, context)));
     findings
 }
 
@@ -146,6 +151,24 @@ fn borrowing_request(bible: &Value, context: &DecisionContext) -> RightsRequest 
 }
 
 pub fn check_causality(bible: Option<&Value>, context: Option<&DecisionContext>) -> Vec<Finding> {
+    let mut work = Evaluation::new();
+    let rows = causality_bounded(bible, context, &mut work);
+    if work.budget_exceeded {
+        work.limit("I-12")
+    } else {
+        rows
+    }
+}
+
+pub(super) fn causality_bounded(
+    bible: Option<&Value>,
+    context: Option<&DecisionContext>,
+    work: &mut Evaluation,
+) -> Vec<Finding> {
+    if bible.is_some_and(|value| !work.meter(value)) {
+        return work.limit("I-12");
+    }
+
     let rule = "I-12";
     let errors = closed_bible(bible, rule);
     if !errors.is_empty() {
@@ -218,8 +241,9 @@ pub fn check_causality(bible: Option<&Value>, context: Option<&DecisionContext>)
                 "Cross-timeline causality needs a typed synchronization map",
                 ev(&[&source, &target]),
             ));
-        } else if as_i64(&source_event["chronological_order"])
-            >= as_i64(&target_event["chronological_order"])
+        } else if exact_i64(&source_event["chronological_order"])
+            .zip(exact_i64(&target_event["chronological_order"]))
+            .is_none_or(|(a, b)| a >= b)
         {
             findings.push(finding(
                 rule,
@@ -231,12 +255,7 @@ pub fn check_causality(bible: Option<&Value>, context: Option<&DecisionContext>)
         adjacency.get_mut(&source).unwrap().push(target.clone());
         *degree.get_mut(&target).unwrap() += 1;
         for identity in edge["evidence_ids"].as_array().unwrap_or(&empty) {
-            findings.extend(check_source_evidence(
-                str_of(identity),
-                bible,
-                context,
-                rule,
-            ));
+            findings.extend(source_bounded(work, str_of(identity), bible, context, rule));
         }
     }
     let mut ready: VecDeque<String> = degree
@@ -275,14 +294,10 @@ pub fn check_causality(bible: Option<&Value>, context: Option<&DecisionContext>)
         ));
     }
     let mut facts: BTreeMap<String, Value> = BTreeMap::new();
+    let declared_characters = characters.keys().copied().collect();
     for scene in scenes_arr {
-        let scene_characters: BTreeSet<&str> = scene["character_ids"]
-            .as_array()
-            .unwrap_or(&empty)
-            .iter()
-            .map(str_of)
-            .collect();
-        if !scene_characters.is_subset(&characters.keys().copied().collect()) {
+        let scene_characters: BTreeSet<&str> = work.strings(&scene["character_ids"]).collect();
+        if !scene_characters.is_subset(&declared_characters) {
             findings.push(finding(
                 rule,
                 Status::Fail,
@@ -314,12 +329,7 @@ pub fn check_causality(bible: Option<&Value>, context: Option<&DecisionContext>)
                     ));
                 }
                 for identity in evidence_ids {
-                    findings.extend(check_source_evidence(
-                        str_of(identity),
-                        bible,
-                        context,
-                        rule,
-                    ));
+                    findings.extend(source_bounded(work, str_of(identity), bible, context, rule));
                 }
             }
             if str_of(&bible["format"]).starts_with("documentary_")
@@ -349,12 +359,7 @@ pub fn check_causality(bible: Option<&Value>, context: Option<&DecisionContext>)
         for transition in scene["information_states"].as_array().unwrap_or(&empty) {
             let character = str_of(&transition["character_id"]).to_string();
             let fact_id = str_of(&transition["fact_id"]).to_string();
-            let scene_characters: BTreeSet<&str> = scene["character_ids"]
-                .as_array()
-                .unwrap_or(&empty)
-                .iter()
-                .map(str_of)
-                .collect();
+            let scene_characters: BTreeSet<&str> = work.strings(&scene["character_ids"]).collect();
             if !characters.contains_key(character.as_str())
                 || !scene_characters.contains(character.as_str())
                 || !facts.contains_key(&fact_id)
@@ -413,7 +418,9 @@ pub fn check_causality(bible: Option<&Value>, context: Option<&DecisionContext>)
                                 "Knowledge source needs cross-timeline synchronization proof",
                                 ev(&[source_id]),
                             ));
-                        } else if as_i64(&source.1["chronological_order"]) >= position.1 {
+                        } else if exact_i64(&source.1["chronological_order"])
+                            .is_none_or(|n| n >= position.1)
+                        {
                             findings.push(finding(
                                 rule,
                                 Status::Fail,
@@ -433,12 +440,7 @@ pub fn check_causality(bible: Option<&Value>, context: Option<&DecisionContext>)
                 ));
             }
             for identity in transition["evidence_ids"].as_array().unwrap_or(&empty) {
-                findings.extend(check_source_evidence(
-                    str_of(identity),
-                    bible,
-                    context,
-                    rule,
-                ));
+                findings.extend(source_bounded(work, str_of(identity), bible, context, rule));
             }
             state.insert(key, after.to_string());
         }
@@ -465,12 +467,7 @@ pub fn check_causality(bible: Option<&Value>, context: Option<&DecisionContext>)
                 ));
             }
             for identity in evidence_ids {
-                findings.extend(check_source_evidence(
-                    str_of(identity),
-                    bible,
-                    context,
-                    rule,
-                ));
+                findings.extend(source_bounded(work, str_of(identity), bible, context, rule));
             }
         }
     }

@@ -1,23 +1,23 @@
 //! Clean room I-14 exact lifecycle readiness, independent locks and department review.
 
+use super::evaluation::Evaluation;
 use std::collections::BTreeSet;
 
 use serde_json::Value;
 
-use crate::gates::approvals::check_human_approval;
-use crate::gates::causality::check_causality;
+use crate::gates::causality::causality_bounded;
 use crate::gates::context::DecisionContext;
-use crate::gates::continuity::check_continuity;
-use crate::gates::formats::check_format_truth;
+use crate::gates::continuity::continuity_bounded;
+use crate::gates::formats::format_truth_bounded;
 use crate::gates::identity::revision_pointer;
 use crate::gates::ranges::{
-    as_rule, check_ranges, closed_bible, finding, finish, resolve_bible_subject,
+    as_rule, closed_bible, finding, finish, ranges_bounded, resolve_bible_bounded,
 };
 use crate::gates::report::{Finding, Status};
-use crate::gates::rights::{check_rights_clearance, RightsRequest};
-use crate::gates::timing::check_timing_and_closure;
+use crate::gates::rights::RightsRequest;
+use crate::gates::timing::timing_bounded;
 
-type GateCheck = fn(Option<&Value>, Option<&DecisionContext>) -> Vec<Finding>;
+type GateCheck = fn(Option<&Value>, Option<&DecisionContext>, &mut Evaluation) -> Vec<Finding>;
 
 const PHYSICAL_DEPARTMENTS: &[&str] = &[
     "production",
@@ -64,6 +64,24 @@ pub fn check_bible_readiness(
     bible: Option<&Value>,
     context: Option<&DecisionContext>,
 ) -> Vec<Finding> {
+    let mut work = Evaluation::new();
+    let rows = bible_readiness_bounded(bible, context, &mut work);
+    if work.budget_exceeded {
+        work.limit("I-14")
+    } else {
+        rows
+    }
+}
+
+pub(super) fn bible_readiness_bounded(
+    bible: Option<&Value>,
+    context: Option<&DecisionContext>,
+    work: &mut Evaluation,
+) -> Vec<Finding> {
+    if bible.is_some_and(|value| !work.meter(value)) {
+        return work.limit("I-14");
+    }
+
     let rule = "I-14";
     let errors = closed_bible(bible, rule);
     if !errors.is_empty() {
@@ -79,17 +97,23 @@ pub fn check_bible_readiness(
         )];
     }
     let mut findings: Vec<Finding> = Vec::new();
-    let checks: [GateCheck; 5] = [
-        check_ranges,
-        check_causality,
-        check_continuity,
-        check_format_truth,
-        check_timing_and_closure,
+    let checks: [GateCheck; 4] = [
+        ranges_bounded,
+        causality_bounded,
+        continuity_bounded,
+        format_truth_bounded,
     ];
     for check in checks {
-        findings.extend(as_rule(rule, check(Some(bible), context)));
+        findings.extend(as_rule(rule, check(Some(bible), context, work)));
+        if work.budget_exceeded {
+            return work.limit(rule);
+        }
     }
-    let actual = resolve_bible_subject(bible, context);
+    findings.extend(as_rule(
+        rule,
+        timing_bounded(Some(bible), context, work, None),
+    ));
+    let actual = resolve_bible_bounded(bible, context, work);
     let (actual, context) = match (actual, context) {
         (Some(actual), Some(context)) => (actual, context),
         _ => {
@@ -108,6 +132,9 @@ pub fn check_bible_readiness(
     }
     let mut approvals: Vec<&Value> = Vec::new();
     for identity in array(bible, "approval_ids") {
+        if work.charge().is_err() {
+            return work.limit(rule);
+        }
         let identity = identity.as_str().unwrap_or("");
         match context.record_ref(identity) {
             None => findings.push(finding(
@@ -125,10 +152,7 @@ pub fn check_bible_readiness(
                         vec![identity.to_string()],
                     ));
                 } else {
-                    findings.extend(as_rule(
-                        rule,
-                        check_human_approval(Some(approval), None, None, Some(context), None),
-                    ));
+                    findings.extend(as_rule(rule, work.approval_checks(context, approval, None)));
                     approvals.push(approval);
                 }
             }
@@ -155,6 +179,9 @@ pub fn check_bible_readiness(
     }
     let mut required: Vec<(&str, Vec<Value>)> =
         vec![("script_lock", vec![bible["script_revision"].clone()])];
+    if !work.reserve(array(&actual, "dependencies").len()) {
+        return work.limit(rule);
+    }
     let mut visuals: Vec<Value> = array(&actual, "dependencies")
         .iter()
         .filter(|edge| {
@@ -183,6 +210,9 @@ pub fn check_bible_readiness(
             anchors.extend(array(&row["ai"], "lighting_anchors").to_vec());
             for anchor in anchors {
                 let revision = anchor["revision"].clone();
+                if !work.reserve(visuals.len()) {
+                    return work.limit(rule);
+                }
                 if !visuals.contains(&revision) {
                     visuals.push(revision);
                 }
@@ -201,39 +231,36 @@ pub fn check_bible_readiness(
             required.push(("physical_safety_legal_clearance", vec![subject.clone()]));
         }
     }
-    let mut rights_ids: BTreeSet<String> = array(bible, "rights_record_ids")
-        .iter()
-        .filter_map(|v| v.as_str().map(String::from))
-        .collect();
+    let mut rights_ids = work.ids(&bible["rights_record_ids"]);
     for character in array(bible, "characters") {
-        for value in array(character, "rights_record_ids") {
-            rights_ids.insert(value.as_str().unwrap_or("").to_string());
-        }
-        for value in array(&character["voice"], "voice_rights_ids") {
-            rights_ids.insert(value.as_str().unwrap_or("").to_string());
-        }
+        rights_ids.extend(work.ids(&(character)["rights_record_ids"]));
+        rights_ids.extend(work.ids(&(&character["voice"])["voice_rights_ids"]));
     }
     for location in array(bible, "locations") {
-        for value in array(&location["physical"], "permits_rights_ids") {
-            rights_ids.insert(value.as_str().unwrap_or("").to_string());
-        }
+        rights_ids.extend(work.ids(&(&location["physical"])["permits_rights_ids"]));
     }
     rights_ids.remove("");
     if !rights_ids.is_empty() {
         for identity in &rights_ids {
+            if work.charge().is_err() {
+                return work.limit(rule);
+            }
             let record = context.record_ref(identity);
             findings.extend(as_rule(
                 rule,
-                check_rights_clearance(
+                work.rights(
                     record,
                     &scope_request(&str_of(bible, "project_id"), Some(context)),
-                    Some(context),
+                    context,
                 ),
             ));
         }
     }
     for (kind, subjects) in &required {
         for exact in subjects {
+            if !work.reserve(approvals.len().saturating_mul(2)) {
+                return work.limit(rule);
+            }
             let matches: Vec<&Value> = approvals
                 .iter()
                 .copied()
@@ -254,9 +281,12 @@ pub fn check_bible_readiness(
                 ));
             } else {
                 for record in matches {
+                    if work.charge().is_err() {
+                        return work.limit(rule);
+                    }
                     findings.extend(as_rule(
                         rule,
-                        check_human_approval(Some(record), Some(exact), None, Some(context), None),
+                        work.approval_checks(context, record, Some(exact)),
                     ));
                 }
             }
@@ -278,6 +308,9 @@ pub fn check_bible_readiness(
     }
     let mut admitted: BTreeSet<String> = BTreeSet::new();
     for (_, record) in context.trusted_evidence_slice() {
+        if work.charge().is_err() {
+            return work.limit(rule);
+        }
         let record = record.record_ref();
         if record["kind"].as_str() == Some("department_review")
             && subject.as_ref() == Some(&record["subject"])

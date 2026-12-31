@@ -11,11 +11,11 @@ use serde_json::Value;
 
 use crate::canonical::canonicalize;
 use crate::gates::approvals::{check_human_approval_in_graph, check_human_authentication_borrowed};
-use crate::gates::context::{decision_time, DecisionContext};
+use crate::gates::context::{decision_time, exact_i64, DecisionContext};
 use crate::gates::continuity::check_anchor_bounded;
 use crate::gates::identity::revision_pointer;
 use crate::gates::ranges::{
-    as_rule, closed_bible, finding, finish, rational_duration, resolve_bible_subject, walk_objects,
+    as_rule, closed_bible, finding, finish, rational_duration, resolve_bible_bounded, walk_objects,
 };
 use crate::gates::rational::Rational;
 use crate::gates::report::{Finding, Status};
@@ -62,8 +62,13 @@ fn array<'a>(value: &'a Value, key: &str) -> &'a [Value] {
     value[key].as_array().map(|a| a.as_slice()).unwrap_or(&[])
 }
 
-fn int_of(value: &Value) -> i64 {
-    value.as_i64().unwrap_or(0)
+fn invalid_integer() -> Vec<Finding> {
+    vec![finding(
+        "I-16",
+        Status::Fail,
+        "Expected an exact safe timing integer",
+        vec![],
+    )]
 }
 
 fn closed_typed(record: Option<&Value>, definition: &str) -> Vec<Finding> {
@@ -101,6 +106,7 @@ fn closed_typed(record: Option<&Value>, definition: &str) -> Vec<Finding> {
 }
 
 fn typed_admitted(
+    state: &mut Evaluation,
     record: &Value,
     bible: Option<&Value>,
     context: Option<&DecisionContext>,
@@ -112,6 +118,9 @@ fn typed_admitted(
     if record["project_id"] != context.data_ref()["project_id"] {
         return false;
     }
+    if !state.reserve(context.indexed_records_slice().len()) {
+        return false;
+    }
     if context
         .indexed_records_slice()
         .iter()
@@ -120,7 +129,7 @@ fn typed_admitted(
         return true;
     }
     if let Some(bible) = bible {
-        if resolve_bible_subject(bible, Some(context)).is_some() {
+        if resolve_bible_bounded(bible, Some(context), state).is_some() {
             for field in [
                 "drift_audits",
                 "audio_certifications",
@@ -132,14 +141,24 @@ fn typed_admitted(
             }
         }
     }
-    context.indexed_records_slice().iter().any(|(_, item)| {
-        item["media_type"].as_str() == Some("application/json")
-            && item.get("artifact_id").is_some()
-            && revision_pointer(item)
-                .and_then(|p| context.content_record_shared(&p))
-                .as_deref()
-                == Some(record)
-    })
+    for (_, item) in context.indexed_records_slice() {
+        if state.charge().is_err() {
+            return false;
+        }
+        if item["media_type"] == "application/json" && item.get("artifact_id").is_some() {
+            if let Some(body) =
+                revision_pointer(item).and_then(|p| context.content_record_shared(&p))
+            {
+                if !state.meter(&body) {
+                    return false;
+                }
+                if body.as_ref() == record {
+                    return true;
+                }
+            }
+        }
+    }
+    false
 }
 
 type Unique<'a> = BTreeMap<String, Option<&'a Value>>;
@@ -166,6 +185,7 @@ struct TimingIndex<'a> {
 impl<'a> TimingIndex<'a> {
     fn admitted(
         &self,
+        state: &mut Evaluation,
         record: &Value,
         bible: Option<&Value>,
         context: Option<&DecisionContext>,
@@ -174,7 +194,7 @@ impl<'a> TimingIndex<'a> {
             return self.embedded
                 && context.is_some_and(|c| c.data_ref()["project_id"] == record["project_id"]);
         }
-        typed_admitted(record, bible, context)
+        typed_admitted(state, record, bible, context)
     }
     fn build(
         bible: Option<&'a Value>,
@@ -199,6 +219,7 @@ impl<'a> TimingIndex<'a> {
                 }
                 for scene in array(bible, "scenes") {
                     for shot in array(scene, "shot_ids") {
+                        state.charge().ok()?;
                         index(&mut ix.owners, shot.as_str()?.into(), scene);
                     }
                 }
@@ -207,6 +228,7 @@ impl<'a> TimingIndex<'a> {
                         let id = str_of(row, "state_id");
                         index(&mut ix.lights, id.clone(), row);
                         for scene in array(row, "scene_ids") {
+                            state.charge().ok()?;
                             ix.lit.insert((id.clone(), scene.as_str()?.into()));
                         }
                     }
@@ -327,7 +349,7 @@ fn cadence_matches(samples: &[Value], count: i64, cadence: i64) -> bool {
     samples.len() as i64 == size
         && samples.iter().enumerate().all(|(i, s)| {
             let i = i as i64;
-            s.as_i64() == Some(if i == regular { last } else { i * cadence })
+            exact_i64(s) == Some(if i == regular { last } else { i * cadence })
         })
 }
 fn scope_request(
@@ -355,13 +377,6 @@ pub fn check_drift_audit(
     if manifest.is_some_and(|v| !state.meter(v)) || bible.is_some_and(|v| !state.meter(v)) {
         return limit();
     }
-    if let Some(c) = context {
-        for _ in c.indexed_records_slice() {
-            if state.charge().is_err() {
-                return limit();
-            }
-        }
-    }
     let Some(ix) = TimingIndex::build(bible, context, &mut state, false, true) else {
         return limit();
     };
@@ -386,7 +401,7 @@ fn drift_audit(
     }
     let manifest = manifest.unwrap();
     let mut findings: Vec<Finding> = Vec::new();
-    if !ix.admitted(manifest, bible, context) {
+    if !ix.admitted(state, manifest, bible, context) {
         findings.push(finding(
             rule,
             Status::Blocked,
@@ -415,11 +430,13 @@ fn drift_audit(
             vec![],
         )),
         Some(row) => {
-            if !cadence_matches(
-                array(manifest, "sampled_frames"),
-                int_of(&row["duration"]["frames"]),
-                int_of(&manifest["cadence"]),
-            ) {
+            let (Some(frames), Some(cadence)) = (
+                exact_i64(&row["duration"]["frames"]),
+                exact_i64(&manifest["cadence"]),
+            ) else {
+                return invalid_integer();
+            };
+            if !cadence_matches(array(manifest, "sampled_frames"), frames, cadence) {
                 findings.push(finding(
                     rule,
                     Status::Fail,
@@ -589,13 +606,6 @@ pub fn check_audio_certification(
     if certification.is_some_and(|v| !state.meter(v)) || bible.is_some_and(|v| !state.meter(v)) {
         return limit();
     }
-    if let Some(c) = context {
-        for _ in c.indexed_records_slice() {
-            if state.charge().is_err() {
-                return limit();
-            }
-        }
-    }
     let Some(ix) = TimingIndex::build(bible, context, &mut state, false, true) else {
         return limit();
     };
@@ -628,7 +638,7 @@ fn audio_certification(
             vec![],
         ));
     }
-    if !ix.admitted(certification, bible, context) {
+    if !ix.admitted(state, certification, bible, context) {
         findings.push(finding(
             rule,
             Status::Blocked,
@@ -812,13 +822,6 @@ pub fn check_generation_request(
     if request.is_some_and(|v| !state.meter(v)) || bible.is_some_and(|v| !state.meter(v)) {
         return limit();
     }
-    if let Some(c) = context {
-        for _ in c.indexed_records_slice() {
-            if state.charge().is_err() {
-                return limit();
-            }
-        }
-    }
     let Some(ix) = TimingIndex::build(bible, context, &mut state, true, true) else {
         return limit();
     };
@@ -843,7 +846,7 @@ fn generation_request(
     }
     let request = request.unwrap();
     let mut findings: Vec<Finding> = Vec::new();
-    if !ix.admitted(request, bible, context) {
+    if !ix.admitted(state, request, bible, context) {
         findings.push(finding(
             rule,
             Status::Blocked,
@@ -875,9 +878,13 @@ fn generation_request(
         .copied()
         .flatten()
     {
-        let frames = int_of(&shot["duration"]["frames"]);
-        let hold = int_of(&request["end_state"]["hold_frames"]);
-        let blend = int_of(&request["seam_plan"]["blend_frames"]);
+        let (Some(frames), Some(hold), Some(blend)) = (
+            exact_i64(&shot["duration"]["frames"]),
+            exact_i64(&request["end_state"]["hold_frames"]),
+            exact_i64(&request["seam_plan"]["blend_frames"]),
+        ) else {
+            return invalid_integer();
+        };
         if hold > frames || blend.checked_add(hold).is_none_or(|n| n > frames) {
             findings.push(finding(
                 rule,
@@ -904,7 +911,10 @@ fn generation_request(
     }
     let seam = &request["seam_plan"];
     let hard_cut = seam["seam_strategy"].as_str() == Some("HARD_CUT");
-    let blend_zero = int_of(&seam["blend_frames"]) == 0;
+    let Some(blend) = exact_i64(&seam["blend_frames"]) else {
+        return invalid_integer();
+    };
+    let blend_zero = blend == 0;
     if (hard_cut && !blend_zero) || (!hard_cut && blend_zero) {
         findings.push(finding(
             rule,
@@ -1091,14 +1101,7 @@ pub(super) fn timing_bounded(
     let mut findings: Vec<Finding> = Vec::new();
     let mut subject = pin;
     if subject.is_none() {
-        if let Some(c) = context {
-            for _ in c.indexed_records_slice() {
-                if state.charge().is_err() {
-                    return limit();
-                }
-            }
-        }
-        subject = resolve_bible_subject(bible, context)
+        subject = resolve_bible_bounded(bible, context, state)
             .as_ref()
             .and_then(revision_pointer);
     }
@@ -1119,6 +1122,9 @@ pub(super) fn timing_bounded(
     let mut shot_list: Vec<String> = Vec::new();
     for scene in array(bible, "scenes") {
         for shot in array(scene, "shot_ids") {
+            if state.charge().is_err() {
+                return limit();
+            }
             shot_list.push(shot.as_str().unwrap_or("").to_string());
         }
     }
@@ -1146,7 +1152,7 @@ pub(super) fn timing_bounded(
         && boards
             .iter()
             .enumerate()
-            .any(|(i, b)| int_of(&b["sequence_index"]) != i as i64)
+            .any(|(i, b)| exact_i64(&b["sequence_index"]) != Some(i as i64))
     {
         findings.push(finding(
             rule,
@@ -1213,13 +1219,15 @@ pub(super) fn timing_bounded(
             ));
         }
         let tc = &panel["timecode"];
-        let rate = Rational::new(
-            int_of(&tc["duration"]["frame_rate"]["numerator"]) as i128,
-            int_of(&tc["duration"]["frame_rate"]["denominator"]) as i128,
-        )
-        .ok();
-        let start = int_of(&tc["start_frame"]);
-        let frames = int_of(&tc["duration"]["frames"]);
+        let (Some(num), Some(den), Some(start), Some(frames)) = (
+            exact_i64(&tc["duration"]["frame_rate"]["numerator"]),
+            exact_i64(&tc["duration"]["frame_rate"]["denominator"]),
+            exact_i64(&tc["start_frame"]),
+            exact_i64(&tc["duration"]["frames"]),
+        ) else {
+            return invalid_integer();
+        };
+        let rate = Rational::new(num.into(), den.into()).ok();
         if let (Some(previous_end), Some(previous_rate), Some(rate)) =
             (previous_end, previous_rate.as_ref(), rate.as_ref())
         {
@@ -1301,10 +1309,13 @@ pub(super) fn timing_bounded(
             let (profile, errors) = ix.profile(&subject, context, None);
             findings.extend(errors);
             if let Some(profile) = profile {
-                let rate = Rational::new(
-                    int_of(&profile["frame_rate"]["numerator"]).into(),
-                    int_of(&profile["frame_rate"]["denominator"]).into(),
-                );
+                let (Some(num), Some(den)) = (
+                    exact_i64(&profile["frame_rate"]["numerator"]),
+                    exact_i64(&profile["frame_rate"]["denominator"]),
+                ) else {
+                    return invalid_integer();
+                };
+                let rate = Rational::new(num.into(), den.into());
                 for duration in boards
                     .iter()
                     .map(|r| &r["duration"])
@@ -1313,7 +1324,10 @@ pub(super) fn timing_bounded(
                     let product = rate
                         .clone()
                         .and_then(|r| rational_duration(duration)?.checked_mul(r));
-                    if product != Ok(Rational::from_int(int_of(&duration["frames"]).into())) {
+                    let Some(frames) = exact_i64(&duration["frames"]) else {
+                        return invalid_integer();
+                    };
+                    if product != Ok(Rational::from_int(frames.into())) {
                         findings.push(finding(
                             rule,
                             Status::Fail,

@@ -7,15 +7,17 @@
 //! VOICE-01 uses a private CPython compatible MT19937 replay, masked review
 //! packets, independently authenticated custody and exactly one eligible reader.
 
+use super::context::exact_i64;
+use super::evaluation::Evaluation;
 use super::voice_rng::VoiceRandom;
 use crate::canonical::{parse_ijson, sha256_canonical};
-use crate::gates::approvals::{check_authenticated_human, check_human_approval};
 use crate::gates::context::DecisionContext;
 use crate::gates::identity::revision_pointer;
 use crate::gates::report::Status as GateStatus;
 use crate::gates::schemas::KernelSchemas;
 use crate::gates::sidecar::{
-    finding, locked_bible, ordered, revision, span_key, EvidenceError, Finding, ScriptSpans, Status,
+    finding, locked_bible_bounded, ordered, revision_bounded, span_key, EvidenceError, Finding,
+    ScriptSpans, Status,
 };
 use icu_casemap::CaseMapper;
 use icu_normalizer::properties::CanonicalCombiningClassMap;
@@ -84,10 +86,10 @@ pub fn input_caps(data: &Value) -> Vec<Finding> {
     Vec::new()
 }
 
-fn tick(event: &Value) -> (i64, i64) {
+fn tick(event: &Value) -> (Option<i64>, Option<i64>) {
     (
-        event["story_tick"].as_i64().unwrap_or(0),
-        event["within_tick"].as_i64().unwrap_or(0),
+        exact_i64(&event["story_tick"]),
+        exact_i64(&event["within_tick"]),
     )
 }
 
@@ -124,7 +126,7 @@ impl EdgeBudget {
 }
 
 type StateKey = (String, String, String);
-type SameSlot = BTreeMap<(StateKey, String, (i64, i64)), Vec<(Outcome, Value)>>;
+type SameSlot = BTreeMap<(StateKey, String, (Option<i64>, Option<i64>)), Vec<(Outcome, Value)>>;
 type EvaluatedPair = (BTreeMap<Outcome, Option<Value>>, Option<Value>);
 
 /// A state history outcome value: a goal id, a known/unknown fact, or the
@@ -615,11 +617,14 @@ fn source_checks(
                             "Line does not bind dialogue of its claimed speaker",
                         ));
                     }
-                    let offset =
-                        span["first_line"].as_u64().unwrap_or(0) as usize - element.line_start;
-                    let count = span["last_line"].as_u64().unwrap_or(0) as usize
-                        - span["first_line"].as_u64().unwrap_or(0) as usize
-                        + 1;
+                    let line = |key: &str| {
+                        exact_i64(&span[key])
+                            .and_then(|n| usize::try_from(n).ok())
+                            .ok_or_else(|| EvidenceError::fail("Invalid line number"))
+                    };
+                    let first = line("first_line")?;
+                    let offset = first - element.line_start;
+                    let count = line("last_line")? - first + 1;
                     let lines: Vec<&str> = element.text.split('\n').collect();
                     let end = (offset + count).min(lines.len());
                     let start = offset.min(end);
@@ -647,7 +652,7 @@ fn source_checks(
     }
     let mut ranks: Vec<i64> = scenes
         .values()
-        .map(|scene| scene["presentation"].as_i64().unwrap_or(0))
+        .filter_map(|scene| exact_i64(&scene["presentation"]))
         .collect();
     ranks.sort();
     let expected: Vec<i64> = (1..=scenes.len() as i64).collect();
@@ -999,20 +1004,20 @@ fn outcome_of(item: &Value, group: &BTreeMap<String, (Outcome, Value)>) -> Outco
         .unwrap_or(Outcome::None)
 }
 
-fn authenticated(record: &Value, who: &str, subject: &Value, context: &DecisionContext) -> bool {
+fn authenticated(
+    work: &mut Evaluation,
+    record: &Value,
+    who: &str,
+    subject: &Value,
+    context: &DecisionContext,
+) -> bool {
     let evidence_ids = vec![str_of(&record["authentication_evidence_id"]).to_string()];
-    let checks = check_authenticated_human(
-        Some(&record[who]),
-        &evidence_ids,
-        subject,
-        Some(context),
-        "BEAT-01",
-        None,
-    );
+    let checks = work.authenticate(&record[who], &evidence_ids, subject, context, "BEAT-01");
     !checks.is_empty() && checks.iter().all(|c| c.status == GateStatus::Pass)
 }
 
 fn evaluate_exception(
+    work: &mut Evaluation,
     entry: &Value,
     data: &Value,
     expected: &BTreeMap<String, Value>,
@@ -1028,7 +1033,8 @@ fn evaluate_exception(
             "Exception does not uniquely target a locked beat in this contract",
         ));
     }
-    let (_, raw) = revision(
+    let (_, raw) = revision_bounded(
+        work,
         Some(context),
         str_of(&data["project_id"]),
         &entry["disposition_ref"],
@@ -1038,15 +1044,18 @@ fn evaluate_exception(
     let text = std::str::from_utf8(raw)
         .map_err(|_| EvidenceError::InvalidValue("Disposition bytes are not UTF-8".to_string()))?;
     let record = parse_ijson(text).map_err(EvidenceError::InvalidValue)?;
+    if !work.meter(&record) {
+        return Err(EvidenceError::blocked("Disposition work budget exceeded"));
+    }
     let mismatch = ["rule", "scope_ref", "subject_id", "reason"]
         .iter()
         .any(|key| record[*key] != entry[*key]);
     let authority = str_of(&record["issuer"]["authority"]);
     if !record.is_object()
-        || !validate(&record, Some("BeatDisposition")).is_empty()
+        || !KernelSchemas::shared().is_valid(&record, SCHEMA, Some("BeatDisposition"))
         || mismatch
         || record["script"] != data["script"]
-        || !authenticated(&record, "issuer", &entry["disposition_ref"], context)
+        || !authenticated(work, &record, "issuer", &entry["disposition_ref"], context)
         || !matches!(authority, "founder" | "approving_body_delegate")
     {
         return Err(EvidenceError::fail(
@@ -1067,6 +1076,7 @@ fn evaluate_exception(
 }
 
 fn beats(
+    work: &mut Evaluation,
     data: &Value,
     locked: &Value,
     context: &DecisionContext,
@@ -1110,7 +1120,7 @@ fn beats(
             .get(&identity)
             .map(|row| vec![row["span"].clone()])
             .unwrap_or_default();
-        match evaluate_exception(entry, data, &expected, &treated, context) {
+        match evaluate_exception(work, entry, data, &expected, &treated, context) {
             Ok(record) => {
                 treated.insert(identity);
                 dispositions.push(record);
@@ -1753,12 +1763,12 @@ pub fn sample_voice(
 }
 
 fn voice_lock_signers(
+    work: &mut Evaluation,
     envelope: &Value,
     reference: &Value,
     context: &DecisionContext,
 ) -> BTreeMap<String, BTreeSet<String>> {
     let mut signers: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    let mut work = super::evaluation::Evaluation::new();
     for identity in envelope["approval_refs"].as_array().into_iter().flatten() {
         if work.charge().is_err() {
             return BTreeMap::new();
@@ -1772,8 +1782,7 @@ fn voice_lock_signers(
         let Some(approval) = approval else {
             continue;
         };
-        let checks =
-            check_human_approval(Some(approval), Some(reference), None, Some(context), None);
+        let checks = work.approval_checks(context, approval, Some(reference));
         if checks.is_empty() || checks.iter().any(|check| check.status != GateStatus::Pass) {
             continue;
         }
@@ -1788,13 +1797,12 @@ fn voice_lock_signers(
             let Some(evidence_id) = evidence_id.as_str() else {
                 continue;
             };
-            let checks = check_authenticated_human(
-                Some(human),
+            let checks = work.authenticate(
+                human,
                 &[evidence_id.to_string()],
                 reference,
-                Some(context),
+                context,
                 "I-04",
-                None,
             );
             let proof = context.evidence(evidence_id);
             if !checks.is_empty()
@@ -1817,12 +1825,20 @@ fn voice_lock_signers(
     signers
 }
 
-fn voice_custody_proven(spec: &Value, contract: &Value, context: &DecisionContext) -> bool {
+fn voice_custody_proven(
+    work: &mut Evaluation,
+    spec: &Value,
+    contract: &Value,
+    context: &DecisionContext,
+) -> bool {
     let custodian = &spec["answer_key_custodian"];
     if custodian.is_null() {
         return false;
     }
     for (identity, proof) in context.trusted_evidence_slice() {
+        if work.charge().is_err() {
+            return false;
+        }
         let proof = proof.record_ref();
         if proof["kind"] != json!("human_authentication") || proof["subject"] != *contract {
             continue;
@@ -1837,13 +1853,12 @@ fn voice_custody_proven(spec: &Value, contract: &Value, context: &DecisionContex
             "approver_type": "human", "human_id": details["human_id"],
             "authority": details["authority"],
         });
-        let checks = check_authenticated_human(
-            Some(&human),
+        let checks = work.authenticate(
+            &human,
             std::slice::from_ref(identity),
             contract,
-            Some(context),
+            context,
             "I-04",
-            None,
         );
         if !checks.is_empty() && checks.iter().all(|check| check.status == GateStatus::Pass) {
             return true;
@@ -1853,6 +1868,7 @@ fn voice_custody_proven(spec: &Value, contract: &Value, context: &DecisionContex
 }
 
 fn voice(
+    work: &mut Evaluation,
     data: &Value,
     locked: &Value,
     contract_envelope: &Value,
@@ -1862,7 +1878,13 @@ fn voice(
 ) -> Finding {
     let target = json!({"overall": 16, "per_principal": 6, "sample_size": 20});
     let spec = &locked["voice"];
-    let sample = if spec.is_null() {
+    let sample = if spec.is_null()
+        || !work.reserve(
+            rows_of(data, "lines")
+                .len()
+                .saturating_mul(2)
+                .saturating_add(script_names.len()),
+        ) {
         None
     } else {
         sample_voice(rows_of(data, "lines"), dialogue, spec, script_names)
@@ -1890,8 +1912,8 @@ fn voice(
             )
         }
     };
-    let signers = voice_lock_signers(contract_envelope, &data["contract"], context);
-    let custody = voice_custody_proven(spec, &data["contract"], context);
+    let signers = voice_lock_signers(work, contract_envelope, &data["contract"], context);
+    let custody = voice_custody_proven(work, spec, &data["contract"], context);
     if !custody || signers.is_empty() || signers.values().any(BTreeSet::is_empty) {
         return finding(
             "VOICE-01",
@@ -1910,6 +1932,9 @@ fn voice(
 
     let mut reviews = Vec::new();
     for (_, envelope) in context.indexed_records_slice() {
+        if work.charge().is_err() {
+            break;
+        }
         if envelope["kind"] != json!("review")
             || envelope["media_type"] != json!("application/json")
         {
@@ -1921,11 +1946,15 @@ fn voice(
         let Some(record) = context.content_record_shared(&reference) else {
             continue;
         };
+        if !work.meter(&record) {
+            break;
+        }
         if record["sample_sha256"] != json!(digest)
-            || !validate(&record, Some("VoiceReview")).is_empty()
+            || !KernelSchemas::shared().is_valid(&record, SCHEMA, Some("VoiceReview"))
             || record["script"] != data["script"]
             || record["contract"] != data["contract"]
-            || revision(
+            || revision_bounded(
+                work,
                 Some(context),
                 str_of(&data["project_id"]),
                 &reference,
@@ -1938,13 +1967,12 @@ fn voice(
         }
         let evidence_id = str_of(&record["authentication_evidence_id"]);
         let proof = context.evidence(evidence_id);
-        let authenticated = check_authenticated_human(
-            Some(&record["reader"]),
+        let authenticated = work.authenticate(
+            &record["reader"],
             &[evidence_id.to_string()],
             &reference,
-            Some(context),
+            context,
             "I-04",
-            None,
         );
         if proof.is_some_and(|proof| {
             proof.record_ref()["details"]["signer_key_id"] == record["reader_key_id"]
@@ -1984,7 +2012,7 @@ fn voice(
         }
     }
     let overall = scores.values().sum::<usize>();
-    let status = if overall >= 16 && scores.values().min().copied().unwrap_or(0) >= 6 {
+    let status = if overall >= 16 && scores.values().min().is_some_and(|score| *score >= 6) {
         Status::Pass
     } else {
         Status::Fail
@@ -2002,11 +2030,40 @@ fn voice(
 
 /// Evaluate the closed v1 narrative ledger against admitted offline evidence.
 pub fn check_narrative(data: &Value, context: Option<&DecisionContext>) -> Vec<Finding> {
+    narrative_bounded(data, context, &mut Evaluation::new())
+}
+
+pub(crate) fn narrative_bounded(
+    data: &Value,
+    context: Option<&DecisionContext>,
+    work: &mut Evaluation,
+) -> Vec<Finding> {
+    let rows = narrative_inner(data, context, work);
+    if work.budget_exceeded {
+        return vec![finding(
+            "NAR-01",
+            Status::Blocked,
+            &[],
+            &[],
+            json!("Bounded evaluation"),
+            json!("Work budget exceeded"),
+        )];
+    }
+    rows
+}
+fn narrative_inner(
+    data: &Value,
+    context: Option<&DecisionContext>,
+    work: &mut Evaluation,
+) -> Vec<Finding> {
     let mut findings = input_caps(data);
     if !findings.is_empty() {
         return findings;
     }
 
+    if !work.meter(data) {
+        return vec![];
+    }
     let errors = validate(data, None);
     if !errors.is_empty() {
         return vec![finding(
@@ -2021,8 +2078,9 @@ pub fn check_narrative(data: &Value, context: Option<&DecisionContext>) -> Vec<F
 
     let loaded = (|| -> Result<LoadedNarrative<'_>, EvidenceError> {
         let project = str_of(&data["project_id"]);
-        let source = ScriptSpans::read(context, project, &data["script"])?;
-        let (contract_envelope, raw) = revision(
+        let source = ScriptSpans::read_bounded(work, context, project, &data["script"])?;
+        let (contract_envelope, raw) = revision_bounded(
+            work,
             context,
             project,
             &data["contract"],
@@ -2032,7 +2090,7 @@ pub fn check_narrative(data: &Value, context: Option<&DecisionContext>) -> Vec<F
         let context = context.ok_or_else(|| {
             EvidenceError::blocked("Complete authenticated project evidence is unavailable")
         })?;
-        let bible = locked_bible(context, project, &data["bible"], &data["script"])?;
+        let bible = locked_bible_bounded(work, context, project, &data["bible"], &data["script"])?;
         let cast_names: BTreeMap<String, String> = rows_of(&bible, "characters")
             .iter()
             .map(|row| {
@@ -2045,9 +2103,16 @@ pub fn check_narrative(data: &Value, context: Option<&DecisionContext>) -> Vec<F
         let text = std::str::from_utf8(raw)
             .map_err(|_| EvidenceError::InvalidValue("Contract bytes are not UTF-8".to_string()))?;
         let contract = parse_ijson(text).map_err(EvidenceError::InvalidValue)?;
+        if !work.meter(&contract) {
+            return Err(EvidenceError::blocked("Contract work budget exceeded"));
+        }
         let locked = contract.get("narrative").cloned();
         let locked = match locked {
-            Some(locked) if validate(&locked, Some("LockedNarrative")).is_empty() => locked,
+            Some(locked)
+                if KernelSchemas::shared().is_valid(&locked, SCHEMA, Some("LockedNarrative")) =>
+            {
+                locked
+            }
             _ => {
                 return Err(EvidenceError::blocked(
                     "Locked contract has no evaluable v1 narrative projection",
@@ -2106,6 +2171,7 @@ pub fn check_narrative(data: &Value, context: Option<&DecisionContext>) -> Vec<F
         ordering_complete,
     ));
     findings.extend(beats(
+        work,
         data,
         &locked,
         context,
@@ -2200,11 +2266,15 @@ pub fn check_narrative(data: &Value, context: Option<&DecisionContext>) -> Vec<F
     }
     let mut script_names: BTreeSet<String> = cast_names.values().cloned().collect();
     for (element, _, _) in source.elements.values() {
+        if work.charge().is_err() {
+            return vec![];
+        }
         if element.kind == crate::gates::fountain::Kind::Character {
             script_names.insert(element.text.split('(').next().unwrap_or("").to_string());
         }
     }
     findings.push(voice(
+        work,
         data,
         &locked,
         contract_envelope,
@@ -2345,5 +2415,31 @@ mod voice_mask_tests {
             mask.mask_with_budget("Neutral line.", &mut used_steps),
             Err(VoiceMaskError::MatchBudgetExceeded)
         );
+    }
+}
+
+#[cfg(test)]
+mod shared_budget_tests {
+    use super::*;
+
+    #[test]
+    fn voice_signers_cannot_restart_the_authority_budget() {
+        let c = DecisionContext::from_test_parts(
+            json!({"graph_complete":true,"decision_at":"2026-11-22T00:00:00Z"}),
+            String::new(),
+            vec![],
+            vec![],
+            true,
+            Default::default(),
+        );
+        let mut work = Evaluation::with_budget(3);
+        work.charge().unwrap();
+        let env = json!({"approval_refs":[null,"APR-01",false]});
+        assert!(voice_lock_signers(&mut work, &env, &Value::Null, &c).is_empty());
+        assert!(work.budget_exceeded && work.revocation_closure.is_none());
+        let rows = narrative_bounded(&json!({}), Some(&c), &mut work);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].rule, "NAR-01");
+        assert_eq!(rows[0].status, Status::Blocked);
     }
 }

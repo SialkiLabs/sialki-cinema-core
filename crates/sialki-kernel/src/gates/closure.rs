@@ -12,8 +12,14 @@ fn blocked(reason: &str) -> Vec<Finding> {
     vec![finding("I-16", Status::Blocked, reason, vec![])]
 }
 pub fn check_closure(script: &Value, c: &DecisionContext) -> Vec<Finding> {
-    let mut state = Evaluation::new();
-    let checks = evaluate(script, c, &mut state);
+    closure_bounded(script, c, &mut Evaluation::new())
+}
+pub(crate) fn closure_bounded(
+    script: &Value,
+    c: &DecisionContext,
+    state: &mut Evaluation,
+) -> Vec<Finding> {
+    let checks = evaluate(script, c, state);
     if state.budget_exceeded {
         blocked("Closure exceeded its work budget")
     } else {
@@ -61,10 +67,7 @@ fn evaluate(script: &Value, c: &DecisionContext, state: &mut Evaluation) -> Vec<
     {
         return blocked("A current locked Bible is required");
     }
-    if !super::schemas::KernelSchemas::shared()
-        .validate_bounded(&bible, "production-bible", None, 12)
-        .is_empty()
-    {
+    if !super::schemas::KernelSchemas::shared().is_valid(&bible, "production-bible", None) {
         return vec![finding(
             "I-16",
             Status::Fail,

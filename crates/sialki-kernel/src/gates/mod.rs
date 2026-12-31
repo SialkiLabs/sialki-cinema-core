@@ -11,7 +11,7 @@ pub mod continuity;
 pub mod continuity_export;
 mod cost;
 pub mod digests;
-mod evaluation;
+pub(crate) mod evaluation;
 pub mod fdx;
 pub mod formats;
 pub mod fountain;

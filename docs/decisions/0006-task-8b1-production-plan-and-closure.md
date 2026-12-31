@@ -28,7 +28,10 @@ Implementing all three groups in one pass would force unverified assumptions int
 
 Chosen option: **Option 2**. Task 8B.1 activates five live MCP gate spellings (`production_plan`, `production plan`, `production_plan_gate`, `closure`, `closure_gate`) and keeps `dispatch`, `dispatch_gate`, and `journal.rs` governance semantic admission strictly fail closed (`BLOCKED`, exit 3).
 
-### Locked Contract Decisions (F01 and F07 through F20)
+### Locked Contract Decisions (F01, F07 through F15, F19, and F20)
+
+F02 through F06 and F16 through F18 are Dispatch decisions deferred to
+Task 8B.2 (ADR-0007).
 
 | ID | Topic | Locked Task 8B.1 Contract |
 |---|---|---|
@@ -48,8 +51,9 @@ Chosen option: **Option 2**. Task 8B.1 activates five live MCP gate spellings (`
 ### Mandatory Resource and Defensive Invariants
 
 - **Borrowed context reads:** Zero calls to owning `DecisionContext` accessors (`data()`, `records()`, `record()`, `resolve_revision()`, `trusted_evidence()`, `content_record()`) across all Task 8B.1 modules and reachable helpers.
-- **Metering before work:** One per invocation evaluation state shares a 50,000 step semantic budget (and 250,000 node structural traversal budget where applicable), charges every raw array element before string conversion, and bounds Draft 2020-12 schema error collection to prevent unbounded error allocation.
-- **Single lazy closure and safe caching:** Reuse one lazy `RevocationClosure` per invocation across all approval and rights checks. Never cache truncated or exhausted results. Budget exhaustion always returns `Status::Blocked` (exit 3).
+- **Metering before work** requires charging raw JSON nodes before schema validation. Admission uses a 250,000 node structural limit. Live selection and nested authority helpers share a 50,000 step `Evaluation`. Draft 2020-12 `validator.validate()` returns the first diagnostic. Boolean selection uses `validator.is_valid()`.
+- **Snapshot authority** requires sharing one lazy `RevocationClosure` and one lazy `InvalidationState` per invocation. Apply effective suspensions, staleness, revalidation and tombstones to the applicable pinned revisions at `decision_at`. Ignore future reports. Only I-03 requires whole graph certification. Never cache a partial build. Evaluation exhaustion returns `Status::Blocked` (exit 3).
+- **Integer semantics** require normalizing exact integral JSON representations in indexed records and contained bodies. Require safe integers for capacity, prices, quantities and timing before arithmetic.
 - **Timing repairs (`timing.rs`):** Eliminate 100 million frame cadence expansion via `O(supplied_samples)` modular arithmetic, return explicit nonpass findings on rational overflow or malformed UTC timestamps, and require unique (not first match) generation and output provenance resolution. Preserve all deliberate `BLOCKED` findings (`A5_UNREPRESENTED`, `A7_UNREPRESENTED`, unsupported media probes).
 
 ## Consequences

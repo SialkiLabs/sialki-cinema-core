@@ -4,8 +4,9 @@
 //! reuses: closed shape admission, fail closed finish, rule relabeling
 //! and exact captured Bible subject resolution.
 
+use super::evaluation::Evaluation;
 use crate::canonical::canonicalize;
-use crate::gates::context::DecisionContext;
+use crate::gates::context::{exact_i64, DecisionContext};
 use crate::gates::identity::revision_pointer;
 use crate::gates::rational::Rational;
 use crate::gates::report::{Finding, Status};
@@ -86,17 +87,31 @@ pub fn resolve_bible_subject(
     candidate: &Value,
     context: Option<&DecisionContext>,
 ) -> Option<Value> {
+    resolve_bible_bounded(candidate, context, &mut Evaluation::new())
+}
+pub(super) fn resolve_bible_bounded(
+    candidate: &Value,
+    context: Option<&DecisionContext>,
+    work: &mut Evaluation,
+) -> Option<Value> {
     let context = context?;
     if !context.graph_complete() || candidate["project_id"] != context.data_ref()["project_id"] {
         return None;
     }
     let mut matches = Vec::new();
     for (_, record) in context.indexed_records_slice() {
+        work.charge().ok()?;
         if record.get("kind").and_then(Value::as_str) == Some("production_bible")
             && record.get("format") == candidate.get("format")
         {
             if let Some(pointer) = revision_pointer(record) {
-                if context.content_record_shared(&pointer).as_deref() == Some(candidate) {
+                if let Some(body) = context.content_record_shared(&pointer) {
+                    if !work.meter(&body) {
+                        return None;
+                    }
+                    if body.as_ref() != candidate {
+                        continue;
+                    }
                     matches.push(record);
                 }
             }
@@ -137,9 +152,9 @@ pub fn walk_objects(value: &Value) -> Vec<(String, &Value)> {
 }
 
 pub fn rational_duration(duration: &Value) -> Result<Rational, String> {
-    let frames = duration["frames"].as_i64();
-    let numerator = duration["frame_rate"]["numerator"].as_i64();
-    let denominator = duration["frame_rate"]["denominator"].as_i64();
+    let frames = exact_i64(&duration["frames"]);
+    let numerator = exact_i64(&duration["frame_rate"]["numerator"]);
+    let denominator = exact_i64(&duration["frame_rate"]["denominator"]);
     let positive = |value: Option<i64>| value.is_some_and(|v| v > 0);
     if !positive(frames) || !positive(numerator) || !positive(denominator) {
         return Err("Frames and rational rate must be positive non-boolean integers".to_string());
@@ -148,10 +163,6 @@ pub fn rational_duration(duration: &Value) -> Result<Rational, String> {
     let numerator = numerator.unwrap() as i128;
     let denominator = denominator.unwrap() as i128;
     Rational::new(frames * denominator, numerator)
-}
-
-fn as_i64(value: &Value) -> i64 {
-    value.as_i64().unwrap_or(0)
 }
 
 fn str_of(value: &Value) -> &str {
@@ -187,7 +198,10 @@ pub fn scene_positions(candidate: &Value) -> (BTreeMap<String, (String, i64)>, V
         let mut day_dup = false;
         for day in story_days {
             let day_id = str_of(&day["day_id"]);
-            let ordinal = as_i64(&day["ordinal"]);
+            let Some(ordinal) = exact_i64(&day["ordinal"]) else {
+                day_dup = true;
+                continue;
+            };
             if days.contains_key(day_id) || !day_ordinals.insert(ordinal) {
                 day_dup = true;
             }
@@ -206,12 +220,20 @@ pub fn scene_positions(candidate: &Value) -> (BTreeMap<String, (String, i64)>, V
             .unwrap_or(&empty)
             .iter()
             .collect();
-        events.sort_by_key(|event| as_i64(&event["chronological_order"]));
+        events.sort_by_key(|event| exact_i64(&event["chronological_order"]));
         let mut ordinals: BTreeSet<i64> = BTreeSet::new();
         let mut last_day: Option<i64> = None;
         for event in events {
             let identity = str_of(&event["event_id"]);
-            let order = as_i64(&event["chronological_order"]);
+            let Some(order) = exact_i64(&event["chronological_order"]) else {
+                findings.push(finding(
+                    rule,
+                    Status::Fail,
+                    "Invalid chronology",
+                    ev(&[identity]),
+                ));
+                continue;
+            };
             let scene = scenes.get(str_of(&event["scene_id"])).copied();
             if !event_ids.insert(identity) || !ordinals.insert(order) {
                 findings.push(finding(
@@ -294,10 +316,27 @@ pub fn check_span_source(
     context: Option<&DecisionContext>,
     rule: &str,
 ) -> Vec<Finding> {
+    span_bounded(span, candidate, context, rule, &mut Evaluation::new())
+}
+pub(super) fn span_bounded(
+    span: &Value,
+    candidate: &Value,
+    context: Option<&DecisionContext>,
+    rule: &str,
+    work: &mut Evaluation,
+) -> Vec<Finding> {
     let mut findings = Vec::new();
     let path = str_of(&span["path"]);
-    let start_line = as_i64(&span["start_line"]);
-    let end_line = as_i64(&span["end_line"]);
+    let (Some(start_line), Some(end_line)) =
+        (exact_i64(&span["start_line"]), exact_i64(&span["end_line"]))
+    else {
+        return vec![finding(
+            rule,
+            Status::Fail,
+            "Invalid line numbers",
+            ev(&[path]),
+        )];
+    };
     if start_line > end_line {
         findings.push(finding(
             rule,
@@ -306,8 +345,8 @@ pub fn check_span_source(
             ev(&[path]),
         ));
     }
-    let start_page = span["start_page"].as_i64();
-    let end_page = span["end_page"].as_i64();
+    let start_page = exact_i64(&span["start_page"]);
+    let end_page = exact_i64(&span["end_page"]);
     let unmatched = start_page.is_some() != end_page.is_some();
     let reversed = start_page.zip(end_page).is_some_and(|(s, e)| s > e);
     if unmatched || reversed {
@@ -345,6 +384,9 @@ pub fn check_span_source(
         ));
         return findings;
     };
+    if !work.reserve(context.indexed_records_slice().len()) {
+        return work.limit(rule);
+    }
     let records: Vec<&Value> = context
         .indexed_records_slice()
         .iter()
@@ -459,6 +501,24 @@ pub fn check_span_source(
 }
 
 pub fn check_ranges(candidate: Option<&Value>, context: Option<&DecisionContext>) -> Vec<Finding> {
+    let mut work = Evaluation::new();
+    let rows = ranges_bounded(candidate, context, &mut work);
+    if work.budget_exceeded {
+        work.limit("I-11")
+    } else {
+        rows
+    }
+}
+
+pub(super) fn ranges_bounded(
+    candidate: Option<&Value>,
+    context: Option<&DecisionContext>,
+    work: &mut Evaluation,
+) -> Vec<Finding> {
+    if candidate.is_some_and(|value| !work.meter(value)) {
+        return work.limit("I-11");
+    }
+
     let rule = "I-11";
     if let Some(candidate) = candidate {
         if candidate.get("artifact_id").is_some() {
@@ -494,7 +554,7 @@ pub fn check_ranges(candidate: Option<&Value>, context: Option<&DecisionContext>
         .collect();
     let presentation: BTreeSet<i64> = scenes_arr
         .iter()
-        .map(|scene| as_i64(&scene["presentation_order"]))
+        .filter_map(|scene| exact_i64(&scene["presentation_order"]))
         .collect();
     if scenes.len() != scenes_arr.len() || presentation.len() != scenes.len() {
         findings.push(finding(
@@ -538,7 +598,7 @@ pub fn check_ranges(candidate: Option<&Value>, context: Option<&DecisionContext>
     for (path, node) in walk_objects(candidate) {
         let map = node.as_object().unwrap();
         if map.contains_key("start_line") && map.contains_key("end_line") {
-            findings.extend(check_span_source(node, candidate, context, rule));
+            findings.extend(span_bounded(node, candidate, context, rule, work));
         }
         if [
             "story_day_ids",
@@ -550,8 +610,8 @@ pub fn check_ranges(candidate: Option<&Value>, context: Option<&DecisionContext>
         .iter()
         .all(|key| map.contains_key(*key))
         {
-            let start = node["start_page"].as_i64();
-            let end = node["end_page"].as_i64();
+            let start = exact_i64(&node["start_page"]);
+            let end = exact_i64(&node["end_page"]);
             if start.is_some() != end.is_some() || start.zip(end).is_some_and(|(s, e)| s > e) {
                 findings.push(finding(
                     rule,
@@ -560,12 +620,7 @@ pub fn check_ranges(candidate: Option<&Value>, context: Option<&DecisionContext>
                     ev(&[&path]),
                 ));
             }
-            let scene_ids: Vec<&str> = node["scene_ids"]
-                .as_array()
-                .unwrap_or(&empty)
-                .iter()
-                .map(str_of)
-                .collect();
+            let scene_ids: Vec<&str> = work.strings(&node["scene_ids"]).collect();
             let actual: Vec<Option<&Value>> =
                 scene_ids.iter().map(|id| scenes.get(id).copied()).collect();
             if actual.iter().any(|item| item.is_none()) {
@@ -581,12 +636,7 @@ pub fn check_ranges(candidate: Option<&Value>, context: Option<&DecisionContext>
                     .iter()
                     .map(|row| str_of(&row["story_day_id"]))
                     .collect();
-                let declared_days: BTreeSet<&str> = node["story_day_ids"]
-                    .as_array()
-                    .unwrap_or(&empty)
-                    .iter()
-                    .map(str_of)
-                    .collect();
+                let declared_days: BTreeSet<&str> = work.strings(&node["story_day_ids"]).collect();
                 if declared_days != row_days {
                     findings.push(finding(
                         rule,
@@ -597,15 +647,9 @@ pub fn check_ranges(candidate: Option<&Value>, context: Option<&DecisionContext>
                 }
                 let row_shots: BTreeSet<&str> = rows
                     .iter()
-                    .flat_map(|row| row["shot_ids"].as_array().unwrap_or(&empty).iter())
-                    .map(str_of)
+                    .flat_map(|row| work.strings(&row["shot_ids"]))
                     .collect();
-                let phase_shots: BTreeSet<&str> = node["shot_ids"]
-                    .as_array()
-                    .unwrap_or(&empty)
-                    .iter()
-                    .map(str_of)
-                    .collect();
+                let phase_shots: BTreeSet<&str> = work.strings(&node["shot_ids"]).collect();
                 if !phase_shots.is_subset(&row_shots) {
                     findings.push(finding(
                         rule,
@@ -618,7 +662,10 @@ pub fn check_ranges(candidate: Option<&Value>, context: Option<&DecisionContext>
         }
         if map.contains_key("age_range") {
             let age = &node["age_range"];
-            if as_i64(&age["minimum"]) > as_i64(&age["maximum"]) {
+            if exact_i64(&age["minimum"])
+                .zip(exact_i64(&age["maximum"]))
+                .is_none_or(|(a, b)| a > b)
+            {
                 findings.push(finding(
                     rule,
                     Status::Fail,
@@ -640,11 +687,10 @@ pub fn check_ranges(candidate: Option<&Value>, context: Option<&DecisionContext>
         }
         if node["drop_frame"].as_bool() == Some(true) {
             let rate = &node["duration"]["frame_rate"];
-            let parsed = Rational::new(
-                as_i64(&rate["numerator"]) as i128,
-                as_i64(&rate["denominator"]) as i128,
-            );
-            let supported = parsed.is_ok_and(|value| {
+            let parsed = exact_i64(&rate["numerator"])
+                .zip(exact_i64(&rate["denominator"]))
+                .and_then(|(n, d)| Rational::new(n.into(), d.into()).ok());
+            let supported = parsed.is_some_and(|value| {
                 value == Rational::new(30000, 1001).unwrap()
                     || value == Rational::new(60000, 1001).unwrap()
             });

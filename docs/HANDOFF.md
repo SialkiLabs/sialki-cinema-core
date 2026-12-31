@@ -3,12 +3,254 @@
 Cold resume entry point. Read [AGENTS.md](../AGENTS.md) (six laws) and
 [ARCHITECTURE.md](ARCHITECTURE.md) first.
 
-## Task 8B.1 | Production planning and timing closure
+## Task 8B.1 | Local signoff remediation
+
+This section describes the immediate local child of
+`9fc9cf9038ace51de3c837ab7e0a74ec3d6598f4` on `main`. Identify it with
+`git log -1 --format=%H -- docs/HANDOFF.md` at this checkout. Its subject is
+`Enforce Task 8B.1 snapshot authority and bounded validation`.
+
+The owner supplied the hosted results for the parent and its signoff audit.
+[Run 52859339306](https://github.com/SialkiLabs/sialki-cinema-core/actions/runs/52859339306)
+attempt 1 passed on `ubuntu-latest` job `163636584879` in 7m51s,
+`macos-latest` job `163636585210` in 13m18s and `windows-latest` job
+`163636585397` in 15m55s. The audit reported **10 CLOSED, 10 OPEN,
+0 REGRESSION**. The prior Task 8A clearance covered 17 findings. Neither
+result grants signoff on this local revision.
+
+### Changes and self audit
+
+| Finding | Remediation |
+|---|---|
+| H-01 | Normalize integral JSON in indexed and contained values. Use exact safe integers for capacity, quantities, prices and timing. Unsafe integers fail admission. Invalid numeric fields at evaluation fail explicitly. |
+| H-02 | Share the graph invalidation builder and cache a completed snapshot. Enforce effective suspensions, staleness, revalidation and tombstones for the selected authorities. Ignore future reports. Closure remains I-16. |
+| H-03 | Use `validate` for the first diagnostic and `is_valid` for selection. A counted format checks one item in a 100,000 item invalid array. Separate tests cover input metering. |
+| M-01 | Pass one 50,000 step evaluation from live selection into nested gate, sidecar, Bible, authority and rights helpers. Reuse one lazy revocation closure. Exhaustion blocks without publishing a partial build. |
+| M-02 | Meter raw schema inputs before validation. Admission shares a 250,000 node counter. Schema helpers guard individual inputs. I-01 keeps its structural traversal cap. |
+| M-03 | Require both the kernel ID grammar and the DAY prefix. Retain contiguous chronological groups without lexical sorting. |
+| M-04 | Isolate the availability gap, rate boundaries, slot overlap and duplicate allocation. Retain the combined pricing case with all five statuses asserted. Count actual validator visits. |
+| L-01 | Reconcile the architecture, parent chronology, test inventory and local evidence here. |
+| L-02 | Correct the operator skill to distinguish protobuf PASS 1 from process PASS 0. |
+| I-01 | Correct ADR-0006 and defer Dispatch decisions F02 through F06 and F16 through F18 to ADR-0007. |
+
+The local review covered the diff from `9fc9cf9`, including the authority
+paths, schema calls and negative fixtures. The installed jsonschema 0.40.2 library
+routes `validator.rs` to `node.rs`. The inspected `items.rs` and
+`properties.rs` validation loops propagate the first failure. Their iterator
+paths collect child errors. No assertion about all keyword internals or
+wall clock latency follows from the counted test.
+
+The first library run exposed a control fixture whose old 300 step limit
+no longer covered raw envelope and governance nodes. Its test allowance is
+now 500 steps. Both excess cases still require a block on step 501 and empty
+freshness caches. Production limits did not increase. A focused cost test
+initially expected one finding for a fractional card price. It now checks
+all five rules. A new sidecar budget test initially stopped on a null ID.
+It now uses string IDs to reach exhaustion. The final runs below supersede
+those development runs.
+
+### Test inventory
+
+#### Prior 14 unit tests
+
+- `currency_scales_are_exact`
+- `checked_cost_and_timed_remainders`
+- `exact_step_limit_and_raw_nulls`
+- `lazy_closure_and_digests_never_publish_truncated_results`
+- `adjacent_bookings_share_a_boundary`
+- `availability_windows_cannot_bridge_a_gap`
+- `days_group_without_lexicographic_order`
+- `validation_stops_at_error_limit`
+- `hundred_million_frames_need_only_supplied_samples`
+- `ambiguous_generation_subjects_do_not_select_a_first_match`
+- `canonical_gate_aliases_are_exact`
+- `live_aliases_pass_for_controller_and_four_seats`
+- `live_aliases_reject_critic_expiry_revocation_and_close`
+- `live_aliases_block_missing_invalid_and_mismatched_snapshots`
+
+#### Prior 20 integration tests
+
+- `locked_storyboard_and_exact_profile_pass`
+- `sequence_and_delivery_rate_fail_separately`
+- `standalone_requires_unique_lock_register_and_profile`
+- `exact_and_ceil_use_admitted_minutes`
+- `price_cap_and_coverage_fail_independently`
+- `resource_mapping_requires_an_independent_match`
+- `only_current_approved_and_trusted_costs_certify`
+- `rate_must_be_effective_at_decision_time`
+- `fountain_and_all_plan_carriers_pass`
+- `validated_plan_and_card_have_local_identifiers`
+- `fdx_spans_resolve_on_the_exact_revision`
+- `each_production_failure_is_isolated`
+- `empty_and_ambiguous_plans_block`
+- `graph_distinguishes_card_and_plan_certification`
+- `duplicate_shot_fails_allocation_and_repeated_resource_pricing`
+- `days_group_without_lexicographic_order_or_slot_overlap`
+- `availability_gap_fails_only_resource_coverage`
+- `malformed_plan_does_not_relax_pointer_validation`
+- `fixed_cap_precedes_invalid_plan_and_card_schema`
+- `fixed_cap_precedes_invalid_bible_schema`
+
+#### New 7 unit tests
+
+- `admission_stops_before_the_schema_callback_on_aggregate_exhaustion`
+- `exact_integer_boundaries_reject_fractional_and_unsafe_values`
+- `invalidations_are_shared_only_after_a_complete_scan`
+- `repeated_rights_and_raw_ids_share_remaining_steps`
+- `sidecar_lock_and_anchor_exhaust_the_callers_counter`
+- `voice_signers_cannot_restart_the_authority_budget`
+- `live_voice_selection_blocks_before_oversized_ledger_validation`
+
+#### New 17 integration tests
+
+- `effective_script_suspension_blocks_both_standalone_gates`
+- `future_suspension_and_unrelated_staleness_leave_authority_intact`
+- `revalidation_is_scoped_to_the_pinned_bible_and_plan`
+- `integral_timing_is_identical_in_body_and_index`
+- `tombstones_apply_only_at_the_snapshot_and_to_their_authority`
+- `integral_prices_and_quantities_match_across_records`
+- `cost_suspension_blocks_only_independent_pricing`
+- `stale_card_cannot_certify_a_current_plan`
+- `safe_price_boundary_and_quantity_overflow_fail_only_cost`
+- `duplicate_shot_with_both_bookings_priced_fails_only_allocation`
+- `day_ids_require_the_full_kernel_grammar`
+- `integral_capacity_cannot_disappear`
+- `schema_returns_only_the_first_invalid_array_pointer`
+- `structural_budget_precedes_even_a_malformed_schema`
+- `graph_and_identity_meter_unknown_arrays_before_schema_selection`
+- `bible_helpers_block_before_converting_oversized_raw_ids`
+- `candidate_arrays_cannot_restart_the_budget_between_carriers`
+
+#### New Go test
+
+- `TestVoiceLeakageDistinguishesDigestSubstringsFromDialogue`
+
+The first full Go run failed `TestMCPProcesses` because the substring
+`d15` occurred only in `report_sha256`. The test helper now requires two
+valid 32 byte hex digests and scans the rest of the report for every
+original forbidden string. The regression checks both digest substrings,
+actual message disclosure and a truncated digest. Only
+`go/cmd/sialki-mcp/process_test.go` changed in Go. The pure Go builds,
+vet, dependency query and uncached tests were repeated after this fix.
+
+The existing Go test `TestTask8BProcesses` also exercises the live aliases.
+Both that test and `TestMCPProcesses` assert process exit 3 for `dispatch`
+and `dispatch_gate`.
+
+### Windows verification
+
+Run these PowerShell commands from the repository root on Windows with
+VS 2022 Build Tools. The local tests ran outside the sandbox. The release
+build and workspace verification used separate shells with the same setup.
+Stop if a command fails.
+
+```powershell
+$ErrorActionPreference='Stop'
+if(Get-Process -Name sialki-desktop -ErrorAction SilentlyContinue){throw 'desktop running'}
+Push-Location 'C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build'
+cmd.exe /d /c 'call vcvars64.bat >nul && set' | ForEach-Object {if ($_ -match '^([^=]+)=(.*)$'){[Environment]::SetEnvironmentVariable($Matches[1],$Matches[2],'Process')}}
+Pop-Location
+$env:CARGO_INCREMENTAL='0'; $env:CI='true'; $env:CGO_ENABLED='0'
+cargo clippy --workspace --all-targets --locked -- -D warnings
+if($LASTEXITCODE){throw 'clippy'}
+cargo test --workspace --locked
+if($LASTEXITCODE){throw 'workspace'}
+cargo test --locked -p sialki-crdt --no-default-features
+if($LASTEXITCODE){throw 'crdt'}
+cargo build-kernel-release-windows
+if($LASTEXITCODE){throw 'kernel'}
+$repo=(Get-Location).Path
+$env:SIALKI_TEST_KERNEL="$repo\target\x86_64-pc-windows-msvc\release\sialki-kerneld.exe"
+$env:SIALKI_TEST_CLI="$repo\target\release\sialki.exe"
+$env:SIALKI_TEST_GATEWAY="$repo\target\release\sialki-mcp.exe"
+$env:SIALKI_TEST_RELEASE_GATEWAY=$env:SIALKI_TEST_GATEWAY
+$env:SIALKI_TEST_CLOUD="$repo\target\release\sialki-cloud.exe"
+Set-Location go
+go build -trimpath -o $env:SIALKI_TEST_CLI ./cmd/sialki
+if($LASTEXITCODE){throw 'cli'}
+go build -trimpath -o $env:SIALKI_TEST_GATEWAY ./cmd/sialki-mcp
+if($LASTEXITCODE){throw 'gateway'}
+go build -trimpath -o $env:SIALKI_TEST_CLOUD ./cmd/sialki-cloud
+if($LASTEXITCODE){throw 'cloud'}
+go vet ./...
+if($LASTEXITCODE){throw 'vet'}
+go build ./...
+if($LASTEXITCODE){throw 'build'}
+$deps=@(go list -deps -f '{{if .CgoFiles}}{{.ImportPath}}{{end}}' ./...)
+if($LASTEXITCODE -or $deps.Count){throw 'CGO dependencies'}
+"CGO_DEPS=[$deps]"
+go test -count=1 -v ./...
+if($LASTEXITCODE){throw 'Go tests'}
+Set-Location $repo
+$protected=@('proto/','Cargo.toml','Cargo.lock','.cargo/audit.toml','vendor/','testdata/','crates/sialki-kernel/src/gates/report.rs','crates/sialki-kernel/src/gates/fdx.rs','.github/workflows/ci.yml','apps/desktop/','packages/ui/','go/cmd/sialki-mcp/packaging_test.go')
+$quarantine=@('crates/sialki-kernel/src/journal.rs','crates/sialki-kernel/src/service.rs','crates/sialki-kernel/src/service/blind.rs','crates/sialki-kernel/tests/bible_timing.rs','go/',':(exclude,glob)go/**/*_test.go')
+foreach($base in @('1479ac486efe60d9f3dcee7859d4710b4336ceb7','d6b0d3f52712099b1144b15454a02b7572b659a4')) {git diff --exit-code $base -- $protected; if($LASTEXITCODE){throw 'protected'}; "protected $base exit 0"}
+git diff --exit-code 9fc9cf9 -- $quarantine
+if($LASTEXITCODE){throw 'quarantine'}
+'quarantine exit 0'
+git diff --check
+if($LASTEXITCODE){throw 'diff'}
+git diff --cached --check
+if($LASTEXITCODE){throw 'cached'}
+git diff --check 9fc9cf9
+if($LASTEXITCODE){throw 'all'}
+$gates='approvals bible causality closure continuity cost evaluation formats graph identity narrative production_plan ranges revocation rights sidecar timing'.Split(' ') | ForEach-Object {"crates/sialki-kernel/src/gates/$_.rs"}
+$gates+='crates/sialki-kernel/src/service/operations.rs'
+$rust=git diff --name-only 9fc9cf9 -- '*.rs'
+$own=rg -n '\.(data|records|record|resolve_revision|trusted_evidence|content_record)\(' $gates
+$own
+if($LASTEXITCODE -gt 1 -or ($own | Where-Object {$_ -notmatch 'self\.record\('})){throw 'owning'}
+"gate files=$($gates.Count) changed Rust=$($rust.Count)"
+rg -n '\.as_[iu]64\(\)\.unwrap_or|\.filter_map\(Value::as_str\)|\.iter_errors\(' $rust
+if($LASTEXITCODE -ne 1){throw 'forbidden patterns'}
+rg -n 'unwrap_or\(0\)' $rust
+"desktop=$(@(Get-Process sialki-desktop -ErrorAction SilentlyContinue).Count)"
+git diff -U0 9fc9cf9 | Select-String '^\+.*[\u2013\u2014]|^\+\s*//.*\w-\w'
+git diff -U0 9fc9cf9 -- docs packages | Select-String '^\+[^+].*\w-\w'
+```
+
+Clippy passed with warnings denied. The workspace passed 579 tests
+across 48 suites. It recorded 0 failed, 0 ignored, 0 measured
+and 0 filtered out. This includes 120 kernel library tests, 24
+`journal_chain` tests, 37 `identity_gate` tests, 37 `graph_gate` tests,
+8 `closure_gate` tests, 9 `cost_gate` tests, 13 `production_plan_gate`
+tests and 7 `task_8b_bounds` tests. CRDT without default features passed
+14 tests across 2 suites with 0 failed, 0 ignored, 0 measured
+and 0 filtered out.
+
+The Windows kernel release build and three pure Go release builds passed.
+Go vet and build passed, and the dependency query returned `CGO_DEPS=[]`.
+Go passed 70 top level tests and 81 subtests across 7 packages with
+0 failures, 0 skips and no cached results. `TestMCPProcesses`,
+`TestTask8BProcesses` and all four `TestReleaseBinaryDependencies` subtests
+passed. The dependency checks covered `sialki-kerneld`, `sialki-mcp`,
+`sialki` and `sialki-cloud`.
+
+The 12 protected paths returned exit 0 with empty diffs against both
+specified bases. The four quarantined Rust files and all production Go files
+were unchanged against `9fc9cf9`. No test was removed. The 18 gate and
+service consumers have zero owning context calls. The only name match
+was `Service::record`. The 27 changed Rust files have zero direct
+`.as_i64().unwrap_or`, `.as_u64().unwrap_or`, `.filter_map(Value::as_str)`
+or `.iter_errors(` matches. The only literal `unwrap_or(0)` in that
+broader scan is the unchanged UTC year conversion in `context.rs`.
+The added line scan found no prohibited dashes or unnecessary prose
+hyphens. Git whitespace checks passed.
+
+### Remaining work
+
+Owner push, hosted three OS CI including Go race, and a fresh independent
+read only signoff are pending. No push or workflow trigger was requested
+or performed. No oracle access occurred. Keep Dispatch deferred to
+Task 8B.2 and journal semantic admission to Task 8C. Review this local
+commit before publication.
+
+## Task 8B.1 | Historical production planning and timing closure
 
 Base commit: `1479ac486efe60d9f3dcee7859d4710b4336ceb7`.
 ADR: [0006-task-8b1-production-plan-and-closure.md](decisions/0006-task-8b1-production-plan-and-closure.md).
-This work is for one local commit and has not been pushed or independently
-signed off.
+This section records the original local delivery before the hosted run and
+signoff audit described above.
 
 Task 8A final clearance at `1479ac486efe60d9f3dcee7859d4710b4336ceb7`
 passed hosted CI run

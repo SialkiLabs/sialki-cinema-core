@@ -245,21 +245,7 @@ pub(crate) fn charge_governance_arrays(
     record: &Value,
     charge: &mut impl FnMut() -> Result<(), ()>,
 ) -> Result<(), ()> {
-    for array in [
-        &record["evidence_refs"],
-        &record["cost_terms"]["coverage_evidence_refs"],
-        &record["scope"]["artifact_ids"],
-        &record["scope"]["operations"],
-        &record["scope"]["purposes"],
-        &record["scope"]["media"],
-        &record["scope"]["provider_routes"],
-        &record["scope"]["territories"],
-    ] {
-        for _ in array.as_array().into_iter().flatten() {
-            charge()?;
-        }
-    }
-    Ok(())
+    super::evaluation::meter_json(record, charge)
 }
 
 pub(crate) fn check_human_approval_in_graph(

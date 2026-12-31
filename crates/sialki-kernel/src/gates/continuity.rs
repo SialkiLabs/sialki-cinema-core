@@ -5,7 +5,7 @@ use crate::canonical::sha256_canonical;
 use crate::gates::context::{decision_time, DecisionContext};
 use crate::gates::identity::revision_pointer;
 use crate::gates::ranges::{
-    as_rule, closed_bible, ev, finding, finish, resolve_bible_subject, scene_positions,
+    as_rule, closed_bible, ev, finding, finish, resolve_bible_bounded, scene_positions,
 };
 use crate::gates::report::{Finding, Status};
 use crate::gates::rights::{check_rights_clearance_in_graph, RightsRequest};
@@ -16,9 +16,7 @@ fn str_of(value: &Value) -> &str {
     value.as_str().unwrap_or("")
 }
 
-fn as_i64(value: &Value) -> i64 {
-    value.as_i64().unwrap_or(0)
-}
+use super::context::exact_i64;
 
 fn request_from(bible: &Value, context: &DecisionContext) -> RightsRequest {
     let data = context.data_ref();
@@ -45,6 +43,9 @@ pub(super) fn check_anchor_bounded(
     rule: &str,
     state: &mut Evaluation,
 ) -> Vec<Finding> {
+    if state.charge().is_err() {
+        return state.limit(rule);
+    }
     let anchor_id = str_of(&anchor["anchor_id"]);
     let Some(context) = context.filter(|c| c.graph_complete()) else {
         return vec![finding(
@@ -112,6 +113,24 @@ pub(super) fn check_anchor_bounded(
 }
 
 pub fn check_continuity(bible: Option<&Value>, context: Option<&DecisionContext>) -> Vec<Finding> {
+    let mut work = Evaluation::new();
+    let rows = continuity_bounded(bible, context, &mut work);
+    if work.budget_exceeded {
+        work.limit("I-13")
+    } else {
+        rows
+    }
+}
+
+pub(super) fn continuity_bounded(
+    bible: Option<&Value>,
+    context: Option<&DecisionContext>,
+    work: &mut Evaluation,
+) -> Vec<Finding> {
+    if bible.is_some_and(|value| !work.meter(value)) {
+        return work.limit("I-13");
+    }
+
     let rule = "I-13";
     let errors = closed_bible(bible, rule);
     if !errors.is_empty() {
@@ -158,12 +177,7 @@ pub fn check_continuity(bible: Option<&Value>, context: Option<&DecisionContext>
         }
     }
     for scene in scenes_arr {
-        let scene_characters: BTreeSet<&str> = scene["character_ids"]
-            .as_array()
-            .unwrap_or(&empty)
-            .iter()
-            .map(str_of)
-            .collect();
+        let scene_characters: BTreeSet<&str> = work.strings(&scene["character_ids"]).collect();
         if !locations.contains(str_of(&scene["location_id"]))
             || !scene_characters.is_subset(&characters)
         {
@@ -202,10 +216,13 @@ pub fn check_continuity(bible: Option<&Value>, context: Option<&DecisionContext>
     });
     if let Some(context) = context.filter(|c| c.graph_complete()) {
         if has_duplicate_ids {
-            if let Some(subject) = resolve_bible_subject(bible, Some(context)) {
+            if let Some(subject) = resolve_bible_bounded(bible, Some(context), work) {
                 if let Some(reference) = revision_pointer(&subject) {
                     if let Ok(at) = decision_time(str_of(&context.data_ref()["decision_at"])) {
                         for (_, proof) in context.trusted_evidence_slice() {
+                            if work.charge().is_err() {
+                                return work.limit(rule);
+                            }
                             let proof = proof.record_ref();
                             let checked = decision_time(str_of(&proof["checked_at"]));
                             let expires = proof["expires_at"].as_str().map(decision_time);
@@ -265,12 +282,7 @@ pub fn check_continuity(bible: Option<&Value>, context: Option<&DecisionContext>
             };
             let event = event.unwrap();
             if let Some(shot_id) = beat["shot_id"].as_str() {
-                let scene_shots: BTreeSet<&str> = scene["shot_ids"]
-                    .as_array()
-                    .unwrap_or(&empty)
-                    .iter()
-                    .map(str_of)
-                    .collect();
+                let scene_shots: BTreeSet<&str> = work.strings(&scene["shot_ids"]).collect();
                 if !scene_shots.contains(shot_id) {
                     findings.push(finding(
                         rule,
@@ -280,11 +292,10 @@ pub fn check_continuity(bible: Option<&Value>, context: Option<&DecisionContext>
                     ));
                 }
             }
-            ordered.push((
-                event.0.clone(),
-                as_i64(&event.1["chronological_order"]),
-                beat.clone(),
-            ));
+            let Some(order) = exact_i64(&event.1["chronological_order"]) else {
+                return vec![finding(rule, Status::Fail, "Invalid chronology", vec![])];
+            };
+            ordered.push((event.0.clone(), order, beat.clone()));
         }
         let unique_positions: BTreeSet<(String, i64)> =
             ordered.iter().map(|(t, o, _)| (t.clone(), *o)).collect();
@@ -465,7 +476,7 @@ pub fn check_continuity(bible: Option<&Value>, context: Option<&DecisionContext>
                     ev(&[str_of(&anchor["anchor_id"])]),
                 ));
             }
-            findings.extend(check_anchor(anchor, bible, context, rule));
+            findings.extend(check_anchor_bounded(anchor, bible, context, rule, work));
         }
     }
     let mut worn: BTreeSet<(String, String, String)> = BTreeSet::new();
@@ -514,12 +525,7 @@ pub fn check_continuity(bible: Option<&Value>, context: Option<&DecisionContext>
                 .iter()
                 .map(|row| str_of(&row["story_day_id"]))
                 .collect();
-            let range_days: BTreeSet<&str> = range["story_day_ids"]
-                .as_array()
-                .unwrap_or(&empty)
-                .iter()
-                .map(str_of)
-                .collect();
+            let range_days: BTreeSet<&str> = work.strings(&range["story_day_ids"]).collect();
             if range_days != actual_days {
                 findings.push(finding(
                     rule,
@@ -530,15 +536,9 @@ pub fn check_continuity(bible: Option<&Value>, context: Option<&DecisionContext>
             }
             let actual_shots: BTreeSet<&str> = actual
                 .iter()
-                .flat_map(|row| row["shot_ids"].as_array().unwrap_or(&empty).iter())
-                .map(str_of)
+                .flat_map(|row| work.strings(&row["shot_ids"]))
                 .collect();
-            let range_shots: BTreeSet<&str> = range["shot_ids"]
-                .as_array()
-                .unwrap_or(&empty)
-                .iter()
-                .map(str_of)
-                .collect();
+            let range_shots: BTreeSet<&str> = work.strings(&range["shot_ids"]).collect();
             if !range_shots.is_subset(&actual_shots) {
                 findings.push(finding(
                     rule,
@@ -547,8 +547,8 @@ pub fn check_continuity(bible: Option<&Value>, context: Option<&DecisionContext>
                     ev(&[identity]),
                 ));
             }
-            let start = range["start_page"].as_i64();
-            let end = range["end_page"].as_i64();
+            let start = exact_i64(&range["start_page"]);
+            let end = exact_i64(&range["end_page"]);
             if start.is_some() != end.is_some() || start.zip(end).is_some_and(|(s, e)| s > e) {
                 findings.push(finding(
                     rule,
@@ -567,12 +567,8 @@ pub fn check_continuity(bible: Option<&Value>, context: Option<&DecisionContext>
                         ev(&[identity, &sid]),
                     ));
                 }
-                let scene_characters: BTreeSet<&str> = row["character_ids"]
-                    .as_array()
-                    .unwrap_or(&empty)
-                    .iter()
-                    .map(str_of)
-                    .collect();
+                let scene_characters: BTreeSet<&str> =
+                    work.strings(&row["character_ids"]).collect();
                 if !scene_characters.contains(character) {
                     findings.push(finding(
                         rule,
@@ -581,12 +577,8 @@ pub fn check_continuity(bible: Option<&Value>, context: Option<&DecisionContext>
                         ev(&[identity, &sid]),
                     ));
                 }
-                for piece in garment["garment_pieces"].as_array().unwrap_or(&empty) {
-                    let key = (
-                        character.to_string(),
-                        sid.clone(),
-                        str_of(piece).to_string(),
-                    );
+                for piece in work.strings(&garment["garment_pieces"]) {
+                    let key = (character.to_string(), sid.clone(), piece.to_string());
                     if !worn.insert(key) {
                         findings.push(finding(
                             rule,
@@ -618,7 +610,7 @@ pub fn check_continuity(bible: Option<&Value>, context: Option<&DecisionContext>
                         ev(&[str_of(&anchor["anchor_id"])]),
                     ));
                 }
-                findings.extend(check_anchor(anchor, bible, context, rule));
+                findings.extend(check_anchor_bounded(anchor, bible, context, rule, work));
             }
         }
         let mut previous: Option<Value> = None;
@@ -640,7 +632,7 @@ pub fn check_continuity(bible: Option<&Value>, context: Option<&DecisionContext>
             .as_array()
             .unwrap_or(&empty)
         {
-            findings.extend(check_anchor(anchor, bible, context, rule));
+            findings.extend(check_anchor_bounded(anchor, bible, context, rule, work));
         }
     }
     for location in bible["locations"].as_array().unwrap_or(&empty) {
@@ -674,7 +666,7 @@ pub fn check_continuity(bible: Option<&Value>, context: Option<&DecisionContext>
             .as_array()
             .unwrap_or(&empty);
         for anchor in environment.iter().chain(lighting.iter()) {
-            findings.extend(check_anchor(anchor, bible, context, rule));
+            findings.extend(check_anchor_bounded(anchor, bible, context, rule, work));
         }
     }
     finish(

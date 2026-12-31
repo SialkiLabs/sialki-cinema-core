@@ -1,32 +1,22 @@
 //! Clean room I-15 discriminated format truth.
 
+use super::evaluation::Evaluation;
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 
-use crate::gates::approvals::{check_authenticated_human, check_human_approval};
-use crate::gates::causality::check_source_evidence;
+use super::context::exact_i64;
+use crate::gates::causality::source_bounded;
 use crate::gates::context::{decision_time, DecisionContext};
 use crate::gates::identity::revision_pointer;
 use crate::gates::ranges::{
-    as_rule, closed_bible, finding, finish, resolve_bible_subject, scene_positions,
+    as_rule, closed_bible, finding, finish, resolve_bible_bounded, scene_positions,
 };
 use crate::gates::report::{Finding, Status};
-use crate::gates::rights::{check_rights_clearance, RightsRequest};
+use crate::gates::rights::RightsRequest;
 
 fn str_of(value: &Value, key: &str) -> String {
     value[key].as_str().unwrap_or("").to_string()
-}
-
-fn ids(value: &Value) -> BTreeSet<String> {
-    value
-        .as_array()
-        .map(|a| {
-            a.iter()
-                .filter_map(|v| v.as_str().map(String::from))
-                .collect()
-        })
-        .unwrap_or_default()
 }
 
 fn scope_request(project_id: &str, context: Option<&DecisionContext>) -> RightsRequest {
@@ -42,12 +32,16 @@ fn scope_request(project_id: &str, context: Option<&DecisionContext>) -> RightsR
 }
 
 fn gate(
+    work: &mut Evaluation,
     identity: Option<&str>,
     allowed: &[&str],
     subject: Option<&Value>,
     context: Option<&DecisionContext>,
     rule: &str,
 ) -> Vec<Finding> {
+    if work.charge().is_err() {
+        return work.limit(rule);
+    }
     let identity = match identity {
         Some(identity) => identity,
         None => {
@@ -102,13 +96,12 @@ fn gate(
             )]
         }
     };
-    as_rule(
-        rule,
-        check_human_approval(Some(record), Some(subject), None, Some(context), None),
-    )
+    as_rule(rule, work.approval_checks(context, record, Some(subject)))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn signed(
+    work: &mut Evaluation,
     human: &Value,
     ids: &[String],
     at: &str,
@@ -158,10 +151,11 @@ fn signed(
             )]
         }
     }
-    check_authenticated_human(Some(human), ids, subject, Some(context), rule, None)
+    work.authenticate(human, ids, subject, context, rule)
 }
 
 fn caller(
+    work: &mut Evaluation,
     identity: &str,
     subject: Option<&Value>,
     context: Option<&DecisionContext>,
@@ -186,6 +180,9 @@ fn caller(
             )];
         }
     };
+    if !work.reserve(context.trusted_evidence_slice().len()) {
+        return work.limit(rule);
+    }
     let proofs: Vec<&Value> = context
         .trusted_evidence_slice()
         .iter()
@@ -230,7 +227,7 @@ fn caller(
         .iter()
         .map(|row| str_of(row, "evidence_id"))
         .collect();
-    check_authenticated_human(Some(&human), &evidence, subject, Some(context), rule, None)
+    work.authenticate(&human, &evidence, subject, context, rule)
 }
 
 fn array<'a>(value: &'a Value, key: &str) -> &'a [Value] {
@@ -241,6 +238,24 @@ pub fn check_format_truth(
     bible: Option<&Value>,
     context: Option<&DecisionContext>,
 ) -> Vec<Finding> {
+    let mut work = Evaluation::new();
+    let rows = format_truth_bounded(bible, context, &mut work);
+    if work.budget_exceeded {
+        work.limit("I-15")
+    } else {
+        rows
+    }
+}
+
+pub(super) fn format_truth_bounded(
+    bible: Option<&Value>,
+    context: Option<&DecisionContext>,
+    work: &mut Evaluation,
+) -> Vec<Finding> {
+    if bible.is_some_and(|value| !work.meter(value)) {
+        return work.limit("I-15");
+    }
+
     let rule = "I-15";
     let errors = closed_bible(bible, rule);
     if !errors.is_empty() {
@@ -248,7 +263,7 @@ pub fn check_format_truth(
     }
     let bible = bible.unwrap();
     let mut findings: Vec<Finding> = Vec::new();
-    let actual = resolve_bible_subject(bible, context);
+    let actual = resolve_bible_bounded(bible, context, work);
     let subject = actual.as_ref().and_then(revision_pointer);
     let subject_ref = subject.as_ref();
     let scenes: BTreeMap<String, &Value> = array(bible, "scenes")
@@ -285,7 +300,8 @@ pub fn check_format_truth(
         let dispositions = array(documentary, "fact_check_dispositions");
         for claim in array(documentary, "claims") {
             let cid = str_of(claim, "claim_id");
-            if !ids(&claim["scene_ids"])
+            if !work
+                .ids(&claim["scene_ids"])
                 .iter()
                 .all(|s| scenes.contains_key(s))
             {
@@ -296,8 +312,8 @@ pub fn check_format_truth(
                     vec![cid.clone()],
                 ));
             }
-            let support = ids(&claim["supporting_evidence_ids"]);
-            let contradict = ids(&claim["contradicting_evidence_ids"]);
+            let support = work.ids(&claim["supporting_evidence_ids"]);
+            let contradict = work.ids(&claim["contradicting_evidence_ids"]);
             if support.intersection(&contradict).next().is_some() {
                 findings.push(finding(
                     rule,
@@ -307,7 +323,7 @@ pub fn check_format_truth(
                 ));
             }
             for identity in support.union(&contradict) {
-                findings.extend(check_source_evidence(identity, bible, context, rule));
+                findings.extend(source_bounded(work, identity, bible, context, rule));
             }
             if support.iter().any(|identity| {
                 evidence_rows
@@ -321,6 +337,9 @@ pub fn check_format_truth(
                     "Synthetic reconstruction/mythology cannot establish documentary fact",
                     vec![cid.clone()],
                 ));
+            }
+            if !work.reserve(dispositions.len()) {
+                return work.limit(rule);
             }
             let records: Vec<&Value> = dispositions
                 .iter()
@@ -380,6 +399,13 @@ pub fn check_format_truth(
             if let Some(approval) = &approval {
                 if approval["approval_type"].as_str() == Some("story_contract_lock") {
                     let exact = &approval["subject"];
+                    if !work.reserve(
+                        actual
+                            .as_ref()
+                            .map_or(0, |a| array(a, "dependencies").len()),
+                    ) {
+                        return work.limit(rule);
+                    }
                     let linked = actual
                         .as_ref()
                         .map(|a| {
@@ -395,6 +421,9 @@ pub fn check_format_truth(
                         })
                         .unwrap_or(false);
                     let captured = context.and_then(|c| c.content_record_shared(exact));
+                    if captured.as_ref().is_some_and(|body| !work.meter(body)) {
+                        return work.limit(rule);
+                    }
                     if !linked || captured.as_deref() != Some(row) {
                         findings.push(finding(rule, Status::Fail, "Story-contract fact decision must contain this exact typed disposition and be a referenced Bible dependency", vec![cid.clone()]));
                     } else {
@@ -403,6 +432,7 @@ pub fn check_format_truth(
                 }
             }
             findings.extend(signed(
+                work,
                 &row["reviewed_by"],
                 &[str_of(row, "signer_authentication_evidence_id")],
                 row["reviewed_at"].as_str().unwrap_or(""),
@@ -413,6 +443,7 @@ pub fn check_format_truth(
             ));
             if claim["status"].as_str() == Some("VERIFIED") {
                 findings.extend(gate(
+                    work,
                     row["factcheck_approval_id"].as_str(),
                     &["rights_consent_clearance", "story_contract_lock"],
                     disposition_subject.as_ref(),
@@ -437,6 +468,9 @@ pub fn check_format_truth(
                     "Participant must resolve to real participant canon",
                     vec![identity.clone()],
                 ));
+            }
+            if !work.reserve(safety.len()) {
+                return work.limit(rule);
             }
             let records: Vec<&Value> = safety
                 .iter()
@@ -471,6 +505,7 @@ pub fn check_format_truth(
                 ));
             }
             findings.extend(signed(
+                work,
                 &row["signed_by"],
                 &[str_of(row, "signer_authentication_evidence_id")],
                 row["signed_at"].as_str().unwrap_or(""),
@@ -480,16 +515,17 @@ pub fn check_format_truth(
                 rule,
             ));
             findings.extend(gate(
+                work,
                 row["approval_ref"].as_str(),
                 &["physical_safety_legal_clearance"],
                 subject_ref,
                 context,
                 rule,
             ));
-            let mut refs: Vec<String> = ids(&row["evidence_refs"]).into_iter().collect();
-            refs.extend(ids(&participant["transcript_evidence_ids"]));
+            let mut refs: Vec<String> = work.ids(&row["evidence_refs"]).into_iter().collect();
+            refs.extend(work.ids(&participant["transcript_evidence_ids"]));
             for reference in refs {
-                findings.extend(check_source_evidence(&reference, bible, context, rule));
+                findings.extend(source_bounded(work, &reference, bible, context, rule));
             }
             match context {
                 None => findings.push(finding(
@@ -511,7 +547,8 @@ pub fn check_format_truth(
                             ));
                         }
                         if let Some(character) = character {
-                            if !ids(&character["rights_record_ids"])
+                            if !work
+                                .ids(&character["rights_record_ids"])
                                 .contains(&str_of(participant, "release_rights_record_id"))
                             {
                                 findings.push(finding(
@@ -526,6 +563,9 @@ pub fn check_format_truth(
                             } else {
                                 None
                             };
+                            if captured.as_ref().is_some_and(|body| !work.meter(body)) {
+                                return work.limit(rule);
+                            }
                             match captured {
                                 None => findings.push(finding(
                                     rule,
@@ -547,17 +587,14 @@ pub fn check_format_truth(
                     }
                     findings.extend(as_rule(
                         rule,
-                        check_rights_clearance(
-                            right,
-                            &scope_request(&project_id, Some(context)),
-                            Some(context),
-                        ),
+                        work.rights(right, &scope_request(&project_id, Some(context)), context),
                     ));
                 }
             }
         }
         for row in array(documentary, "av_rows") {
-            if !ids(&row["claim_ids"])
+            if !work
+                .ids(&row["claim_ids"])
                 .iter()
                 .all(|c| claims.contains_key(c))
             {
@@ -568,8 +605,8 @@ pub fn check_format_truth(
                     vec![str_of(row, "cue_id")],
                 ));
             }
-            for reference in ids(&row["source_evidence_ids"]) {
-                findings.extend(check_source_evidence(&reference, bible, context, rule));
+            for reference in work.ids(&row["source_evidence_ids"]) {
+                findings.extend(source_bounded(work, &reference, bible, context, rule));
             }
             findings.push(finding(rule, Status::Blocked, "Transcript edit meaning needs typed source-segment/edit crosswalk; AV text/timecode alone cannot prove preservation", vec![str_of(row, "cue_id")]));
         }
@@ -578,7 +615,10 @@ pub fn check_format_truth(
                 .get(disclosure["scene_id"].as_str().unwrap_or(""))
                 .copied();
             let resolved = scene
-                .map(|s| ids(&s["shot_ids"]).contains(&str_of(disclosure, "shot_id")))
+                .map(|s| {
+                    work.ids(&s["shot_ids"])
+                        .contains(&str_of(disclosure, "shot_id"))
+                })
                 .unwrap_or(false);
             if !resolved {
                 findings.push(finding(
@@ -589,6 +629,7 @@ pub fn check_format_truth(
                 ));
             }
             findings.extend(gate(
+                work,
                 disclosure["approval_id"].as_str(),
                 &["rights_consent_clearance", "story_contract_lock"],
                 subject_ref,
@@ -618,7 +659,7 @@ pub fn check_format_truth(
         }
         let mut remaining: BTreeMap<String, BTreeSet<String>> = cues
             .iter()
-            .map(|(identity, row)| (identity.clone(), ids(&row["depends_on"])))
+            .map(|(identity, row)| (identity.clone(), work.ids(&row["depends_on"])))
             .collect();
         for cue in array(stage, "cues") {
             let sid = str_of(cue, "scene_id");
@@ -631,11 +672,12 @@ pub fn check_format_truth(
                 ));
             }
             findings.extend(caller(
+                work,
                 cue["calling_authority_id"].as_str().unwrap_or(""),
                 subject_ref,
                 context,
             ));
-            for predecessor in ids(&cue["depends_on"]) {
+            for predecessor in work.ids(&cue["depends_on"]) {
                 match cues.get(&predecessor) {
                     None => findings.push(finding(
                         rule,
@@ -718,8 +760,9 @@ pub fn check_format_truth(
                     match (lpos, rpos) {
                         (Some(lpos), Some(rpos)) => {
                             let same_line_overlap = lpos == rpos
-                                && left["script_span"]["end_line"].as_i64().unwrap_or(0)
-                                    >= right["script_span"]["start_line"].as_i64().unwrap_or(0);
+                                && exact_i64(&left["script_span"]["end_line"])
+                                    .zip(exact_i64(&right["script_span"]["start_line"]))
+                                    .is_none_or(|(a, b)| a >= b);
                             if lpos.0 != rpos.0 || lpos > rpos || same_line_overlap {
                                 findings.push(finding(
                                     rule,
@@ -754,7 +797,7 @@ pub fn check_format_truth(
                         if let Some(garment) = garment {
                             let covered: BTreeSet<String> = array(garment, "phases")
                                 .iter()
-                                .flat_map(|phase| ids(&phase["range"]["scene_ids"]))
+                                .flat_map(|phase| work.ids(&phase["range"]["scene_ids"]))
                                 .collect();
                             if !covered.contains(cue["scene_id"].as_str().unwrap_or("")) {
                                 findings.push(finding(rule, Status::Fail, "Quick change exit/entry garment phase does not cover its actual scene", vec![identity.clone()]));
@@ -769,7 +812,7 @@ pub fn check_format_truth(
                     vec![identity.clone()],
                 )),
             }
-            match change["rehearsed_seconds"].as_i64() {
+            match exact_i64(&change["rehearsed_seconds"]) {
                 None => findings.push(finding(
                     rule,
                     Status::Blocked,
@@ -777,7 +820,7 @@ pub fn check_format_truth(
                     vec![identity.clone()],
                 )),
                 Some(rehearsed) => {
-                    if rehearsed > change["available_seconds"].as_i64().unwrap_or(0) {
+                    if exact_i64(&change["available_seconds"]).is_none_or(|n| rehearsed > n) {
                         findings.push(finding(
                             rule,
                             Status::Fail,
@@ -787,8 +830,8 @@ pub fn check_format_truth(
                     }
                 }
             }
-            for dresser in ids(&change["dresser_ids"]) {
-                findings.extend(caller(&dresser, subject_ref, context));
+            for dresser in work.ids(&change["dresser_ids"]) {
+                findings.extend(caller(work, &dresser, subject_ref, context));
             }
         }
         let prop_ids: BTreeSet<String> = array(bible, "props")
@@ -797,7 +840,7 @@ pub fn check_format_truth(
             .collect();
         for shift in array(stage, "shift_plot") {
             if !cues.contains_key(shift["cue_id"].as_str().unwrap_or(""))
-                || !ids(&shift["prop_ids"]).is_subset(&prop_ids)
+                || !work.ids(&shift["prop_ids"]).is_subset(&prop_ids)
             {
                 findings.push(finding(
                     rule,
@@ -806,12 +849,13 @@ pub fn check_format_truth(
                     vec![str_of(shift, "shift_id")],
                 ));
             }
-            for crew in ids(&shift["crew_ids"]) {
-                findings.extend(caller(&crew, subject_ref, context));
+            for crew in work.ids(&shift["crew_ids"]) {
+                findings.extend(caller(work, &crew, subject_ref, context));
             }
             if !array(shift, "hazards").is_empty() {
                 let gates: Vec<&Value> = match context {
-                    Some(context) => ids(&bible["approval_ids"])
+                    Some(context) => work
+                        .ids(&bible["approval_ids"])
                         .iter()
                         .filter_map(|r| context.record_ref(r))
                         .collect(),
@@ -833,6 +877,7 @@ pub fn check_format_truth(
                 }
                 for row in safety {
                     findings.extend(gate(
+                        work,
                         row["approval_id"].as_str(),
                         &["physical_safety_legal_clearance"],
                         subject_ref,
@@ -847,7 +892,10 @@ pub fn check_format_truth(
                 .get(blocking["scene_id"].as_str().unwrap_or(""))
                 .copied();
             let in_scene = scene
-                .map(|s| ids(&s["character_ids"]).contains(&str_of(blocking, "character_id")))
+                .map(|s| {
+                    work.ids(&s["character_ids"])
+                        .contains(&str_of(blocking, "character_id"))
+                })
                 .unwrap_or(false);
             if !scenes.contains_key(blocking["scene_id"].as_str().unwrap_or("")) || !in_scene {
                 findings.push(finding(
@@ -880,10 +928,11 @@ pub fn check_format_truth(
             ));
         }
         for claim in array(commercial, "claims") {
-            for identity in ids(&claim["evidence_ids"]) {
-                findings.extend(check_source_evidence(&identity, bible, context, rule));
+            for identity in work.ids(&claim["evidence_ids"]) {
+                findings.extend(source_bounded(work, &identity, bible, context, rule));
             }
             findings.extend(gate(
+                work,
                 claim["legal_approval_id"].as_str(),
                 &["rights_consent_clearance"],
                 subject_ref,
@@ -899,8 +948,9 @@ pub fn check_format_truth(
                 vec![],
             ));
         }
-        for reference in ids(&commercial["brand_approval_ids"]) {
+        for reference in work.ids(&commercial["brand_approval_ids"]) {
             findings.extend(gate(
+                work,
                 Some(&reference),
                 &["story_contract_lock", "rights_consent_clearance"],
                 subject_ref,
@@ -917,8 +967,9 @@ pub fn check_format_truth(
                     vec![str_of(variant, "variant_id")],
                 ));
             }
-            for reference in ids(&variant["approval_ids"]) {
+            for reference in work.ids(&variant["approval_ids"]) {
                 findings.extend(gate(
+                    work,
                     Some(&reference),
                     &[
                         "story_contract_lock",

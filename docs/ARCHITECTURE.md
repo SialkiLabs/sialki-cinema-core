@@ -832,10 +832,49 @@ through `PROD-04` and `COST-01`. Five gate spellings are live:
 `closure_gate`. `dispatch` and `dispatch_gate` remain BLOCKED until Task
 8B.2, and journal semantic admission remains deferred to Task 8C. A validated
 rate card uses `COST-01` plus governance rules, while a production plan uses
-all five production rules. Every evaluation uses bounded schema errors,
-pre metered raw arrays, borrowed context reads and one lazy revocation
-closure. Timing uses supplied cadence samples, unique generation and output
-resolution, checked rational arithmetic and explicit UTC failures.
+all five production rules.
+
+Admission charges the trust index, decision context, indexed records and
+tagged payloads against 250,000 raw JSON nodes before their schema checks.
+Untagged JSON bodies are checked by the gate that selects them. The schema
+helpers also guard each raw instance at 250,000 nodes. The walk counts the
+root and each child, including unknown fields and nonstring array entries.
+Diagnostic calls use Draft 2020-12 `validator.validate()` and return at most
+one error. Boolean selection uses `validator.is_valid()`. The counted format
+test observes one format call and pointer `/rows/0` for 100,000 invalid
+items. This concerns the validator after the bounded input walk. It does
+not imply constant work for every schema keyword.
+
+After admission a live invocation shares one `Evaluation` with a 50,000 step
+limit from script selection through the requested gate. This includes raw
+schema inputs during selection, authority scans, rights checks and nested
+approval and evidence lookups. Bible, timing, sidecar and voice helpers use
+the caller's counter. A raw pass covers linear array reads. Repeated source
+and ID lookups charge additional work. I-01 retains its separate 250,000
+node traversal and authentication limit. Narrative reachability and masking
+retain their own limits. Exhaustion of `Evaluation` yields `BLOCKED` with
+process exit 3. A partial revocation closure or invalidation snapshot is
+never published.
+
+The snapshot applies journal changes and suspensions through `decision_at`,
+including the boundary, and accounts for issued tombstones. Future reports
+are skipped. Each invocation can build one lazy invalidation snapshot and
+one lazy revocation closure. The standalone gates check the exact script
+lock and bound Bible. Planning also checks the plan and independent rate
+card, including its cost approval. A missing effective authority blocks
+certification. Unrelated stale revisions do not require a whole graph
+verdict. I-03 still checks the entire graph.
+
+Indexed and contained JSON share normalization of exact integral numbers.
+The safe range is `[-9007199254740991, 9007199254740991]`. Unsafe integral
+input fails admission. `exact_i64` rejects fractions, nonnumbers and unsafe
+values at extraction. Capacity, quantity, pricing and timing never treat
+failed extraction as zero. Timing uses supplied cadence samples, unique
+generation and output resolution, checked rational arithmetic and explicit
+UTC failures. `PROD-03` requires a kernel `DAY` ID and contiguous chronological
+groups. A malformed day string can receive an isolated schedule diagnosis
+only after checking the rest of the shape. The original ID always determines
+the schedule result.
 
 ## MCP Contract With 12 Tools
 

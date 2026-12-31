@@ -1199,9 +1199,24 @@ func writeVoiceProcessContext(
 
 func assertNoVoiceLeakage(t *testing.T, report *pb.GateReport) {
 	t.Helper()
-	raw, err := (protojson.MarshalOptions{UseProtoNames: true}).Marshal(report)
-	if err != nil {
+	if err := voiceLeakage(report); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func voiceLeakage(report *pb.GateReport) error {
+	// A short line ID can occur by chance in a hex digest.
+	for _, digest := range []string{report.GetReportSha256(), report.GetDraftSha256()} {
+		if data, err := hex.DecodeString(digest); err != nil || len(data) != sha256.Size {
+			return errors.New("invalid VOICE-01 digest")
+		}
+	}
+	content := proto.CloneOf(report)
+	content.ReportSha256 = ""
+	content.DraftSha256 = ""
+	raw, err := (protojson.MarshalOptions{UseProtoNames: true}).Marshal(content)
+	if err != nil {
+		return err
 	}
 	lower := strings.ToLower(string(raw))
 	for _, forbidden := range []string{
@@ -1211,8 +1226,26 @@ func assertNoVoiceLeakage(t *testing.T, report *pb.GateReport) {
 		"d01", "d15", "l60-l60",
 	} {
 		if strings.Contains(lower, forbidden) {
-			t.Fatalf("unexpected leakage of %q in VOICE-01 report: %s", forbidden, string(raw))
+			return fmt.Errorf("unexpected leakage of %q in VOICE-01 report", forbidden)
 		}
+	}
+	return nil
+}
+
+func TestVoiceLeakageDistinguishesDigestSubstringsFromDialogue(t *testing.T) {
+	report := &pb.GateReport{
+		ReportSha256: "d15" + strings.Repeat("0", 61),
+		DraftSha256:  strings.Repeat("0", 61) + "d01",
+	}
+	assertNoVoiceLeakage(t, report)
+	report.Checks = []*pb.GateViolation{{Message: "line D15"}}
+	if err := voiceLeakage(report); err == nil || !strings.Contains(err.Error(), "d15") {
+		t.Fatalf("expected disclosure of D15 to fail, got %v", err)
+	}
+	report.Checks = nil
+	report.ReportSha256 = "d15"
+	if err := voiceLeakage(report); err == nil || err.Error() != "invalid VOICE-01 digest" {
+		t.Fatalf("expected truncated digest to fail, got %v", err)
 	}
 }
 

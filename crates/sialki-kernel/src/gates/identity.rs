@@ -225,12 +225,12 @@ pub fn check_revision_reference(
     };
     let closed = reference.as_object().is_some_and(|object| {
         object.len() == REVISION_FIELDS.len()
-            && REVISION_FIELDS.iter().all(|key| object.contains_key(*key))
+            && REVISION_FIELDS
+                .iter()
+                .all(|key| object.get(*key).is_some_and(Value::is_string))
     });
     if !closed
-        || !KernelSchemas::shared()
-            .validate_bounded(reference, "artifact-envelope", Some("revision_ref"), 8)
-            .is_empty()
+        || !KernelSchemas::shared().is_valid(reference, "artifact-envelope", Some("revision_ref"))
     {
         return vec![finding(
             Status::Fail,
@@ -872,6 +872,14 @@ fn referenced_prefix(prefix: &str) -> bool {
 
 /// Validate declared identities and exact references against one admitted index.
 pub fn check_identity(artifact: &Value, context: Option<&DecisionContext>) -> Vec<Finding> {
+    identity_bounded(artifact, context, &mut super::evaluation::Evaluation::new())
+}
+
+pub(crate) fn identity_bounded(
+    artifact: &Value,
+    context: Option<&DecisionContext>,
+    work: &mut super::evaluation::Evaluation,
+) -> Vec<Finding> {
     let Some((schema, definition)) = artifact
         .as_object()
         .filter(|_| artifact.is_object())
@@ -890,11 +898,11 @@ pub fn check_identity(artifact: &Value, context: Option<&DecisionContext>) -> Ve
             "A complete supported candidate record is required",
         )];
     }
-    if schema == "production-plan" && !super::evaluation::Evaluation::new().meter(artifact) {
+    if !work.meter(artifact) {
         return vec![finding(
             Status::Blocked,
             vec![],
-            "Production identity exceeds the work limit",
+            "Identity schema input exceeds the work limit",
         )];
     }
     let errors = KernelSchemas::shared().validate_bounded(artifact, schema, definition, 8);
@@ -919,7 +927,7 @@ pub fn check_identity(artifact: &Value, context: Option<&DecisionContext>) -> Ve
             "Candidate project differs from the admitted index",
         )];
     }
-    match check_identity_admitted(artifact, context) {
+    match check_identity_admitted(artifact, context, work) {
         Ok(findings) => findings,
         Err(IdentityScanError::AuthorityBudget) => vec![finding(
             Status::Blocked,
@@ -959,17 +967,11 @@ struct BodyScanTarget<'a> {
 
 fn validated_schema(value: &Value, is_envelope_root: bool) -> (Option<&'static str>, bool, bool) {
     match schema_for(value) {
-        Some((name, def))
-            if KernelSchemas::shared()
-                .validate_bounded(value, name, def, 1)
-                .is_empty() =>
-        {
-            (
-                Some(name),
-                is_kernel_schema(name),
-                !is_envelope_root && name == "production-bible",
-            )
-        }
+        Some((name, def)) if KernelSchemas::shared().is_valid(value, name, def) => (
+            Some(name),
+            is_kernel_schema(name),
+            !is_envelope_root && name == "production-bible",
+        ),
         _ => (None, true, false),
     }
 }
@@ -1366,6 +1368,7 @@ fn scan_identity_body(
 fn check_identity_admitted(
     artifact: &Value,
     context: &DecisionContext,
+    work: &mut super::evaluation::Evaluation,
 ) -> Result<Vec<Finding>, IdentityScanError> {
     let mut initial_findings = Vec::new();
     if !context.graph_complete() {
@@ -1411,7 +1414,6 @@ fn check_identity_admitted(
         total_count: 0,
     };
 
-    let mut plan_work = super::evaluation::Evaluation::new();
     for (path, record) in records {
         let owner = record
             .get("artifact_id")
@@ -1478,22 +1480,25 @@ fn check_identity_admitted(
         }
         if let Some(body) = contained_body {
             let body_ref = body.as_ref();
-            if matches!(schema_for(body_ref), Some(("production-plan", _)))
-                && !plan_work.meter(body_ref)
+            if (schema_for(body_ref).is_some()
+                || record["kind"] == "story_contract" && body_ref.get("narrative").is_some())
+                && !work.meter(body_ref)
             {
                 return Ok(vec![finding(
                     Status::Blocked,
                     vec![],
-                    "Production identity exceeds the work limit",
+                    "Identity schema input exceeds the work limit",
                 )]);
             }
             let (body_schema, body_kernel_enforced, body_root_exempt) =
                 validated_schema(body_ref, false);
             let scoped_narrative = record["kind"] == json!("story_contract")
                 && body_ref.get("narrative").is_some_and(|narrative| {
-                    KernelSchemas::shared()
-                        .validate_bounded(narrative, "narrative-ledger", Some("LockedNarrative"), 1)
-                        .is_empty()
+                    KernelSchemas::shared().is_valid(
+                        narrative,
+                        "narrative-ledger",
+                        Some("LockedNarrative"),
+                    )
                 });
             scan_identity_body(
                 &mut state,
@@ -1508,6 +1513,9 @@ fn check_identity_admitted(
                     valid_body_root: body_root_exempt,
                 },
             )?;
+        }
+        if !work.meter(record) {
+            return Ok(work.limit("I-01"));
         }
         let (record_schema, record_kernel_enforced, record_root_exempt) =
             validated_schema(record, true);
@@ -1600,7 +1608,12 @@ mod tests {
             true,
             BTreeMap::from([("body.json".into(), serde_json::to_vec(&obj).unwrap())]),
         );
-        let findings = check_identity_admitted(&envelope, &context).unwrap();
+        let findings = check_identity_admitted(
+            &envelope,
+            &context,
+            &mut crate::gates::evaluation::Evaluation::new(),
+        )
+        .unwrap();
         assert_eq!(findings.len(), 1, "{findings:?}");
         assert_eq!(findings[0].rule, "I-01");
         assert_eq!(findings[0].status, Status::Fail);

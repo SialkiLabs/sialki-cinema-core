@@ -26,15 +26,15 @@ fn is_approved_or_locked(state: &str) -> bool {
     matches!(state, "APPROVED" | "LOCKED")
 }
 
-enum InvalidationError {
+pub(super) enum InvalidationError {
     Malformed(String),
     Budget(Finding),
 }
 
-struct InvalidationState {
-    stale: BTreeSet<Key>,
-    revalidation_required: BTreeSet<Key>,
-    suspended_approvals: BTreeSet<String>,
+pub(super) struct InvalidationState {
+    pub(super) stale: BTreeSet<Key>,
+    pub(super) revalidation_required: BTreeSet<Key>,
+    pub(super) suspended_approvals: BTreeSet<String>,
     blocked_work_items: BTreeSet<String>,
     blocked_exports: BTreeSet<String>,
     findings: Vec<Finding>,
@@ -115,6 +115,10 @@ fn indexed_revisions<'a>(
         }
         if record.get("artifact_id").is_none() || record.get("kind").is_none() {
             continue;
+        }
+        if let Err(limit) = meter_json(record, || cache.evaluation.charge()) {
+            findings.push(limit);
+            return (records, findings);
         }
         let errors = KernelSchemas::shared().validate_bounded(record, "artifact-envelope", None, 5);
         if !errors.is_empty() {
@@ -224,17 +228,14 @@ fn indexed_revisions<'a>(
     (records, findings)
 }
 
-fn invalidation_state(
+pub(super) fn invalidation_state(
     context: &DecisionContext,
-    cache: &mut GraphCache,
+    work: &mut Evaluation,
 ) -> Result<InvalidationState, InvalidationError> {
     let records = context.indexed_records_slice();
     let mut envelopes: Vec<&Value> = Vec::new();
     for (_, record) in records {
-        cache
-            .evaluation
-            .charge()
-            .map_err(InvalidationError::Budget)?;
+        work.charge().map_err(InvalidationError::Budget)?;
         if record.get("kind").is_some() && record.get("artifact_id").is_some() {
             envelopes.push(record);
         }
@@ -247,20 +248,14 @@ fn invalidation_state(
     let mut findings = Vec::new();
     let mut reverse: BTreeMap<Key, BTreeSet<Key>> = BTreeMap::new();
     for record in &envelopes {
-        cache
-            .evaluation
-            .charge()
-            .map_err(InvalidationError::Budget)?;
+        work.charge().map_err(InvalidationError::Budget)?;
         let key = revision_key(record)
             .ok_or_else(|| InvalidationError::Malformed("Invalid envelope revision key".into()))?;
         if BAD_STATES.contains(&text(&record["lifecycle_state"])) {
             stale.insert(key.clone());
         }
         for dependency in record["dependencies"].as_array().into_iter().flatten() {
-            cache
-                .evaluation
-                .charge()
-                .map_err(InvalidationError::Budget)?;
+            work.charge().map_err(InvalidationError::Budget)?;
             let target = revision_key(&dependency["target"]).ok_or_else(|| {
                 InvalidationError::Malformed("Invalid dependency revision key".into())
             })?;
@@ -278,10 +273,7 @@ fn invalidation_state(
         .map_err(InvalidationError::Malformed)?;
     let mut all_tombstones: BTreeMap<String, Key> = BTreeMap::new();
     for (_, record) in records {
-        cache
-            .evaluation
-            .charge()
-            .map_err(InvalidationError::Budget)?;
+        work.charge().map_err(InvalidationError::Budget)?;
         if record["record_type"] == json!("tombstone") {
             let subject_key = revision_key(&record["subject"])
                 .ok_or_else(|| InvalidationError::Malformed("Invalid tombstone subject".into()))?;
@@ -296,19 +288,13 @@ fn invalidation_state(
         }
     }
     for (_, record) in records {
-        cache
-            .evaluation
-            .charge()
-            .map_err(InvalidationError::Budget)?;
+        work.charge().map_err(InvalidationError::Budget)?;
         for report in record["invalidation_reports"]
             .as_array()
             .into_iter()
             .flatten()
         {
-            cache
-                .evaluation
-                .charge()
-                .map_err(InvalidationError::Budget)?;
+            work.charge().map_err(InvalidationError::Budget)?;
             if decision_time(text(&report["at"])).map_err(InvalidationError::Malformed)? > at {
                 continue;
             }
@@ -320,10 +306,7 @@ fn invalidation_state(
                 revalidation_required.insert(changed_key);
             }
             for listed in report["stale_revisions"].as_array().into_iter().flatten() {
-                cache
-                    .evaluation
-                    .charge()
-                    .map_err(InvalidationError::Budget)?;
+                work.charge().map_err(InvalidationError::Budget)?;
                 let listed_key = revision_key(listed).ok_or_else(|| {
                     InvalidationError::Malformed("Invalid invalidation stale revision".into())
                 })?;
@@ -338,10 +321,7 @@ fn invalidation_state(
                 ("blocked_export_ids", &mut blocked_exports),
             ] {
                 for entry in report[field].as_array().into_iter().flatten() {
-                    cache
-                        .evaluation
-                        .charge()
-                        .map_err(InvalidationError::Budget)?;
+                    work.charge().map_err(InvalidationError::Budget)?;
                     if let Some(id) = entry.as_str() {
                         ids.insert(id.to_string());
                     }
@@ -365,16 +345,10 @@ fn invalidation_state(
     }
     let mut queue: VecDeque<Key> = stale.iter().cloned().collect();
     while let Some(key) = queue.pop_front() {
-        cache
-            .evaluation
-            .charge()
-            .map_err(InvalidationError::Budget)?;
+        work.charge().map_err(InvalidationError::Budget)?;
         let propagate_revalidation = revalidation_required.contains(&key);
         for child in reverse.get(&key).into_iter().flatten() {
-            cache
-                .evaluation
-                .charge()
-                .map_err(InvalidationError::Budget)?;
+            work.charge().map_err(InvalidationError::Budget)?;
             let added_stale = stale.insert(child.clone());
             let added_reval = propagate_revalidation && revalidation_required.insert(child.clone());
             if added_stale || added_reval {
@@ -467,10 +441,7 @@ fn exact_output_report(
     if actual["kind"] == "budget" {
         if let Some(payload) = context.content_record_shared(subject) {
             meter_json(&payload, &mut charge)?;
-            if KernelSchemas::shared()
-                .validate_bounded(&payload, "production-plan", Some("RateCard"), 1)
-                .is_empty()
-            {
+            if KernelSchemas::shared().is_valid(&payload, "production-plan", Some("RateCard")) {
                 required.insert("I-04".into());
                 sidecar = BTreeSet::from(["COST-01"]);
             }
@@ -1295,9 +1266,49 @@ fn check_graph_dependencies_with_budget(
     max_depth: usize,
     step_budget: usize,
 ) -> (Vec<Finding>, GraphCache) {
-    let mut cache = GraphCache::with_budget(step_budget);
+    graph_inner(
+        GraphCache::with_budget(step_budget),
+        node,
+        edges,
+        context,
+        max_depth,
+    )
+}
+
+pub(crate) fn graph_bounded(
+    work: Evaluation,
+    node: &Value,
+    edges: &[Value],
+    context: Option<&DecisionContext>,
+) -> Vec<Finding> {
+    graph_inner(
+        GraphCache {
+            evaluation: work,
+            ..GraphCache::with_budget(MAX_GRAPH_STEPS)
+        },
+        node,
+        edges,
+        context,
+        64,
+    )
+    .0
+}
+
+fn graph_inner(
+    mut cache: GraphCache,
+    node: &Value,
+    edges: &[Value],
+    context: Option<&DecisionContext>,
+    max_depth: usize,
+) -> (Vec<Finding>, GraphCache) {
+    if let Err(limit) = meter_json(node, || cache.evaluation.charge()) {
+        return (vec![limit], cache);
+    }
     for dependency in edges {
         if let Err(limit) = cache.evaluation.charge() {
+            return (vec![limit], cache);
+        }
+        if let Err(limit) = meter_json(dependency, || cache.evaluation.charge()) {
             return (vec![limit], cache);
         }
         let errors = KernelSchemas::shared().validate_bounded(
@@ -1402,7 +1413,7 @@ fn check_graph_dependencies_with_budget(
         Some(_) => {}
     }
 
-    let mut state = match invalidation_state(context, &mut cache) {
+    let state = match cache.evaluation.invalidations(context) {
         Ok(state) => state,
         Err(InvalidationError::Budget(limit)) => {
             findings.push(limit);
@@ -1417,7 +1428,7 @@ fn check_graph_dependencies_with_budget(
             return (findings, cache);
         }
     };
-    findings.extend(std::mem::take(&mut state.findings));
+    findings.extend_from_slice(&state.findings);
     let candidate_key = candidate.and_then(revision_key);
     if let Some(candidate) = candidate {
         let candidate_revalidation = candidate_key
@@ -2209,7 +2220,8 @@ mod tests {
 
     #[test]
     fn fixed_cap_blocks_rights_and_nested_approval_evidence_without_caching() {
-        const CAP: usize = 300;
+        // Include the raw envelope and governance nodes charged before validation.
+        const CAP: usize = 500;
         let (control, _) = mixed_rights_graph(0, 0, CAP, false);
         assert_eq!(control[0].status, Status::Pass, "{control:?}");
         for (rights, approval) in [(130, 0), (0, 130)] {
@@ -2221,7 +2233,7 @@ mod tests {
                 rows[0].message,
                 "Graph verification exceeded its aggregate step budget"
             );
-            assert_eq!(rows[0].evidence, ["steps=301"]);
+            assert_eq!(rows[0].evidence, [format!("steps={}", CAP + 1)]);
             assert_eq!(cache.evaluation.revocation_closure_builds, 1);
             assert!(cache.evaluation.budget_exceeded);
             assert!(cache.fresh_results.is_empty());

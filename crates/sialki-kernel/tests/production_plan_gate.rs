@@ -63,12 +63,12 @@ fn each_production_failure_is_isolated() {
 fn empty_and_ambiguous_plans_block() {
     let mut d = template();
     d["duplicate"] = json!("plan");
-    single(plan(d), Status::Blocked, "unique");
+    single_rule(&plan(d), "PROD-01", Status::Blocked, "unique");
     let mut d = template();
     for key in ["requirements", "shots", "slots", "costs", "availability"] {
         d["plan"][key] = json!([]);
     }
-    single(plan(d), Status::Blocked, "empty");
+    single_rule(&plan(d), "PROD-01", Status::Blocked, "empty");
 }
 
 #[test]
@@ -101,6 +101,7 @@ fn graph_distinguishes_card_and_plan_certification() {
         let (c, pins) = load(d);
         let checks = check_graph_dependencies(&pins["script"], &[], Some(&c));
         assert_eq!(checks.len(), 1, "{checks:?}");
+        assert_eq!(checks[0].rule, "I-03");
         assert_eq!(
             checks[0].status,
             if passes { Status::Pass } else { Status::Fail },
@@ -126,8 +127,18 @@ fn duplicate_shot_fails_allocation_and_repeated_resource_pricing() {
     d["plan"]["availability"][0]["end_min"] = json!(110);
     d["card"]["rates"][0]["unit_minutes"] = json!(60);
     let rows = plan(d);
-    assert_eq!(rows[2].status, Status::Fail, "{rows:?}");
-    assert_eq!(rows[4].status, Status::Blocked, "{rows:?}");
+    assert_eq!(
+        rows.iter()
+            .map(|r| (r.rule.as_str(), r.status))
+            .collect::<Vec<_>>(),
+        [
+            ("PROD-01", Status::Pass),
+            ("PROD-02", Status::Pass),
+            ("PROD-03", Status::Fail),
+            ("PROD-04", Status::Pass),
+            ("COST-01", Status::Blocked)
+        ]
+    );
 }
 
 #[test]
@@ -197,11 +208,11 @@ fn days_group_without_lexicographic_order_or_slot_overlap() {
     assert_plan(d.clone(), None);
 
     d["plan"]["slots"][1]["start_min"] = json!(49);
-    let rows = plan(d.clone());
-    assert_eq!(rows[2].status, Status::Fail, "{rows:?}");
+    d["plan"]["slots"][1]["end_min"] = json!(109);
+    d["plan"]["availability"][1]["start_min"] = json!(49);
+    assert_plan(d.clone(), Some(("PROD-03", Status::Fail)));
     d["plan"]["slots"][1]["day_id"] = json!("DAY-10");
-    let rows = plan(d);
-    assert_eq!(rows[2].status, Status::Fail, "{rows:?}");
+    assert_plan(d, Some(("PROD-03", Status::Fail)));
 }
 
 #[test]
@@ -212,7 +223,7 @@ fn availability_gap_fails_only_resource_coverage() {
         .as_array_mut()
         .unwrap()
         .push(json!({
-            "resource_id": "local.2", "start_min": 26, "end_min": 60
+            "resource_id": "LOC-01", "start_min": 26, "end_min": 60
         }));
     assert_plan(d, Some(("PROD-04", Status::Fail)));
 }
@@ -227,9 +238,55 @@ fn malformed_plan_does_not_relax_pointer_validation() {
         Some(&c),
     );
     assert!(
+        rows.iter()
+            .all(|r| r.rule == "I-01" && r.status == Status::Fail),
+        "{rows:?}"
+    );
+    assert!(
         rows.iter().any(|r| r.status == Status::Fail
             && r.message.contains("revision pointer")
             && r.evidence.iter().any(|e| e == "/validation_report_ref")),
         "{rows:?}"
     );
+}
+
+#[test]
+fn duplicate_shot_with_both_bookings_priced_fails_only_allocation() {
+    let mut d = template();
+    let mut second = d["plan"]["slots"][0].clone();
+    second["id"] = json!("slot.2");
+    second["start_min"] = json!(50);
+    second["end_min"] = json!(110);
+    d["plan"]["slots"].as_array_mut().unwrap().push(second);
+    d["plan"]["availability"][0]["end_min"] = json!(110);
+    d["plan"]["costs"][0]["slot_ids"] = json!(["slot.1", "slot.2"]);
+    d["plan"]["costs"][0]["quantity"] = json!(2);
+    d["card"]["rates"][0]["price_minor"] = json!(5000);
+    d["plan"]["costs"][0]["unit_price_minor"] = json!(5000);
+    d["plan"]["costs"][0]["total_minor"] = json!(10000);
+    assert_plan(d, Some(("PROD-03", Status::Fail)));
+}
+
+#[test]
+fn day_ids_require_the_full_kernel_grammar() {
+    for day in ["DAY-", "DAY- 1", "DAY-bad!", "SCN-01", "DAY-.", "DAY-a.b"] {
+        let mut d = template();
+        d["plan"]["slots"][0]["day_id"] = json!(day);
+        assert_plan(d, Some(("PROD-03", Status::Fail)));
+    }
+}
+
+#[test]
+fn integral_capacity_cannot_disappear() {
+    for movement in [json!(11), json!(11.0)] {
+        let mut d = template();
+        d["plan"]["slots"][0]["move_min"] = movement;
+        assert_plan(d, Some(("PROD-03", Status::Fail)));
+    }
+    for movement in [json!(10.5), json!("10"), json!(null)] {
+        let mut d = template();
+        d["plan"]["slots"][0]["move_min"] = movement;
+        let rows = plan(d);
+        single_rule(&rows, "PROD-03", Status::Fail, "integer");
+    }
 }

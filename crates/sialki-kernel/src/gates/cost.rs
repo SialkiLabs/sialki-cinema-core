@@ -1,7 +1,7 @@
 //! Exact cost reconciliation with an independently approved budget.
-use super::context::{decision_time, DecisionContext};
+use super::context::{decision_time, exact_i64, DecisionContext};
 use super::evaluation::Evaluation;
-use super::production_plan::{number, rows, text, valid};
+use super::production_plan::{rows, text, valid};
 use super::ranges::finding;
 use super::report::{Finding, Status};
 use serde_json::Value;
@@ -66,8 +66,25 @@ pub(super) fn check(
     let Some(card) = c.content_record_shared(reference) else {
         return blocked("Missing rate card data");
     };
-    if !state.meter(&card)
-        || !valid(&card, "RateCard")
+    if !state.meter(&card) {
+        return blocked("Rate card budget exceeded");
+    }
+    let (Some(scale), Some(cap)) = (
+        exact_i64(&card["minor_per_major"]),
+        exact_i64(&card["cap_minor"]),
+    ) else {
+        return failed("Invalid currency scale or cap");
+    };
+    if rows(&card, "rates").iter().any(|rate| {
+        exact_i64(&rate["price_minor"]).is_none()
+            || (!rate["unit_minutes"].is_null() && exact_i64(&rate["unit_minutes"]).is_none())
+    }) || rows(&card, "requirements")
+        .iter()
+        .any(|req| exact_i64(&req["qty"]).is_none())
+    {
+        return failed("Rate card needs exact safe integers");
+    }
+    if !valid(&card, "RateCard")
         || rows(&card, "requirements").is_empty()
         || rows(&card, "rates").is_empty()
     {
@@ -101,8 +118,7 @@ pub(super) fn check(
     {
         return blocked("Cost terms do not apply at this decision");
     }
-    let scale = i128::from(number(&card["minor_per_major"]));
-    let cap = i128::from(number(&card["cap_minor"]));
+    let (scale, cap) = (i128::from(scale), i128::from(cap));
     let limit = |value: &Value| minor(text(value), scale).is_some_and(|amount| amount >= cap);
     if !limit(&terms["maximum_paid_amount"]) {
         return failed("Unrepresentable or insufficient approval limit");
@@ -204,7 +220,9 @@ pub(super) fn check(
             if req["element_id"] != resource {
                 return blocked("Unproven resource mapping");
             }
-            let Some(sum) = checked(units.checked_add(number(&req["qty"]).into())) else {
+            let Some(sum) =
+                checked(exact_i64(&req["qty"]).and_then(|qty| units.checked_add(qty.into())))
+            else {
                 return failed("Excess quantity");
             };
             units = sum;
@@ -222,18 +240,20 @@ pub(super) fn check(
                     return blocked("Missing or repeated requirement allocation");
                 }
             }
-            let (Some(start), Some(end)) = (
-                epoch.offset_minutes(number(&slot["start_min"])),
-                epoch.offset_minutes(number(&slot["end_min"])),
-            ) else {
+            let (Some(begin), Some(finish)) =
+                (exact_i64(&slot["start_min"]), exact_i64(&slot["end_min"]))
+            else {
+                return failed("Invalid booking offsets");
+            };
+            let (Some(start), Some(end)) =
+                (epoch.offset_minutes(begin), epoch.offset_minutes(finish))
+            else {
                 return failed("Invalid booking offsets");
             };
             if start < from || end > to || start >= end {
                 return failed("Booking outside rate validity");
             }
-            let Some(sum) = checked(minutes.checked_add(i128::from(
-                number(&slot["end_min"]) - number(&slot["start_min"]),
-            ))) else {
+            let Some(sum) = checked(minutes.checked_add(i128::from(finish - begin))) else {
                 return failed("Excess minutes");
             };
             minutes = sum;
@@ -241,24 +261,26 @@ pub(super) fn check(
         let expected_qty = if rate["unit_minutes"].is_null() {
             Some(units)
         } else {
-            quantity(
-                minutes,
-                number(&rate["unit_minutes"]).into(),
-                text(&rate["rounding"]),
-            )
+            exact_i64(&rate["unit_minutes"])
+                .and_then(|unit| quantity(minutes, unit.into(), text(&rate["rounding"])))
         };
-        if expected_qty != Some(number(&line["quantity"]).into()) {
+        let (Some(qty), Some(price), Some(total_minor)) = (
+            exact_i64(&line["quantity"]),
+            exact_i64(&rate["price_minor"]),
+            exact_i64(&line["total_minor"]),
+        ) else {
+            return failed("Invalid price or quantity");
+        };
+        if expected_qty != Some(qty.into()) {
             return failed("Inexact or incorrect quantity");
         }
-        let Some(amount) = checked(
-            i128::from(number(&line["quantity"])).checked_mul(number(&rate["price_minor"]).into()),
-        ) else {
+        let Some(amount) = checked(i128::from(qty).checked_mul(price.into())) else {
             return failed("Cost exceeds safe integer range");
         };
         let Some(sum) = checked(total.checked_add(amount)) else {
             return failed("Aggregate exceeds safe integer range");
         };
-        if amount != i128::from(number(&line["total_minor"])) || sum > cap {
+        if amount != i128::from(total_minor) || sum > cap {
             return failed("Line total or budget cap disagrees");
         }
         total = sum;

@@ -1,27 +1,29 @@
 //! One work counter and one lazy authority snapshot per evaluation.
 use super::approvals::check_human_approval_in_graph;
 use super::context::DecisionContext;
-use super::identity::revision_pointer;
+use super::graph::{invalidation_state, InvalidationError, InvalidationState};
+use super::identity::{revision_key, revision_pointer};
 use super::ranges::finding;
 use super::report::{Finding, Status};
-use super::revocation::{
-    build_revocation_closure, check_revision_revocation_with_closure, RevocationClosure,
-};
+use super::revocation::{build_closure, check_revision_revocation_with_closure, RevocationClosure};
 use super::rights::{check_rights_clearance_in_graph, RightsRequest};
 use crate::canonical::sha256_bytes;
 use serde_json::Value;
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 pub(super) const MAX_STEPS: usize = 50_000;
 
 #[derive(Default)]
-pub(super) struct Evaluation {
+pub(crate) struct Evaluation {
+    scoped: bool,
+    invalidations: Option<Arc<InvalidationState>>,
     pub(super) captured_digests: Option<BTreeSet<String>>,
     pub(super) revocation_closure: Option<RevocationClosure>,
     pub(super) revocation_closure_builds: usize,
     pub(super) steps: usize,
     pub(super) step_budget: usize,
-    pub(super) budget_exceeded: bool,
+    pub(crate) budget_exceeded: bool,
 }
 
 fn budget_finding(steps: usize) -> Finding {
@@ -48,7 +50,7 @@ pub(super) fn charge_budget(
 }
 
 impl Evaluation {
-    pub(super) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self::with_budget(MAX_STEPS)
     }
     pub(super) fn with_budget(step_budget: usize) -> Self {
@@ -57,16 +59,59 @@ impl Evaluation {
             ..Self::default()
         }
     }
-    pub(super) fn charge(&mut self) -> Result<(), Finding> {
+    pub(crate) fn charge(&mut self) -> Result<(), Finding> {
         charge_budget(&mut self.steps, &mut self.budget_exceeded, self.step_budget)
+    }
+
+    pub(super) fn invalidations(
+        &mut self,
+        c: &DecisionContext,
+    ) -> Result<Arc<InvalidationState>, InvalidationError> {
+        if self.budget_exceeded {
+            return Err(InvalidationError::Budget(budget_finding(self.steps)));
+        }
+        if let Some(snapshot) = &self.invalidations {
+            return Ok(Arc::clone(snapshot));
+        }
+        let snapshot = Arc::new(invalidation_state(c, self)?);
+        self.invalidations = Some(Arc::clone(&snapshot));
+        Ok(snapshot)
+    }
+
+    pub(super) fn fresh(&mut self, c: &DecisionContext, pin: &Value) -> bool {
+        let Some(key) = revision_key(pin) else {
+            return false;
+        };
+        let Ok(snapshot) = self.invalidations(c) else {
+            return false;
+        };
+        if snapshot.stale.contains(&key) || snapshot.revalidation_required.contains(&key) {
+            return false;
+        }
+        let Some(env) = c.revision(pin) else {
+            return false;
+        };
+        for id in env["approval_refs"].as_array().into_iter().flatten() {
+            if self.charge().is_err()
+                || id
+                    .as_str()
+                    .is_none_or(|id| snapshot.suspended_approvals.contains(id))
+            {
+                return false;
+            }
+        }
+        true
     }
 
     pub(super) fn ensure_revocation_closure(
         &mut self,
         context: &DecisionContext,
     ) -> Result<(), Finding> {
+        if self.budget_exceeded {
+            return Err(budget_finding(self.steps));
+        }
         if self.revocation_closure.is_none() {
-            let closure = build_revocation_closure(context, || {
+            let closure = build_closure(context, self.scoped, || {
                 charge_budget(&mut self.steps, &mut self.budget_exceeded, self.step_budget)
                     .map_err(|_| ())
             })
@@ -147,31 +192,28 @@ impl Evaluation {
     }
 }
 
-pub(super) fn meter_json(
+// Charge children before reserving stack space, including nulls and unknown fields.
+pub(super) fn meter_json<E>(
     root: &Value,
-    mut charge: impl FnMut() -> Result<(), Finding>,
-) -> Result<(), Finding> {
+    mut charge: impl FnMut() -> Result<(), E>,
+) -> Result<(), E> {
+    charge()?;
     let mut stack = vec![root];
     while let Some(value) = stack.pop() {
-        charge()?;
+        let mut push = |child| {
+            charge()?;
+            stack.push(child);
+            Ok(())
+        };
         match value {
-            Value::Array(items) => {
-                for item in items {
-                    charge()?;
-                    stack.push(item);
-                }
-            }
-            Value::Object(fields) => {
-                for item in fields.values() {
-                    charge()?;
-                    stack.push(item);
-                }
-            }
+            Value::Array(items) => items.iter().try_for_each(&mut push)?,
+            Value::Object(fields) => fields.values().try_for_each(&mut push)?,
             _ => {}
         }
     }
     Ok(())
 }
+
 fn passed(rows: &[Finding]) -> bool {
     !rows.is_empty() && rows.iter().all(|r| r.status == Status::Pass)
 }
@@ -196,10 +238,18 @@ pub(super) fn rights_request(context: &DecisionContext) -> RightsRequest {
 }
 
 impl Evaluation {
-    pub(super) fn meter(&mut self, value: &Value) -> bool {
+    pub(super) fn reserve(&mut self, count: usize) -> bool {
+        self.steps = self.steps.saturating_add(count);
+        self.budget_exceeded |= self.steps > self.step_budget;
+        !self.budget_exceeded
+    }
+    pub(crate) fn meter(&mut self, value: &Value) -> bool {
         meter_json(value, || self.charge()).is_ok()
     }
     pub(super) fn current(&mut self, c: &DecisionContext, pin: &Value) -> bool {
+        if !self.fresh(c, pin) {
+            return false;
+        }
         let Some(env) = c.revision(pin) else {
             return false;
         };
@@ -237,6 +287,9 @@ impl Evaluation {
         pin: &Value,
         kind: &str,
     ) -> Option<&'a Value> {
+        if !self.fresh(c, pin) {
+            return None;
+        }
         let env = c.revision(pin)?;
         for id in env["approval_refs"].as_array()? {
             self.charge().ok()?;
@@ -264,7 +317,92 @@ impl Evaluation {
         }
         None
     }
+    pub(super) fn approval_checks(
+        &mut self,
+        c: &DecisionContext,
+        record: &Value,
+        pin: Option<&Value>,
+    ) -> Vec<Finding> {
+        if !self.fresh(c, &record["subject"]) {
+            return vec![finding(
+                "I-04",
+                Status::Blocked,
+                "Approval authority is unavailable or suspended",
+                vec![],
+            )];
+        }
+        self.with_revocation_closure(c, |closure, charge| {
+            check_human_approval_in_graph(Some(record), pin, None, c, closure, charge)
+        })
+        .unwrap_or_else(|limit| vec![limit])
+    }
+
+    pub(super) fn rights(
+        &mut self,
+        record: Option<&Value>,
+        request: &RightsRequest,
+        c: &DecisionContext,
+    ) -> Vec<Finding> {
+        let Some(record) = record else {
+            return vec![finding(
+                "I-05",
+                Status::Blocked,
+                "Rights record is missing",
+                vec![],
+            )];
+        };
+        self.with_revocation_closure(c, |closure, charge| {
+            check_rights_clearance_in_graph(record, request, c, closure, charge)
+        })
+        .unwrap_or_else(|limit| vec![limit])
+    }
+
+    pub(super) fn authenticate(
+        &mut self,
+        human: &Value,
+        ids: &[String],
+        subject: &Value,
+        c: &DecisionContext,
+        rule: &str,
+    ) -> Vec<Finding> {
+        super::approvals::check_human_authentication_borrowed(
+            human,
+            subject,
+            ids.iter().map(String::as_str),
+            Some(c),
+            rule,
+            || self.charge().map_err(|_| ()),
+        )
+        .unwrap_or_else(|()| vec![budget_finding(self.steps)])
+    }
+
+    pub(super) fn strings<'a>(&mut self, value: &'a Value) -> impl Iterator<Item = &'a str> {
+        let items = value.as_array().map_or(&[][..], Vec::as_slice);
+        let admitted = if self.reserve(items.len()) {
+            items
+        } else {
+            &[]
+        };
+        admitted.iter().map(|v| v.as_str().unwrap_or_default())
+    }
+    pub(super) fn ids(&mut self, value: &Value) -> BTreeSet<String> {
+        self.strings(value)
+            .filter(|id| !id.is_empty())
+            .map(str::to_string)
+            .collect()
+    }
+
+    pub(super) fn limit(&self, rule: &str) -> Vec<Finding> {
+        vec![finding(
+            rule,
+            Status::Blocked,
+            "Evaluation exceeded its work budget",
+            vec![],
+        )]
+    }
+
     pub(super) fn locked_script(&mut self, c: &DecisionContext, pin: &Value) -> bool {
+        self.scoped = true;
         c.graph_complete()
             && c.revision(pin)
                 .is_some_and(|env| env["kind"] == "script" && env["lifecycle_state"] == "LOCKED")
@@ -309,5 +447,89 @@ mod tests {
         work.ensure_revocation_closure(&c).unwrap();
         work.ensure_revocation_closure(&c).unwrap();
         assert_eq!(work.revocation_closure_builds, 1);
+    }
+
+    #[test]
+    fn invalidations_are_shared_only_after_a_complete_scan() {
+        let c = DecisionContext::from_test_parts(
+            serde_json::json!({"decision_at":"2026-11-22T00:00:00Z","graph_complete":true}),
+            String::new(),
+            vec![("item".into(), Value::Null)],
+            vec![],
+            true,
+            Default::default(),
+        );
+        let mut work = Evaluation::with_budget(2);
+        assert!(work.invalidations(&c).is_err());
+        assert!(work.invalidations.is_none() && work.budget_exceeded);
+        assert!(work.ensure_revocation_closure(&c).is_err());
+        assert!(work.revocation_closure.is_none());
+        let mut work = Evaluation::new();
+        let first = work.invalidations(&c).ok().unwrap();
+        let count = work.steps;
+        assert!(Arc::ptr_eq(&first, &work.invalidations(&c).ok().unwrap()));
+        assert_eq!(count, work.steps);
+    }
+
+    #[test]
+    fn repeated_rights_and_raw_ids_share_remaining_steps() {
+        let c = DecisionContext::from_test_parts(
+            serde_json::json!({"graph_complete":true}),
+            String::new(),
+            vec![],
+            vec![],
+            true,
+            Default::default(),
+        );
+        let mut work = Evaluation::with_budget(6);
+        assert_eq!(
+            work.ids(&serde_json::json!([null, "RGT-1", false])).len(),
+            1
+        );
+        let right = serde_json::json!({"scope":{"media":[null,null]}});
+        let rows = work.rights(Some(&right), &rights_request(&c), &c);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].status, Status::Blocked);
+        assert!(work.budget_exceeded);
+        assert_eq!(work.revocation_closure_builds, 1);
+    }
+
+    #[test]
+    fn sidecar_lock_and_anchor_exhaust_the_callers_counter() {
+        use serde_json::json;
+        let env = json!({"project_id":"PRJ-TEST","artifact_id":"ART-01","revision_id":"REV-01","content_sha256":"a".repeat(64),"dependency_manifest_sha256":"b".repeat(64),"content_path":"script.txt","kind":"script","lifecycle_state":"LOCKED","approval_refs":["APR-1","APR-2","APR-3"]});
+        let pin = revision_pointer(&env).unwrap();
+        let c = DecisionContext::from_test_parts(
+            json!({"project_id":"PRJ-TEST","decision_at":"2026-11-22T00:00:00Z","graph_complete":true}),
+            String::new(),
+            vec![("env".into(), env)],
+            vec![],
+            true,
+            [("script.txt".to_string(), vec![1])].into(),
+        );
+        let mut work = Evaluation::with_budget(6);
+        work.charge().unwrap();
+        let err = crate::gates::sidecar::revision_bounded(
+            &mut work,
+            Some(&c),
+            "PRJ-TEST",
+            &pin,
+            "script",
+            Some("script_lock"),
+        )
+        .unwrap_err();
+        assert_eq!(err.status(), crate::gates::sidecar::Status::Blocked);
+        assert!(work.budget_exceeded && work.revocation_closure.is_none());
+        let rows = crate::gates::continuity::check_anchor_bounded(
+            &json!({}),
+            &json!({}),
+            Some(&c),
+            "I-13",
+            &mut work,
+        );
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].rule, "I-13");
+        assert_eq!(rows[0].status, Status::Blocked);
+        assert!(rows[0].message.contains("budget"));
     }
 }

@@ -61,7 +61,12 @@ pub fn check_revision_revocation(
         )];
     };
     if !validate_governance_record(subject, "artifact-envelope", Some("revision_ref")).is_empty() {
-        return vec![finding(rule, Status::Fail, "Malformed exact revocation subject", Vec::new())];
+        return vec![finding(
+            rule,
+            Status::Fail,
+            "Malformed exact revocation subject",
+            Vec::new(),
+        )];
     }
     if context.revision(subject).is_none() {
         return vec![finding(
@@ -79,6 +84,14 @@ pub fn check_revision_revocation(
 
 pub(crate) fn build_revocation_closure(
     context: &DecisionContext,
+    mut charge: impl FnMut() -> Result<(), ()>,
+) -> Result<RevocationClosure, ()> {
+    build_closure(context, false, &mut charge)
+}
+
+pub(super) fn build_closure(
+    context: &DecisionContext,
+    scoped: bool,
     mut charge: impl FnMut() -> Result<(), ()>,
 ) -> Result<RevocationClosure, ()> {
     charge()?;
@@ -105,6 +118,12 @@ pub(crate) fn build_revocation_closure(
                 charge()?;
                 let target = &dependency["target"];
                 let Some(referenced) = context.revision(target) else {
+                    if scoped {
+                        if dependency["invalidation_policy"] != "AUDIT_ONLY" {
+                            stale.insert(target_key.clone());
+                        }
+                        continue;
+                    }
                     return Ok(RevocationClosure::blocked(
                         ClosureBlocked::UnresolvedDependency {
                             artifact_id: str_of(&target["artifact_id"]).to_string(),
@@ -126,6 +145,14 @@ pub(crate) fn build_revocation_closure(
             }
         } else if record.get("record_type").and_then(Value::as_str) == Some("tombstone") {
             charge()?;
+            if let (Ok(issued), Ok(at)) = (
+                decision_time(str_of(&record["issued_at"])),
+                decision_time(str_of(&context.data_ref()["decision_at"])),
+            ) {
+                if issued > at {
+                    continue;
+                }
+            }
             let Some(subject_key) = key(&record["subject"]) else {
                 return Ok(RevocationClosure::blocked(ClosureBlocked::Malformed));
             };
@@ -138,6 +165,9 @@ pub(crate) fn build_revocation_closure(
                 charge()?;
                 let identity = str_of(identity);
                 let Some(revoked) = context.record_ref(identity) else {
+                    if scoped {
+                        continue;
+                    }
                     return Ok(RevocationClosure::blocked(
                         ClosureBlocked::UnindexedRevokedIdentity {
                             identity: identity.to_string(),
@@ -206,6 +236,7 @@ pub(crate) fn check_revision_revocation_with_closure(
         )]);
     }
     charge()?;
+    super::evaluation::meter_json(reference, &mut charge)?;
     if !validate_governance_record(reference, "artifact-envelope", Some("revision_ref")).is_empty()
     {
         return Ok(vec![finding(
@@ -288,7 +319,12 @@ pub fn check_tombstone_compliance(
 ) -> Vec<Finding> {
     let rule = "I-06";
     let Some(record) = tombstone_record else {
-        return vec![finding(rule, Status::Blocked, "Tombstone is missing", Vec::new())];
+        return vec![finding(
+            rule,
+            Status::Blocked,
+            "Tombstone is missing",
+            Vec::new(),
+        )];
     };
     let errors = validate_governance_record(record, "approval-and-rights", Some("tombstone"));
     if !errors.is_empty() {
@@ -351,19 +387,34 @@ pub fn check_tombstone_compliance(
     let issued = match decision_time(str_of(&record["issued_at"])) {
         Ok(issued) => issued,
         Err(_) => {
-            findings.push(finding(rule, Status::Fail, "Malformed purge evidence or timestamp", ev(&[identity])));
+            findings.push(finding(
+                rule,
+                Status::Fail,
+                "Malformed purge evidence or timestamp",
+                ev(&[identity]),
+            ));
             return findings;
         }
     };
     let decision = match decision_time(str_of(&context.data_ref()["decision_at"])) {
         Ok(decision) => decision,
         Err(_) => {
-            findings.push(finding(rule, Status::Fail, "Malformed purge evidence or timestamp", ev(&[identity])));
+            findings.push(finding(
+                rule,
+                Status::Fail,
+                "Malformed purge evidence or timestamp",
+                ev(&[identity]),
+            ));
             return findings;
         }
     };
     if issued > decision {
-        findings.push(finding(rule, Status::Fail, "Tombstone issue time is in the future", ev(&[identity])));
+        findings.push(finding(
+            rule,
+            Status::Fail,
+            "Tombstone issue time is in the future",
+            ev(&[identity]),
+        ));
         return findings;
     }
     let mut verified: BTreeSet<String> = BTreeSet::new();
@@ -635,8 +686,10 @@ mod tests {
         }
 
         let subject = rev_ptr("ART-CLEAN", "REV-01", '1');
-        assert!(check_revision_revocation_with_closure(&subject, &context, &closure, || Err(()))
-            .is_err());
+        assert!(
+            check_revision_revocation_with_closure(&subject, &context, &closure, || Err(()))
+                .is_err()
+        );
 
         let dangling_ref = rev_ptr("ART-MISSING", "REV-99", '9');
         let dangling_env = env_record(

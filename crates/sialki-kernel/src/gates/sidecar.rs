@@ -6,14 +6,15 @@
 //! evidence list. Decision logic, branch order and finding wording mirror the
 //! oracle; the code text is original Rust.
 
+use super::context::exact_i64;
+use super::evaluation::Evaluation;
 use crate::canonical::{canonicalize, parse_ijson};
-use crate::gates::approvals::check_human_approval;
-use crate::gates::bible::check_bible_readiness;
+use crate::gates::bible::bible_readiness_bounded;
 use crate::gates::context::DecisionContext;
 use crate::gates::fdx::ingest_fdx;
 use crate::gates::fountain::{parse_fountain, Kind, SpannedElement};
 use crate::gates::report::Status as GateStatus;
-use crate::gates::revocation::check_revision_revocation;
+use crate::gates::revocation::check_revision_revocation_with_closure;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -80,8 +81,12 @@ impl Finding {
 pub fn span_key(span: &Value) -> String {
     let reference = &span["script"];
     let text = |key: &str| reference[key].as_str().unwrap_or("").to_string();
-    let first = span["first_line"].as_u64().unwrap_or(0);
-    let last = span["last_line"].as_u64().unwrap_or(0);
+    let (Some(first), Some(last)) = (
+        exact_i64(&span["first_line"]),
+        exact_i64(&span["last_line"]),
+    ) else {
+        return format!("invalid:{span}");
+    };
     format!(
         "{}\u{0}{}\u{0}{}\u{0}{}\u{0}{}\u{0}{:020}\u{0}{:020}\u{0}{}",
         text("project_id"),
@@ -193,6 +198,23 @@ pub fn revision<'a>(
     kind: &str,
     lock: Option<&str>,
 ) -> Result<(&'a Value, &'a [u8]), EvidenceError> {
+    revision_bounded(
+        &mut Evaluation::new(),
+        context,
+        project,
+        reference,
+        kind,
+        lock,
+    )
+}
+pub(super) fn revision_bounded<'a>(
+    work: &mut Evaluation,
+    context: Option<&'a DecisionContext>,
+    project: &str,
+    reference: &Value,
+    kind: &str,
+    lock: Option<&str>,
+) -> Result<(&'a Value, &'a [u8]), EvidenceError> {
     if reference["project_id"].as_str() != Some(project) {
         return Err(EvidenceError::fail(
             "Evidence reference crosses project ownership",
@@ -237,32 +259,19 @@ pub fn revision<'a>(
                 "Revision lacks the required lifecycle lock",
             ));
         }
-        if let Some(refs) = envelope["approval_refs"].as_array() {
-            for identity in refs {
-                let identity = identity.as_str().unwrap_or("");
-                let Some(approval) = context.record_ref(identity) else {
-                    continue;
-                };
-                if approval["approval_type"].as_str() != Some(lock) {
-                    continue;
-                }
-                let checks = check_human_approval(
-                    Some(approval),
-                    Some(reference),
-                    None,
-                    Some(context),
-                    None,
-                );
-                if !checks.is_empty() && checks.iter().all(|c| c.status == GateStatus::Pass) {
-                    return Ok((envelope, raw));
-                }
-            }
+        if work.approval(context, reference, lock).is_some() {
+            return Ok((envelope, raw));
         }
         return Err(EvidenceError::blocked(format!(
             "No effective authenticated {lock} approval"
         )));
     }
-    for check in check_revision_revocation(reference, Some(context), "I-06") {
+    let checks = work
+        .with_revocation_closure(context, |closure, charge| {
+            check_revision_revocation_with_closure(reference, context, closure, charge)
+        })
+        .map_err(|_| EvidenceError::blocked("Revision work budget exceeded"))?;
+    for check in checks {
         let status = Status::from_gate(check.status);
         if matches!(status, Status::Fail | Status::Blocked) {
             return Err(match status {
@@ -281,7 +290,23 @@ pub fn locked_bible(
     reference: &Value,
     script: &Value,
 ) -> Result<Value, EvidenceError> {
-    let (_, raw) = revision(Some(context), project, reference, "production_bible", None)?;
+    locked_bible_bounded(&mut Evaluation::new(), context, project, reference, script)
+}
+pub(super) fn locked_bible_bounded(
+    work: &mut Evaluation,
+    context: &DecisionContext,
+    project: &str,
+    reference: &Value,
+    script: &Value,
+) -> Result<Value, EvidenceError> {
+    let (_, raw) = revision_bounded(
+        work,
+        Some(context),
+        project,
+        reference,
+        "production_bible",
+        None,
+    )?;
     let text = std::str::from_utf8(raw)
         .map_err(|_| EvidenceError::InvalidValue("Bible bytes are not UTF-8".to_string()))?;
     let bible = parse_ijson(text).map_err(EvidenceError::InvalidValue)?;
@@ -298,7 +323,7 @@ pub fn locked_bible(
             "An exact locked Bible for the pinned script is required",
         ));
     }
-    for check in check_bible_readiness(Some(&bible), Some(context)) {
+    for check in bible_readiness_bounded(Some(&bible), Some(context), work) {
         let status = Status::from_gate(check.status);
         if matches!(status, Status::Fail | Status::Blocked) {
             return Err(match status {
@@ -325,7 +350,22 @@ impl ScriptSpans {
         project: &str,
         reference: &Value,
     ) -> Result<ScriptSpans, EvidenceError> {
-        let (envelope, raw) = revision(context, project, reference, "script", Some("script_lock"))?;
+        Self::read_bounded(&mut Evaluation::new(), context, project, reference)
+    }
+    pub(super) fn read_bounded(
+        work: &mut Evaluation,
+        context: Option<&DecisionContext>,
+        project: &str,
+        reference: &Value,
+    ) -> Result<ScriptSpans, EvidenceError> {
+        let (envelope, raw) = revision_bounded(
+            work,
+            context,
+            project,
+            reference,
+            "script",
+            Some("script_lock"),
+        )?;
         Self::parse(envelope, raw, reference)
     }
 
@@ -404,8 +444,13 @@ impl ScriptSpans {
             ));
         };
         let element = &item.0;
-        let first = span["first_line"].as_u64().unwrap_or(0) as usize;
-        let last = span["last_line"].as_u64().unwrap_or(0) as usize;
+        let line = |key: &str| {
+            exact_i64(&span[key])
+                .and_then(|n| usize::try_from(n).ok())
+                .ok_or_else(|| EvidenceError::fail("Invalid source line"))
+        };
+        let first = line("first_line")?;
+        let last = line("last_line")?;
         if !(element.line_start <= first && first <= last && last <= element.line_end) {
             return Err(EvidenceError::fail(
                 "Source span lines are outside the pinned element",

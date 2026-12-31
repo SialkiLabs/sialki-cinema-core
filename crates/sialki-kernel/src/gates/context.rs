@@ -151,7 +151,8 @@ fn json_object(raw: &[u8]) -> Result<Value, String> {
             decodes.push(sha256_bytes(raw));
         }
     });
-    let value = parse_ijson(text)?;
+    let mut value = parse_ijson(text)?;
+    normalize_integers(&mut value).map_err(|_| "Unsafe integral number".to_string())?;
     if !value.is_object() {
         return Err("Indexed records must be JSON objects".to_string());
     }
@@ -172,16 +173,21 @@ fn cached_contained_json<'a>(
     }
 }
 
+pub(super) fn exact_i64(value: &Value) -> Option<i64> {
+    const LIMIT: i64 = 9_007_199_254_740_991;
+    if let Some(i) = value.as_i64() {
+        return (-LIMIT..=LIMIT).contains(&i).then_some(i);
+    }
+    let f = value.as_f64()?;
+    (f.is_finite() && f.fract() == 0.0 && f.abs() <= LIMIT as f64).then_some(f as i64)
+}
+
 fn normalize_integers(value: &mut Value) -> Result<(), AdmitError> {
     match value {
         Value::Number(number) if number.is_f64() => {
             let float = number.as_f64().ok_or(AdmitError::Invalid)?;
-            // RFC 8785 writes integral values below 10^21 without an exponent.
-            if float.fract() == 0.0 && float.abs() < 1e21 {
-                if float.abs() > 9_007_199_254_740_991.0 {
-                    return Err(AdmitError::Invalid);
-                }
-                *number = (float as i64).into();
+            if float.fract() == 0.0 {
+                *value = exact_i64(value).ok_or(AdmitError::Invalid)?.into();
             }
         }
         Value::Array(values) => values.iter_mut().try_for_each(normalize_integers)?,
@@ -513,6 +519,18 @@ fn load_context(
     }
 }
 
+fn admit_schema(
+    work: &mut super::evaluation::Evaluation,
+    value: &Value,
+    validate: impl FnOnce() -> bool,
+) -> Result<(), AdmitError> {
+    if work.meter(value) && validate() {
+        Ok(())
+    } else {
+        Err(AdmitError::Invalid)
+    }
+}
+
 fn admit(
     root: &ProjectRoot,
     path: &Path,
@@ -524,16 +542,17 @@ fn admit(
         .map_err(|_| AdmitError::Invalid)?
         .unwrap_or_else(|| json!({"schema_version": "1.1.0", "evidence": [], "contexts": []}));
     let schemas = KernelSchemas::load().map_err(|_| AdmitError::Invalid)?;
-    if !schemas.validate_value(&trust, &trust_schema()).is_empty() {
-        return Err(AdmitError::Invalid);
-    }
+    // Admission and I-01 have structural limits independent of semantic evaluation.
+    let mut admission = super::evaluation::Evaluation::with_budget(250_000);
+    admit_schema(&mut admission, &trust, || {
+        schemas.is_valid_value(&trust, &trust_schema())
+    })?;
     let raw_context = read_contained_bytes(path, root, MAX_CONTAINED_BYTES)?;
-    let mut data = json_object(&raw_context).map_err(|_| AdmitError::Invalid)?;
-    if !schemas
-        .validate_bounded(&data, "work-journal", Some("decision_context"), 1)
-        .is_empty()
-        || data["project_id"].as_str() != Some(root.project_id())
-    {
+    let data = json_object(&raw_context).map_err(|_| AdmitError::Invalid)?;
+    admit_schema(&mut admission, &data, || {
+        schemas.is_valid(&data, "work-journal", Some("decision_context"))
+    })?;
+    if data["project_id"].as_str() != Some(root.project_id()) {
         return Err(AdmitError::Invalid);
     }
     let at = decision_time(data["decision_at"].as_str().ok_or(AdmitError::Invalid)?)
@@ -560,7 +579,7 @@ fn admit(
         if raw_sha256 != entry["content_sha256"].as_str().unwrap_or("") {
             return Err(AdmitError::Invalid);
         }
-        let mut record = cached_contained_json(&mut contained_json, raw_sha256.clone(), &raw)?
+        let record = cached_contained_json(&mut contained_json, raw_sha256.clone(), &raw)?
             .as_ref()
             .clone();
         if record["project_id"].as_str() != Some(root.project_id()) {
@@ -578,12 +597,9 @@ fn admit(
         } else {
             return Err(AdmitError::Invalid);
         };
-        if !schemas
-            .validate_bounded(&record, schema_name, definition, 1)
-            .is_empty()
-        {
-            return Err(AdmitError::Invalid);
-        }
+        admit_schema(&mut admission, &record, || {
+            schemas.is_valid(&record, schema_name, definition)
+        })?;
         total_bytes += raw.len();
         if schema_name == "artifact-envelope" {
             let content_path = record["content_path"].as_str().ok_or(AdmitError::Invalid)?;
@@ -610,13 +626,12 @@ fn admit(
                     .and_then(Value::as_str)
                     .and_then(tag_schema)
                 {
-                    if payload["project_id"].as_str() != Some(root.project_id())
-                        || !schemas
-                            .validate_bounded(payload, payload_schema, payload_definition, 1)
-                            .is_empty()
-                    {
+                    if payload["project_id"].as_str() != Some(root.project_id()) {
                         return Err(AdmitError::Invalid);
                     }
+                    admit_schema(&mut admission, payload, || {
+                        schemas.is_valid(payload, payload_schema, payload_definition)
+                    })?;
                 }
                 json_contents.insert(content_path.to_string(), Arc::clone(payload));
             }
@@ -651,7 +666,6 @@ fn admit(
         }
         let is_evidence = tag == Some("runtime_evidence");
         let canonical = canonicalize(&record).map_err(|_| AdmitError::Invalid)?;
-        normalize_integers(&mut record)?;
         if is_evidence {
             let mut body = record.as_object().ok_or(AdmitError::Invalid)?.clone();
             body.remove("content_sha256");
@@ -711,7 +725,6 @@ fn admit(
         .ok_or(AdmitError::Invalid)?
         .contains(&context_pin);
     canonicalize(&data).map_err(|_| AdmitError::Invalid)?;
-    normalize_integers(&mut data)?;
     let trusted_evidence_index = index_trusted_evidence(&admitted);
     Ok(DecisionContext {
         data,
@@ -782,6 +795,36 @@ impl DecisionContext {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn admission_stops_before_the_schema_callback_on_aggregate_exhaustion() {
+        let mut work = super::super::evaluation::Evaluation::with_budget(250_000);
+        assert!(admit_schema(&mut work, &json!([null]), || true).is_ok());
+        let oversized = json!({"unknown":vec![Value::Null;249_997]});
+        assert!(admit_schema(&mut work, &oversized, || panic!("schema reached")).is_err());
+        assert!(work.budget_exceeded);
+    }
+
+    #[test]
+    fn exact_integer_boundaries_reject_fractional_and_unsafe_values() {
+        for n in [-9_007_199_254_740_991i64, -11, 0, 11, 9_007_199_254_740_991] {
+            assert_eq!(exact_i64(&json!(n)), Some(n));
+            assert_eq!(exact_i64(&json!(n as f64)), Some(n));
+        }
+        for n in [
+            json!(9_007_199_254_740_992i64),
+            json!(-9_007_199_254_740_992.0),
+            json!(1.5),
+            json!(false),
+            json!("11"),
+            Value::Null,
+        ] {
+            assert_eq!(exact_i64(&n), None);
+        }
+        for raw in [r#"{"n":9007199254740992}"#, r#"{"n":9007199254740992.0}"#] {
+            assert!(json_object(raw.as_bytes()).is_err());
+        }
+    }
 
     fn scan_record_linear(context: &DecisionContext, record_id: &str) -> Option<Value> {
         let mut matches = Vec::new();

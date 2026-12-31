@@ -88,10 +88,11 @@ closed sessions fail credential validation with `CAPABILITY_DENIED`.
      with no source or planning evidence. `dispatch` and `dispatch_gate` remain
      deferred and return `CHECK_STATUS_BLOCKED` with process exit `3` and
      message `The requested gate has no admitted evaluator`.
-   - Interpret `gate_report` using `exit_code` and `process_exit_code`:
-     `GATE_EXIT_CODE_PASS` (`0`), `GATE_EXIT_CODE_VALIDATION_FAIL` (`2`),
-     `GATE_EXIT_CODE_BLOCKED` (`3`). Any `CHECK_STATUS_BLOCKED` finding forces
-     exit code `3` and dominates failures.
+   - Read `gate_report.exit_code` as a protobuf enum. `GATE_EXIT_CODE_PASS`
+     is `1`, `GATE_EXIT_CODE_VALIDATION_FAIL` is `2` and
+     `GATE_EXIT_CODE_BLOCKED` is `3`. The oracle `process_exit_code` is `0`
+     for PASS, `2` for validation failure and `3` for BLOCKED. Any
+     `CHECK_STATUS_BLOCKED` finding takes precedence over failures.
    - Any other `gate` value returns `INVALID_ARGUMENT`. Never fabricate or
      override a blocked gate.
 5. **Query canon and verify ledger**:

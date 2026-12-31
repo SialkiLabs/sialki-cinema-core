@@ -144,6 +144,25 @@ pub fn write(root: &Path, trust: &Path, project: &str, draft: &str, value: Value
             store("other", &env);
         }
     }
+    if let Some(journal) = entries.get_mut("journal") {
+        let mut other = data["envelope"].clone();
+        other["kind"] = json!("research");
+        other["artifact_id"] = json!("ART-OTHER");
+        other["revision_id"] = json!("REV-OTHER");
+        other["content_path"] = json!("other-body.json");
+        other["content_sha256"] = json!(hash_bytes(b"{}"));
+        other["dependency_manifest_sha256"] = json!(hash_bytes(b"[]"));
+        fs::write(root.join("other-body.json"), b"{}").unwrap();
+        store("other", &other);
+        let mut pin = json!({});
+        for field in pins["script"].as_object().unwrap().keys() {
+            pin[field] = other[field].clone();
+        }
+        journal["invalidation_reports"][0]["changed_revision"] = pin;
+        let mut body = journal.clone();
+        body.as_object_mut().unwrap().remove("event_sha256");
+        journal["event_sha256"] = json!(sha256_canonical(&body).unwrap());
+    }
     for (name, record) in entries.as_object_mut().unwrap() {
         if record["evidence_id"].is_string() {
             record["content_sha256"] = json!(sha256_canonical(record).unwrap());

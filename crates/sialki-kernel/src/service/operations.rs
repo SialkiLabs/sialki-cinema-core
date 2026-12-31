@@ -1,8 +1,9 @@
 use super::*;
 use crate::gates::context::{load_private_context, DecisionContext};
-use crate::gates::graph::check_graph_dependencies;
-use crate::gates::identity::{check_identity, revision_pointer};
-use crate::gates::narrative::check_narrative;
+use crate::gates::evaluation::Evaluation;
+use crate::gates::graph::graph_bounded;
+use crate::gates::identity::{identity_bounded, revision_pointer};
+use crate::gates::narrative::narrative_bounded;
 use crate::gates::runner::run_script_bytes;
 use crate::gates::schemas::KernelSchemas;
 use crate::journal::JOURNAL_FORMAT;
@@ -479,9 +480,11 @@ impl Service {
                 ]
             }
         };
+        let mut work = Evaluation::new();
         let mut candidates: Vec<&Value> = context
             .indexed_records_slice()
             .iter()
+            .take_while(|_| work.charge().is_ok())
             .map(|(_, record)| record)
             .filter(|record| {
                 record["kind"] == json!("script")
@@ -498,6 +501,9 @@ impl Service {
             })
             .take(2)
             .collect();
+        if work.budget_exceeded {
+            return vec![blocked(rule, "Script selection exceeded its work budget")];
+        }
         if candidates.len() != 1 {
             return vec![blocked(
                 rule,
@@ -512,8 +518,9 @@ impl Service {
             )];
         };
         match gate {
-            "i-01" => check_identity(script, Some(&context)),
-            "i-03" => check_graph_dependencies(
+            "i-01" => identity_bounded(script, Some(&context), &mut work),
+            "i-03" => graph_bounded(
+                work,
                 &script_reference,
                 script["dependencies"]
                     .as_array()
@@ -521,20 +528,31 @@ impl Service {
                     .unwrap_or(&[]),
                 Some(&context),
             ),
-            "production_plan" => project_report(
-                crate::gates::production_plan::check_production_plan(&script_reference, &context),
-            ),
-            "closure" => project_report(crate::gates::closure::check_closure(
+            "production_plan" => project_report(crate::gates::production_plan::production_bounded(
                 &script_reference,
                 &context,
+                &mut work,
             )),
-            _ => self.evaluate_voice(&context, &script_reference),
+            "closure" => project_report(crate::gates::closure::closure_bounded(
+                &script_reference,
+                &context,
+                &mut work,
+            )),
+            _ => self.evaluate_voice(&context, &script_reference, &mut work),
         }
     }
 
-    fn evaluate_voice(&self, context: &DecisionContext, script: &Value) -> Vec<Finding> {
+    fn evaluate_voice(
+        &self,
+        context: &DecisionContext,
+        script: &Value,
+        work: &mut Evaluation,
+    ) -> Vec<Finding> {
         let mut ledgers = Vec::new();
         for (_, envelope) in context.indexed_records_slice() {
+            if work.charge().is_err() {
+                break;
+            }
             if envelope["media_type"] != json!("application/json") {
                 continue;
             }
@@ -544,13 +562,20 @@ impl Service {
             let Some(ledger) = context.content_record_shared(&reference) else {
                 continue;
             };
-            if KernelSchemas::shared()
-                .validate(ledger.as_ref(), "narrative-ledger", None)
-                .is_empty()
+            if !work.meter(&ledger) {
+                break;
+            }
+            if KernelSchemas::shared().is_valid(ledger.as_ref(), "narrative-ledger", None)
                 && ledger["script"] == *script
             {
                 ledgers.push(ledger);
             }
+        }
+        if work.budget_exceeded {
+            return vec![blocked(
+                "VOICE-01",
+                "Ledger selection exceeded its work budget",
+            )];
         }
         if ledgers.len() != 1 {
             return vec![blocked(
@@ -558,7 +583,7 @@ impl Service {
                 "A unique schema valid narrative ledger for the exact script revision is required",
             )];
         }
-        let reviews: Vec<_> = check_narrative(ledgers[0].as_ref(), Some(context))
+        let reviews: Vec<_> = narrative_bounded(ledgers[0].as_ref(), Some(context), work)
             .into_iter()
             .filter(|finding| finding.rule == "VOICE-01")
             .collect();
